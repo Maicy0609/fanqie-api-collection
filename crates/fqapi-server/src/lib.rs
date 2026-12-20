@@ -35,4 +35,5 @@ pub mod history;
 pub mod http;
 pub mod metrics;
 pub mod poolkey;
+pub mod term;
 pub mod tokens;

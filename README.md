@@ -6,7 +6,7 @@
 
 **把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 78 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
 
-它移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，改成独立服务后前端可以多平台复用、前后端分离、并接入第三方工具。当前发布版本 **v0.5.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+它移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，改成独立服务后前端可以多平台复用、前后端分离、并接入第三方工具。当前发布版本 **v0.6.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 现在支持什么功能
 
@@ -105,18 +105,23 @@ curl -s -H "Authorization: Bearer $T" \
   `passport_csrf_token`），实测可用于书架/进度/个性化/段评发表全部账号功能，
   不需要另一套 App 凭证。写接口 CSRF 头名是 `x-tt-passport-csrf-token`
   （服务端自动提取；`x-secsdk-csrf-token` 单独或双头并存均 403）。
-- **扫码登录（推荐）**：管理页 `/admin`「番茄 Cookie」区点「扫码登录」
+- **网页登录（推荐）**：管理页 `/admin`「番茄 Cookie」区点「网页登录」
   （`POST /admin/api/cookie/login`），后端用本机 Chrome/Edge 以独立 profile
-  （`<data-dir>/browser-profile`）打开 fanqienovel.com，你正常登录（网页
-  登录页内可扫码），后端经 CDP 检测到登录态后自动加密保存并关闭窗口，
-  不用开 DevTools 复制；进度在管理页状态与 `/admin/api/state` 的
+  （`<data-dir>/browser-profile`）打开作家登录页
+  `fanqienovel.com/main/writer/login`，你正常登录，后端经
+  CDP 检测到登录态后自动加密保存并关闭窗口；启动等待与登录等待分开计时，
+  超时不会关掉你正在用的窗口，再次点「网页登录」会复用该窗口继续检测，
+  不用开 DevTools 复制；后端每 2 秒轮询登录窗口的 fanqienovel.com Cookie，
+  登录后若没自动保存，点「已登录，获取 Cookie」
+  （`POST /admin/api/cookie/capture`）让后端立即检查该窗口；若已关掉窗口，
+  后端会无头重开同一 profile 恢复已持久化的登录 Cookie。进度在管理页状态与 `/admin/api/state` 的
   `cookie.login`。profile 会保留，Cookie 快过期时点「静默续期」无头重开
-  同一 profile 刷新；登录态失效则重新扫码。找不到浏览器时用 `FQ_BROWSER`
+  同一 profile 刷新；登录态失效则重新网页登录。找不到浏览器时用 `FQ_BROWSER`
   指定路径。无管理页场景也保留子命令 `fqapi-server login [--renew]`。
-- **无桌面 Linux 兜底**：扫码登录需要图形桌面（Windows/macOS 直接可用；
+- **无桌面 Linux 兜底**：网页登录需要图形桌面（Windows/macOS 直接可用；
   Linux 需 `DISPLAY`/`WAYLAND_DISPLAY`，无桌面时接口干净报错并引导兜底，
   不会挂起）。兜底两条：①在有桌面的机器登录复制 Cookie，管理页手动粘贴；
-  ②此前扫码登录过的 profile 还在时，「静默续期」无头刷新，无需桌面。
+  ②此前网页登录过的 profile 还在时，「静默续期」无头刷新，无需桌面。
 - **手动粘贴（兜底）**：打开管理页 `/admin` 登录，页面「番茄 Cookie」区有获取步骤，
   粘贴整串（或请求头 `Cookie: ...` 整行）保存即可。保存后以 pool key
   加密落盘 `<data-dir>/cookie.enc`（Unix `0600`），管理页永不回显、只显示
@@ -135,7 +140,7 @@ data/
 ├─ pool.key                 # 池加密密钥（64 hex 字符；外部注入时可不存在）
 ├─ tokens.json              # 管理页添加的运行时令牌（明文 JSON；启动参数令牌不落盘）
 ├─ cookie.enc               # 保存的番茄 Cookie（pool key 加密；未保存时不存在）
-├─ browser-profile/         # 扫码登录的专用浏览器 profile（保留供 --renew 静默续期）
+├─ browser-profile/         # 网页登录的专用浏览器 profile（保留供 --renew 静默续期）
 ├─ src/                     # 媒体缓存及 .cachefmt-v2* 迁移标记
 ├─ rust.log                 # 核心日志，1 MiB 轮转
 └─ rust.log.1               # 上一份核心日志（轮转后出现）
@@ -320,8 +325,14 @@ scripts/smoke.sh fanqie-api-collection:local
 | stdout | 核心日志 + 访问日志，容器直接 `docker logs` 看 |
 | `<data-dir>/rust.log` | 只有核心日志，1 MiB 轮转、1 份备份 |
 
-访问日志通常一行一请求：`[I] <iso> access: GET /api/v1/search 200 42ms`；CORS
-preflight 等由外层中间件直接处理的请求可能不进入该日志。耗时包含排队、读请求体、
+访问日志通常一行一请求：`[I] <iso> access: GET /api/v1/search 200 42ms`（4xx 记
+`[W]`、5xx 记 `[E]`）；CORS preflight 等由外层中间件直接处理的请求可能不进入该日志。
+终端（TTY）上日志带级别颜色（错误红、警告黄、信息青、状态码按类着色），连续相同的
+行折叠为首行加 `[xN]` 汇总（管理页轮询不再刷屏）；`NO_COLOR` 或非 TTY（管道、
+`docker logs`）自动纯文本。终端/日志输出为英文（管理页中文保留），内嵌消息里的中文
+在终端副本转义为 `\u{XXXX}`，无 CJK 字体/旧代码页终端不乱码。`rust.log` 文件副本
+始终 plain、不折叠、保留完整 UTF-8。启动时打印产品化
+横幅（监听地址、管理页、数据目录与安全开关，风险项黄字提示）。耗时包含排队、读请求体、
 dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS 处理。它**故意不写文件**，
 也**不记录 query string**，因为媒体 URL 里带令牌。
 

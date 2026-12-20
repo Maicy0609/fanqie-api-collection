@@ -31,13 +31,20 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("fqapi-server: {message}");
+            eprintln!(
+                "{} {message}",
+                fqapi_core::core_log::paint("1;31", "fqapi-server: error:")
+            );
             ExitCode::FAILURE
         }
     }
 }
 
 async fn run() -> Result<(), String> {
+    // Startup clock: from process entry (as close as user code gets to
+    // "command typed") until the listener is bound and the banner prints,
+    // i.e. when the API is actually usable.
+    let started = std::time::Instant::now();
     // `login` subcommand: capture the web cookie via a dedicated browser
     // window + CDP, store it encrypted, and exit without serving.
     let mut argv = std::env::args().skip(1);
@@ -133,31 +140,7 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("listen {}: {e}", cfg.listen))?;
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
 
-    eprintln!("fqapi-server listening on http://{bound}");
-    eprintln!("  data dir:       {}", cfg.data_dir.display());
-    eprintln!("  tokens:         {}", cfg.tokens.len());
-    eprintln!("  anonymous read: {}", cfg.anonymous_read);
-    eprintln!("  deadline:       {}s", cfg.timeout.as_secs());
-    eprintln!("  concurrency:    {}", cfg.max_concurrency);
-    if cfg.account_routes {
-        // Not a warning about a bug: these routes put a user's upstream cookie
-        // into this process, so an operator who does not need account capture
-        // should know they are on.
-        eprintln!(
-            "  account routes: ENABLED — /api/v1/account/* forwards a user's upstream \
-             cookie; pass --no-account-routes (or FQ_ACCOUNT_ROUTES=0) to refuse them"
-        );
-    } else {
-        eprintln!("  account routes: disabled");
-    }
-    if cfg.account_write && cfg.account_routes {
-        eprintln!(
-            "  account write: ENABLED — shelf/progress/comment writes modify \
-             the user's Fanqie account"
-        );
-    } else {
-        eprintln!("  account write: disabled (default)");
-    }
+    fqapi_server::term::print_banner(&cfg, bound, started.elapsed());
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -170,7 +153,11 @@ async fn run() -> Result<(), String> {
     // Waits for an in-flight device-pool commit before returning, so a restart
     // cannot race a rename that is already queued.
     runtime::shutdown().await?;
-    eprintln!("fqapi-server stopped");
+    fqapi_core::core_log::flush_terminal();
+    eprintln!(
+        "{}",
+        fqapi_core::core_log::paint("2", "fqapi-server stopped")
+    );
     Ok(())
 }
 
@@ -245,7 +232,10 @@ async fn shutdown_signal() {
         _ = ctrl_c => {},
         _ = terminate => {},
     }
-    eprintln!("fqapi-server: shutting down");
+    eprintln!(
+        "{}",
+        fqapi_core::core_log::paint("33", "fqapi-server: shutting down…")
+    );
 }
 
 #[cfg(test)]

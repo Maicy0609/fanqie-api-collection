@@ -5,7 +5,8 @@
 //!
 //! Launches the operator's own Chrome/Edge with an isolated
 //! `--user-data-dir` (`<data-dir>/browser-profile`) and
-//! `--remote-debugging-port=0`, opens fanqienovel.com so the operator can
+//! `--remote-debugging-port=0`, opens the writer login page
+//! (https://fanqienovel.com/main/writer/login) so the operator can
 //! log in normally (including the QR scan inside the web login page),
 //! then polls the DevTools Protocol for the login cookies and stores
 //! them through [`CookieStore`] (pool-key encrypted `cookie.enc`).
@@ -33,14 +34,32 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::cookie_store::CookieStore;
 
-pub const LOGIN_URL: &str = "https://fanqienovel.com/";
+pub const LOGIN_URL: &str = "https://fanqienovel.com/main/writer/login";
 const PROFILE_DIR: &str = "browser-profile";
+const PID_FILE: &str = "fqapi-browser.pid";
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// How long to wait for the DevTools port after launch. This is the
+/// *startup* budget only, separate from the login budget
+/// (`LoginOptions::timeout`), which starts once the port is ready:
+/// a slow first-run profile creation must not eat the time the
+/// operator needs to type/scan, and neither budget may kill a headed
+/// window the operator is still using (see `run_login_job`).
+const STARTUP_TIMEOUT_HEADED: Duration = Duration::from_secs(180);
+const STARTUP_TIMEOUT_RENEW: Duration = Duration::from_secs(60);
+
+fn startup_timeout(renew: bool) -> Duration {
+    if renew {
+        STARTUP_TIMEOUT_RENEW
+    } else {
+        STARTUP_TIMEOUT_HEADED
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginOptions {
@@ -49,6 +68,12 @@ pub struct LoginOptions {
     pub timeout: Duration,
     /// Headless relaunch of the kept profile to refresh the cookie.
     pub renew: bool,
+    /// Result/error messages in English. Set by the `login` subcommand,
+    /// whose output lands on a terminal (possibly without CJK fonts or
+    /// on a legacy codepage); the admin HTTP path keeps Chinese, which
+    /// the admin page displays. Progress messages are admin-only and
+    /// always Chinese.
+    pub english: bool,
 }
 
 impl Default for LoginOptions {
@@ -58,6 +83,7 @@ impl Default for LoginOptions {
             browser: None,
             timeout: Duration::from_secs(300),
             renew: false,
+            english: false,
         }
     }
 }
@@ -67,7 +93,12 @@ pub fn parse_login_args(
     args: impl IntoIterator<Item = String>,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<LoginOptions, String> {
-    let mut opts = LoginOptions::default();
+    // The subcommand prints to a terminal: English, like every other
+    // terminal/log line. The admin page path keeps Chinese messages.
+    let mut opts = LoginOptions {
+        english: true,
+        ..LoginOptions::default()
+    };
     if let Some(dir) = env("FQ_DATA_DIR") {
         opts.data_dir = PathBuf::from(dir);
     }
@@ -100,12 +131,26 @@ pub fn parse_login_args(
     Ok(opts)
 }
 
+/// Picks the message language for a login result/error: English for
+/// the terminal subcommand, Chinese for the admin page.
+fn msg(english: bool, zh: String, en: String) -> String {
+    if english {
+        en
+    } else {
+        zh
+    }
+}
+
 /// Progress of an HTTP-triggered login capture, for the admin state API.
 /// One capture at a time: the browser profile is a single directory, so a
 /// second concurrent launch would fight over it.
 #[derive(Default)]
 pub struct LoginJob {
     phase: Mutex<LoginPhase>,
+    /// Set by the admin page's manual "已登录，获取 Cookie" button while
+    /// a capture is running: poll immediately and accept a session
+    /// cookie even if the CSRF cookie has not appeared yet.
+    capture_requested: AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -139,7 +184,32 @@ impl LoginJob {
             return false;
         }
         *phase = LoginPhase::Running(None);
+        self.capture_requested.store(false, Ordering::SeqCst);
         true
+    }
+
+    /// Manual capture request from the admin page. Returns `true` when
+    /// a capture is already running and has been signalled to poll now;
+    /// `false` when idle, so the caller should start a capture instead.
+    pub fn request_capture(&self) -> bool {
+        let running = matches!(
+            &*self
+                .phase
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            LoginPhase::Running(_)
+        );
+        if running {
+            self.capture_requested.store(true, Ordering::SeqCst);
+            self.progress(
+                "收到手动获取请求，正在检查登录窗口的 fanqienovel.com Cookie…".to_string(),
+            );
+        }
+        running
+    }
+
+    fn take_capture_request(&self) -> bool {
+        self.capture_requested.swap(false, Ordering::SeqCst)
     }
 
     pub fn progress(&self, message: String) {
@@ -201,45 +271,179 @@ pub fn run_login_into(opts: &LoginOptions, store: Option<&CookieStore>) -> Resul
     run_login_job(opts, store, None)
 }
 
+fn resolve_browser(opts: &LoginOptions) -> Result<PathBuf, String> {
+    match &opts.browser {
+        Some(path) => {
+            let cleaned = PathBuf::from(path.to_string_lossy().trim().trim_matches('"'));
+            if !cleaned.is_file() {
+                return Err(msg(
+                    opts.english,
+                    format!(
+                        "指定的浏览器不存在：{}。检查 --browser/FQ_BROWSER 路径，\
+                         或改用管理页 /admin 手动粘贴 Cookie。",
+                        cleaned.display()
+                    ),
+                    format!(
+                        "browser not found: {}. Check --browser/FQ_BROWSER, \
+                         or paste the cookie manually in /admin.",
+                        cleaned.display()
+                    ),
+                ));
+            }
+            Ok(cleaned)
+        }
+        None => find_browser().ok_or_else(|| {
+            msg(
+                opts.english,
+                "未找到 Chrome/Edge/Chromium。请安装其一，或用 --browser <path> 指定，\
+                 或改用管理页 /admin 手动粘贴 Cookie。"
+                    .to_string(),
+                "no Chrome/Edge/Chromium found. Install one, pass \
+                 --browser <path>, or paste the cookie manually in /admin."
+                    .to_string(),
+            )
+        }),
+    }
+}
+
+fn profile_dir(opts: &LoginOptions) -> Result<PathBuf, String> {
+    let profile = opts.data_dir.join(PROFILE_DIR);
+    std::fs::create_dir_all(&profile).map_err(|e| format!("create {}: {e}", profile.display()))?;
+    Ok(profile.canonicalize().unwrap_or(profile))
+}
+
+/// Headless relaunch of the kept profile to read cookies the operator
+/// already produced by logging in. This is the recovery path when the
+/// headed window was closed before capture finished (cookies persist
+/// in the profile), and the manual-capture path when no window is open.
+fn recover_headless(
+    opts: &LoginOptions,
+    store: Option<&CookieStore>,
+    job: Option<&LoginJob>,
+    browser: &Path,
+    profile: &Path,
+) -> Result<String, String> {
+    cleanup_stale_profile(profile, opts.english)?;
+    let mut recover_opts = opts.clone();
+    recover_opts.renew = true;
+    recover_opts.timeout = Duration::from_secs(60);
+    if let Some(job) = job {
+        job.progress(
+            "登录窗口已关闭，正在无头重开同一 profile 读取已保存的登录 Cookie…".to_string(),
+        );
+    }
+    let log_path = profile.join("browser-launch.log");
+    let mut child = launch(browser, profile, true, &log_path, opts.english)?;
+    let _ = std::fs::write(profile.join(PID_FILE), child.id().to_string());
+    let result = capture(
+        profile,
+        &recover_opts,
+        store,
+        &mut child,
+        browser,
+        &log_path,
+        job,
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(profile.join(PID_FILE));
+    let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+    result
+}
+
+/// Manual "已登录，获取 Cookie": poll the still-open login window if
+/// there is one, otherwise headless-relaunch the kept profile and read
+/// the persisted login cookie. Lets the operator tell the backend
+/// "I am logged in, take the cookie now" instead of waiting on the
+/// automatic poll or re-running the whole scan flow.
+pub fn capture_now(
+    opts: &LoginOptions,
+    store: Option<&CookieStore>,
+    job: Option<&LoginJob>,
+) -> Result<String, String> {
+    let profile = profile_dir(opts)?;
+    if let Some(ws_url) = existing_ws_url(&profile) {
+        if let Some(job) = job {
+            // Accept a session cookie even without CSRF on manual ask.
+            job.capture_requested.store(true, Ordering::SeqCst);
+            job.progress("正在检查登录窗口的 fanqienovel.com Cookie…".to_string());
+        }
+        let mut manual_opts = opts.clone();
+        manual_opts.timeout = Duration::from_secs(30);
+        // Never close a window we did not launch in this run.
+        return capture_from_ws(&ws_url, &manual_opts, store, false, job);
+    }
+    let browser = resolve_browser(opts)?;
+    recover_headless(opts, store, job, &browser, &profile).map_err(|e| {
+        msg(
+            opts.english,
+            format!(
+                "未检测到已登录的 Cookie（{e}）。请先点「网页登录」在窗口完成登录，\
+                 登录后点「已登录，获取 Cookie」，或改用管理页 /admin 手动粘贴 Cookie。"
+            ),
+            format!(
+                "no logged-in cookie detected ({e}). Log in via the web \
+                 login window first, or paste the cookie manually in /admin."
+            ),
+        )
+    })
+}
+
 pub fn run_login_job(
     opts: &LoginOptions,
     store: Option<&CookieStore>,
     job: Option<&LoginJob>,
 ) -> Result<String, String> {
-    let browser = match &opts.browser {
-        Some(path) => {
-            let cleaned = PathBuf::from(path.to_string_lossy().trim().trim_matches('"'));
-            if !cleaned.is_file() {
-                return Err(format!(
-                    "指定的浏览器不存在：{}。检查 --browser/FQ_BROWSER 路径，                     或改用管理页 /admin 手动粘贴 Cookie。",
-                    cleaned.display()
-                ));
-            }
-            cleaned
-        }
-        None => find_browser().ok_or_else(|| {
-            "未找到 Chrome/Edge/Chromium。请安装其一，或用 --browser <path> 指定，\
-             或改用管理页 /admin 手动粘贴 Cookie。"
-                .to_string()
-        })?,
-    };
+    let browser = resolve_browser(opts)?;
     if !opts.renew && !gui_available() {
-        return Err(
+        return Err(msg(
+            opts.english,
             "当前环境无图形桌面（未检测到 DISPLAY/WAYLAND_DISPLAY），无法打开登录窗口。\
              无桌面 Linux 兜底：①在有桌面的机器登录 fanqienovel.com 复制 Cookie，\
-             到管理页 /admin 手动粘贴保存；②若此前已扫码登录过、profile 还在，\
+             到管理页 /admin 手动粘贴保存；②若此前已网页登录过、profile 还在，\
              用「静默续期」（无头）刷新。"
                 .to_string(),
-        );
+            "no graphical desktop here (no DISPLAY/WAYLAND_DISPLAY), cannot \
+             open the login window. Headless fallback: log in to \
+             fanqienovel.com on a desktop machine and paste the cookie in \
+             /admin, or use `login --renew` if a profile already exists."
+                .to_string(),
+        ));
     }
-    let profile = opts.data_dir.join(PROFILE_DIR);
-    std::fs::create_dir_all(&profile).map_err(|e| format!("create {}: {e}", profile.display()))?;
-    // A stale port file from a previous run would point at a dead browser.
-    let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+    let profile = profile_dir(opts)?;
 
-    let profile = profile.canonicalize().unwrap_or_else(|_| profile.clone());
+    // A previous capture may have left its headed window open on
+    // purpose (startup/login timeout must not kill a window the
+    // operator is typing in). If that browser is still reachable over
+    // CDP, reuse it instead of launching a second instance into the
+    // same profile — the second instance only forwards to the first,
+    // fights it for the profile LevelDB locks, and never recreates
+    // DevToolsActivePort. Do not delete the port file before probing:
+    // it is the only handle on the still-running browser.
+    if let Some(ws_url) = existing_ws_url(&profile) {
+        if let Some(job) = job {
+            job.progress("检测到上次登录窗口仍在，继续等待登录（窗口不会被关闭）。".to_string());
+        }
+        // Never close a window we did not launch in this run.
+        let result = capture_from_ws(&ws_url, opts, store, false, job);
+        if result.is_err() && !opts.renew && existing_ws_url(&profile).is_none() {
+            // The operator closed the window (possibly right after a
+            // successful login): cookies persist in the profile, so
+            // recover them headless instead of reporting failure.
+            if let Ok(recovered) = recover_headless(opts, store, job, &browser, &profile) {
+                return Ok(recovered);
+            }
+        }
+        return result;
+    }
+    // No reachable browser: clear a stale/orphaned one holding the
+    // profile lock before launching, or the new instance hits the
+    // same LevelDB LOCK errors and its debug port never appears.
+    cleanup_stale_profile(&profile, opts.english)?;
+
     let log_path = profile.join("browser-launch.log");
-    let mut child = launch(&browser, &profile, opts.renew, &log_path)?;
+    let mut child = launch(&browser, &profile, opts.renew, &log_path, opts.english)?;
+    let _ = std::fs::write(profile.join(PID_FILE), child.id().to_string());
     if let Some(job) = job {
         job.progress(format!(
             "已启动 {}（pid {}），请在打开的窗口完成登录。",
@@ -247,11 +451,57 @@ pub fn run_login_job(
             child.id()
         ));
     }
-    let result = capture(&profile, opts, store, &mut child, &browser, &log_path);
-    // Browser.close is best-effort inside capture; always reap the child
-    // so no orphaned browser keeps the profile locked.
-    let _ = child.kill();
-    let _ = child.wait();
+    let mut result = capture(&profile, opts, store, &mut child, &browser, &log_path, job);
+    if result.is_err() && !opts.renew {
+        // Headed capture failed. If the browser process is gone, the
+        // operator closed the window — possibly right after logging
+        // in successfully, before the poll noticed. The login cookie
+        // persists in the profile; recover it headless. If the window
+        // is still open, leave it alone (handled below).
+        let exited = matches!(child.try_wait(), Ok(Some(_)));
+        if exited {
+            match recover_headless(opts, store, job, &browser, &profile) {
+                Ok(recovered) => result = Ok(recovered),
+                Err(recovery) => {
+                    if let Err(original) = &result {
+                        result = Err(msg(
+                            opts.english,
+                            format!("{original} 已尝试从 profile 恢复 Cookie，未成功：{recovery}"),
+                            format!(
+                                "{original} Tried recovering the cookie from the \
+                                 profile; that failed too: {recovery}"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    match &result {
+        Ok(_) => {
+            // Browser.close already sent inside capture; reap so no
+            // orphan keeps the profile locked.
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(profile.join(PID_FILE));
+            let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+        }
+        Err(_) if opts.renew => {
+            // Headless: nobody is typing in it, always reap.
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(profile.join(PID_FILE));
+        }
+        Err(_) => {
+            // Headed failure (startup or login timeout, CDP drop):
+            // leave the window open. The operator may still be
+            // typing/scanning in it; killing it here was the bug.
+            // Dropping `child` detaches without killing, and the pid
+            // file + DevToolsActivePort stay so the next trigger
+            // reuses this window (or cleans it up if it has exited).
+            drop(child);
+        }
+    }
     result
 }
 
@@ -277,14 +527,30 @@ fn gui_available_from(display: bool, wayland: bool) -> bool {
     }
 }
 
+/// Path as passed to Chrome. `canonicalize` on Windows yields a
+/// verbatim `\\?\E:\\...` path; Chrome mishandles it as a profile
+/// directory (LevelDB LOCK errors under the `\\?\` prefix), so strip
+/// the verbatim prefix for the browser argument.
+fn profile_arg(profile: &Path) -> String {
+    let raw = profile.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    }
+}
+
 fn launch(
     browser: &Path,
     profile: &Path,
     headless: bool,
     log_path: &Path,
+    english: bool,
 ) -> Result<Child, String> {
     let mut cmd = Command::new(browser);
-    cmd.arg(format!("--user-data-dir={}", profile.display()))
+    cmd.arg(format!("--user-data-dir={}", profile_arg(profile)))
         .arg("--remote-debugging-port=0")
         .arg("--remote-debugging-address=127.0.0.1")
         .arg("--no-first-run")
@@ -300,10 +566,18 @@ fn launch(
         .stdout(Stdio::null())
         .stderr(stderr);
     cmd.spawn().map_err(|e| {
-        format!(
-            "启动浏览器 {} 失败：{e}。确认 Chrome/Edge 可正常打开（无桌面环境请改用\
-             管理页 /admin 手动粘贴 Cookie，或用静默续期无头刷新）。",
-            browser.display()
+        msg(
+            english,
+            format!(
+                "启动浏览器 {} 失败：{e}。确认 Chrome/Edge 可正常打开（无桌面环境请改用\
+                 管理页 /admin 手动粘贴 Cookie，或用静默续期无头刷新）。",
+                browser.display()
+            ),
+            format!(
+                "failed to launch browser {}: {e}. Check Chrome/Edge starts \
+                 normally (headless: paste the cookie in /admin, or renew).",
+                browser.display()
+            ),
         )
     })
 }
@@ -315,72 +589,239 @@ fn capture(
     child: &mut Child,
     browser: &Path,
     log_path: &Path,
+    job: Option<&LoginJob>,
+) -> Result<String, String> {
+    // Startup budget only; the login budget starts in capture_from_ws
+    // once the port is ready, so slow browser startup does not eat
+    // the operator's typing/scanning time.
+    let startup_deadline = Instant::now() + startup_timeout(opts.renew);
+    let ws_url = wait_for_ws_url(
+        profile,
+        startup_deadline,
+        child,
+        browser,
+        log_path,
+        job,
+        opts.english,
+    )?;
+    capture_from_ws(&ws_url, opts, store, true, job)
+}
+
+/// Polls CDP for the login cookie. `close_on_success` is false when
+/// reusing a window left open by a previous run: we did not launch
+/// it in this run, so we never close it. On timeout nothing is
+/// closed either; the caller decides the child process's fate.
+fn capture_from_ws(
+    ws_url: &str,
+    opts: &LoginOptions,
+    store: Option<&CookieStore>,
+    close_on_success: bool,
+    job: Option<&LoginJob>,
 ) -> Result<String, String> {
     let deadline = Instant::now() + opts.timeout;
-    let ws_url = wait_for_ws_url(profile, deadline, child, browser, log_path)?;
-    let mut cdp = Cdp::connect(&ws_url)?;
+    let mut cdp = Cdp::connect(ws_url)?;
     if !opts.renew {
-        eprintln!("已打开番茄登录页，请在浏览器窗口完成登录（可扫码）；检测到登录态后自动保存…");
+        eprintln!("login page opened; finish logging in in the browser window - the cookie is saved automatically once detected");
     }
+    if let Some(job) = job {
+        job.progress(
+            "登录窗口已打开，正在轮询检测 fanqienovel.com 登录 Cookie…\
+             登录后若无反应，点「已登录，获取 Cookie」。"
+                .to_string(),
+        );
+    }
+    // A session cookie without passport_csrf_token is still a logged-in
+    // cookie (CookieStore accepts it; only web write routes need CSRF).
+    // Give CSRF a short grace period to appear, then save session-only
+    // instead of polling forever while the operator thinks it hung.
+    const CSRF_GRACE: Duration = Duration::from_secs(10);
+    let mut session_only_since: Option<Instant> = None;
+    let mut manual = false;
+    let mut last_progress = Instant::now();
     loop {
-        if let Some(cookie) = poll_cookies(&mut cdp)? {
-            let owned;
-            let store = if let Some(store) = store {
-                store
-            } else {
-                owned = CookieStore::load(&opts.data_dir);
-                &owned
-            };
-            let status = store.save(&cookie)?;
-            let _ = cdp.call("Browser.close", &serde_json::json!({}));
-            return Ok(format!(
-                "登录 Cookie 已保存到 {}（含 session{}）。",
-                opts.data_dir.join("cookie.enc").display(),
-                if status.has_csrf {
-                    " 与 passport_csrf_token"
-                } else {
-                    "，但缺 passport_csrf_token，网页写接口可能不可用"
+        if let Some(job) = job {
+            manual = manual || job.take_capture_request();
+        }
+        match poll_cookies(&mut cdp) {
+            Ok(Some(polled)) => {
+                let ready = polled.has_csrf
+                    || manual
+                    || session_only_since.is_some_and(|since| since.elapsed() >= CSRF_GRACE);
+                if ready {
+                    let owned;
+                    let store = if let Some(store) = store {
+                        store
+                    } else {
+                        owned = CookieStore::load(&opts.data_dir);
+                        &owned
+                    };
+                    let status = store.save(&polled.header).map_err(|e| {
+                        msg(
+                            opts.english,
+                            e,
+                            "failed to save the login cookie (pool key not ready                              or cookie rejected)"
+                                .to_string(),
+                        )
+                    })?;
+                    if close_on_success {
+                        let _ = cdp.call("Browser.close", &serde_json::json!({}));
+                    }
+                    return Ok(msg(
+                        opts.english,
+                        format!(
+                            "登录 Cookie 已保存到 {}（含 session{}）。",
+                            opts.data_dir.join("cookie.enc").display(),
+                            if status.has_csrf {
+                                " 与 passport_csrf_token"
+                            } else {
+                                "，但缺 passport_csrf_token，网页写接口可能不可用"
+                            }
+                        ),
+                        format!(
+                            "login cookie saved to {} (session{}).",
+                            opts.data_dir.join("cookie.enc").display(),
+                            if status.has_csrf {
+                                " + passport_csrf_token"
+                            } else {
+                                ", no passport_csrf_token - web write routes may not work"
+                            }
+                        ),
+                    ));
                 }
-            ));
+                if session_only_since.is_none() {
+                    session_only_since = Some(Instant::now());
+                    if let Some(job) = job {
+                        job.progress(
+                            "已检测到登录态，等待 passport_csrf_token…\
+                             也可点「已登录，获取 Cookie」立即保存。"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            Ok(None) => {
+                session_only_since = None;
+                if manual {
+                    if let Some(job) = job {
+                        job.progress(
+                            "手动检查未发现登录 Cookie，请确认窗口里已登录成功后重试。".to_string(),
+                        );
+                    }
+                    manual = false;
+                }
+            }
+            Err(e) if e.contains("closed") => {
+                return Err(msg(
+                    opts.english,
+                    format!(
+                        "与登录窗口的连接断开（窗口可能已关闭）：{e}。\
+                         若已登录成功，后端会尝试从 profile 恢复 Cookie；\
+                         也可点「已登录，获取 Cookie」，或改用管理页 /admin 手动粘贴 Cookie。"
+                    ),
+                    format!(
+                        "connection to the login window dropped (window closed?): {e}. \
+                         If you finished logging in, the cookie is recovered from \
+                         the profile; otherwise rerun login or paste it in /admin."
+                    ),
+                ));
+            }
+            Err(e) => {
+                // Transient CDP error: keep polling until the deadline
+                // instead of failing the whole capture on one bad poll.
+                if let Some(job) = job {
+                    job.progress(format!("轮询登录 Cookie 出错，继续重试：{e}"));
+                }
+            }
         }
         if Instant::now() >= deadline {
-            return Err(if opts.renew {
-                "静默续期失败：浏览器 profile 登录态已失效，请重新运行 fqapi-server login。"
-                    .to_string()
-            } else {
-                "超时未检测到登录态。确认已在打开的窗口登录 fanqienovel.com 后重试，\
-                 或改用管理页 /admin 手动粘贴 Cookie。"
-                    .to_string()
+            return Err(match (opts.renew, opts.english) {
+                (true, true) => "renew failed: the browser profile session has \
+                     expired; run a fresh web login."
+                    .to_string(),
+                (true, false) => {
+                    "静默续期失败：浏览器 profile 登录态已失效，请重新网页登录。".to_string()
+                }
+                (false, true) => "timed out waiting for login; the window was \
+                     left open. Finish logging in and rerun login (it reuses \
+                     the window), or paste the cookie manually in /admin."
+                    .to_string(),
+                (false, false) => "超时未检测到登录态，登录窗口未关闭：请在窗口完成登录后点\
+                     「已登录，获取 Cookie」（会立即检查该窗口），或再次点「网页登录」\
+                     复用该窗口继续检测，或改用管理页 /admin 手动粘贴 Cookie。"
+                    .to_string(),
             });
         }
-        std::thread::sleep(POLL_INTERVAL);
+        if let Some(job) = job {
+            if last_progress.elapsed() >= Duration::from_secs(15) {
+                last_progress = Instant::now();
+                job.progress(
+                    "正在等待登录…后端每 2 秒检查一次 fanqienovel.com Cookie；\
+                     登录后若无反应，点「已登录，获取 Cookie」。"
+                        .to_string(),
+                );
+            }
+        }
+        // Interruptible sleep so the manual button polls immediately.
+        let wait_until = Instant::now() + POLL_INTERVAL;
+        while Instant::now() < wait_until {
+            if let Some(job) = job {
+                if job.take_capture_request() {
+                    manual = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
 }
 
 /// One CDP cookie poll. `Ok(None)` = not logged in yet.
-fn poll_cookies(cdp: &mut Cdp) -> Result<Option<String>, String> {
+fn poll_cookies(cdp: &mut Cdp) -> Result<Option<CookiePoll>, String> {
     // Storage.getCookies is the current browser-level call;
-    // Network.getAllCookies is the older name for the same data.
-    let result = match cdp.call("Storage.getCookies", &serde_json::json!({})) {
-        Ok(v) => v,
-        Err(_) => cdp.call("Network.getAllCookies", &serde_json::json!({}))?,
-    };
-    let cookies = result
+    // Network.getAllCookies is the older name for the same data. Try
+    // both: Storage can return an empty list for the wrong context
+    // while Network still sees the login cookie (and vice versa), and
+    // an empty-but-successful Storage reply must not mask that.
+    let storage = cdp.call("Storage.getCookies", &serde_json::json!({}));
+    if let Ok(result) = &storage {
+        if let Some(polled) = cookie_header_from_cdp(&cookies_array(result)) {
+            return Ok(Some(polled));
+        }
+    }
+    match cdp.call("Network.getAllCookies", &serde_json::json!({})) {
+        Ok(result) => Ok(cookie_header_from_cdp(&cookies_array(&result))),
+        Err(network_err) => match storage {
+            // Storage answered (just not logged in yet); a Network
+            // failure on top of that is not a capture failure.
+            Ok(_) => Ok(None),
+            Err(storage_err) => Err(format!(
+                "Storage.getCookies: {storage_err}; Network.getAllCookies: {network_err}"
+            )),
+        },
+    }
+}
+
+fn cookies_array(result: &serde_json::Value) -> Vec<serde_json::Value> {
+    result
         .get("cookies")
         .and_then(|c| c.as_array())
         .cloned()
-        .unwrap_or_default();
-    Ok(cookie_header_from_cdp(&cookies))
+        .unwrap_or_default()
+}
+
+/// One poll's login cookie, if a session cookie exists yet.
+struct CookiePoll {
+    header: String,
+    has_csrf: bool,
 }
 
 /// Builds a `Cookie:` header value from CDP cookie objects, keeping only
-/// fanqienovel.com cookies. Returns `None` until a session cookie with a
-/// non-empty value exists; a session without CSRF is accepted only as a
-/// last resort by the caller timing out — here we require both so the
-/// stored cookie is immediately usable for web write routes, unless the
-/// session is present and CSRF never arrives (handled by timeout error
-/// message pointing at manual paste).
-fn cookie_header_from_cdp(cookies: &[serde_json::Value]) -> Option<String> {
+/// fanqienovel.com cookies (exact host or subdomain). Returns `None`
+/// until a session cookie with a non-empty value exists. CSRF presence
+/// is reported separately: a session without `passport_csrf_token` is
+/// still logged in, and the caller decides how long to wait for CSRF
+/// before saving session-only.
+fn cookie_header_from_cdp(cookies: &[serde_json::Value]) -> Option<CookiePoll> {
     let mut parts: Vec<String> = Vec::new();
     let mut has_session = false;
     let mut has_csrf = false;
@@ -392,7 +833,8 @@ fn cookie_header_from_cdp(cookies: &[serde_json::Value]) -> Option<String> {
         ) else {
             continue;
         };
-        if value.is_empty() || !domain.trim_start_matches('.').ends_with("fanqienovel.com") {
+        let host = domain.trim_start_matches('.');
+        if value.is_empty() || !(host == "fanqienovel.com" || host.ends_with(".fanqienovel.com")) {
             continue;
         }
         // Header safety: CDP values should already be cookie-safe; skip
@@ -416,59 +858,261 @@ fn cookie_header_from_cdp(cookies: &[serde_json::Value]) -> Option<String> {
             parts.push(format!("{name}={value}"));
         }
     }
-    (has_session && has_csrf).then(|| parts.join("; "))
+    has_session.then(|| CookiePoll {
+        header: parts.join("; "),
+        has_csrf,
+    })
 }
 
 fn stderr_tail(log_path: &Path) -> String {
     std::fs::read_to_string(log_path).map_or_default(|t| {
         let tail: Vec<&str> = t.lines().rev().take(3).collect();
-        tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
+        let joined = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
+        // Chrome stderr lines are huge; keep the status message readable.
+        let mut chars = joined.chars();
+        let head: String = chars.by_ref().take(500).collect();
+        if chars.next().is_some() {
+            format!("{head}…")
+        } else {
+            head
+        }
     })
 }
 
 fn wait_for_ws_url(
     profile: &Path,
-    deadline: Instant,
+    startup_deadline: Instant,
     child: &mut Child,
     browser: &Path,
     log_path: &Path,
+    job: Option<&LoginJob>,
+    english: bool,
 ) -> Result<String, String> {
-    // Debug port should appear within seconds; cap separately so a
-    // browser that never starts does not fake "running" for 5 minutes.
-    let port_deadline = Instant::now() + Duration::from_secs(30);
-    let deadline = deadline.min(port_deadline);
-    let port_file = profile.join("DevToolsActivePort");
+    let started = Instant::now();
+    let mut last_progress = started;
     loop {
-        if let Ok(text) = std::fs::read_to_string(&port_file) {
-            if let Some((port, _path)) = parse_active_port(&text) {
-                if let Ok(body) = http_get_local(port, "/json/version") {
-                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
-                        if let Some(url) =
-                            value.get("webSocketDebuggerUrl").and_then(|v| v.as_str())
-                        {
-                            return Ok(url.to_string());
-                        }
-                    }
-                }
-            }
+        if let Some(url) = existing_ws_url(profile) {
+            return Ok(url);
         }
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!(
-                "浏览器 {} 启动后即退出（{status}），窗口未打开。stderr: {}。\
-                 或改用管理页 /admin 手动粘贴 Cookie。",
-                browser.display(),
-                stderr_tail(log_path)
+            // Race: the port may have come up just before exit.
+            if let Some(url) = existing_ws_url(profile) {
+                return Ok(url);
+            }
+            // Exit code 0 here usually means the operator closed the
+            // window — possibly after a successful login the poll had
+            // not noticed yet. Do not claim the window never opened
+            // (stderr may show "DevTools listening"); the caller
+            // recovers the persisted cookie from the profile.
+            return Err(msg(
+                english,
+                format!(
+                    "浏览器 {} 已退出（{status}）。若你已登录并关闭窗口，\
+                     后端会尝试从 profile 恢复 Cookie，也可点「已登录，获取 Cookie」；\
+                     若窗口从未打开，确认 Chrome/Edge 可正常启动。stderr: {}。\
+                     或改用管理页 /admin 手动粘贴 Cookie。",
+                    browser.display(),
+                    stderr_tail(log_path)
+                ),
+                format!(
+                    "browser {} exited ({status}). If you logged in and closed \
+                     the window, the cookie is recovered from the profile; if \
+                     no window opened, check Chrome/Edge starts normally. \
+                     stderr: {}. Or paste the cookie manually in /admin.",
+                    browser.display(),
+                    stderr_tail(log_path)
+                ),
             ));
         }
-        if Instant::now() >= deadline {
-            return Err(format!(
-                "浏览器 {} 调试端口 30 秒未就绪。stderr: {}。确认 Chrome/Edge \
-                 可正常启动，或改用管理页 /admin 手动粘贴 Cookie。",
-                browser.display(),
-                stderr_tail(log_path)
+        if Instant::now() >= startup_deadline {
+            return Err(msg(
+                english,
+                format!(
+                    "浏览器 {} 调试端口 {} 秒未就绪，登录窗口未关闭：若窗口已打开，\
+                     请在窗口完成登录后再次点「网页登录」（会复用该窗口）；若窗口未打开，\
+                     请先关闭旧的登录窗口再重试。stderr: {}。",
+                    browser.display(),
+                    started.elapsed().as_secs(),
+                    stderr_tail(log_path)
+                ),
+                format!(
+                    "browser {} debug port not ready after {}s; the window was \
+                     left open. If it is open, finish logging in and rerun \
+                     login (reuses the window); if not, close the old window \
+                     and retry. stderr: {}.",
+                    browser.display(),
+                    started.elapsed().as_secs(),
+                    stderr_tail(log_path)
+                ),
             ));
+        }
+        if let Some(job) = job {
+            if last_progress.elapsed() >= Duration::from_secs(15) {
+                last_progress = Instant::now();
+                job.progress(format!(
+                    "浏览器已启动（pid {}），等待调试端口就绪…窗口打开后请继续登录，不要关闭。",
+                    child.id()
+                ));
+            }
         }
         std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// WS URL of a browser already running on this profile, if its
+/// DevTools port still answers. Validates the URL shape so a stale
+/// port file pointing at an unrelated local service is not trusted.
+fn existing_ws_url(profile: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(profile.join("DevToolsActivePort")).ok()?;
+    let (port, _path) = parse_active_port(&text)?;
+    let body = http_get_local(port, "/json/version").ok()?;
+    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let url = value.get("webSocketDebuggerUrl")?.as_str()?;
+    url.contains("/devtools/browser").then(|| url.to_string())
+}
+
+/// Clears an orphaned browser holding the profile lock when its
+/// DevTools port no longer answers (so it cannot be reused).
+/// Kills only a recorded pid whose process image is still a
+/// Chromium-family browser (guards against pid reuse), then removes
+/// stale singleton/port files. If a lock file cannot be removed, a
+/// live process still holds the profile: fail with guidance instead
+/// of launching into LevelDB LOCK errors.
+fn cleanup_stale_profile(profile: &Path, english: bool) -> Result<(), String> {
+    let mut pids: Vec<u32> = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(profile.join(PID_FILE)) {
+        if let Some(pid) = parse_pid(&text) {
+            pids.push(pid);
+        }
+    }
+    if let Some(pid) = singleton_lock_pid(profile) {
+        if !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    for pid in pids {
+        if pid != std::process::id() && process_is_browser(pid) {
+            kill_process_tree(pid);
+            for _ in 0..30 {
+                if !process_is_browser(pid) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(profile.join(PID_FILE));
+    let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+    let mut locked = Vec::new();
+    for name in [
+        "SingletonLock",
+        "SingletonCookie",
+        "SingletonSocket",
+        "lockfile",
+    ] {
+        let path = profile.join(name);
+        if (path.exists() || path.symlink_metadata().is_ok())
+            && std::fs::remove_file(&path).is_err()
+            && path.exists()
+        {
+            locked.push(name);
+        }
+    }
+    if locked.is_empty() {
+        Ok(())
+    } else {
+        Err(msg(
+            english,
+            format!(
+                "登录 profile 被旧浏览器进程占用（{} 无法清理）。请先关闭上次的登录\
+                 窗口（或结束其 Chrome/Edge 进程）后重试，或改用管理页 /admin 手动粘贴 Cookie。",
+                locked.join("、")
+            ),
+            format!(
+                "login profile is held by an old browser process ({} could not \
+                 be cleaned). Close the previous login window (or end its \
+                 Chrome/Edge process) and retry, or paste the cookie manually \
+                 in /admin.",
+                locked.join(", ")
+            ),
+        ))
+    }
+}
+
+fn parse_pid(text: &str) -> Option<u32> {
+    text.trim().parse().ok()
+}
+
+/// On Linux/macOS `SingletonLock` is a symlink to `<hostname>-<pid>`.
+fn singleton_lock_pid(profile: &Path) -> Option<u32> {
+    let target = std::fs::read_link(profile.join("SingletonLock")).ok()?;
+    parse_singleton_lock_target(&target.to_string_lossy())
+}
+
+fn parse_singleton_lock_target(target: &str) -> Option<u32> {
+    target.rsplit('-').next()?.trim().parse().ok()
+}
+
+fn is_browser_process_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["chrome", "chromium", "msedge", "microsoft-edge", "edge"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+fn process_is_browser(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .is_ok_and(|out| is_browser_process_name(&String::from_utf8_lossy(&out.stdout)))
+    }
+    #[cfg(unix)]
+    {
+        Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "comm="])
+            .output()
+            .is_ok_and(|out| {
+                out.status.success()
+                    && is_browser_process_name(&String::from_utf8_lossy(&out.stdout))
+            })
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+fn kill_process_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .arg(pid.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        std::thread::sleep(Duration::from_millis(500));
+        if process_is_browser(pid) {
+            let _ = Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = pid;
     }
 }
 
@@ -484,19 +1128,110 @@ fn http_get_local(port: u16, path: &str) -> Result<String, String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))
         .map_err(|e| format!("connect devtools port: {e}"))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(2)))
         .map_err(|e| e.to_string())?;
     let request =
         format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     stream
         .write_all(request.as_bytes())
         .map_err(|e| e.to_string())?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).map_err(|e| e.to_string())?;
-    let (_, body) = raw
-        .split_once("\r\n\r\n")
+    // Do not read to EOF: Chrome's DevTools HTTP server may keep the
+    // connection alive (or answer chunked) despite `Connection: close`,
+    // and waiting for EOF made every probe time out — the browser was
+    // up ("DevTools listening") and the operator could log in, but the
+    // backend never obtained the WS URL and only reported the exit
+    // code after the window was closed. Read until the response is
+    // complete per its headers instead.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        if http_response_complete(&raw) {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                if http_response_complete(&raw) || Instant::now() >= deadline {
+                    break;
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+    }
+    parse_http_body(&raw)
+}
+
+/// Whether `raw` holds a complete HTTP response per its headers
+/// (Content-Length satisfied, or terminal chunk seen).
+fn http_response_complete(raw: &[u8]) -> bool {
+    let Some(head_end) = find_subslice(raw, b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..head_end]).to_ascii_lowercase();
+    let body = &raw[head_end + 4..];
+    if head.contains("transfer-encoding: chunked") {
+        return decode_chunked(body).is_some();
+    }
+    if let Some(len) = head.lines().find_map(|line| {
+        line.strip_prefix("content-length:")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+    }) {
+        return body.len() >= len;
+    }
+    false
+}
+
+fn parse_http_body(raw: &[u8]) -> Result<String, String> {
+    let head_end = find_subslice(raw, b"\r\n\r\n")
         .ok_or_else(|| "devtools http: malformed response".to_string())?;
-    Ok(body.to_string())
+    let head = String::from_utf8_lossy(&raw[..head_end]).to_ascii_lowercase();
+    let body = &raw[head_end + 4..];
+    let decoded = if head.contains("transfer-encoding: chunked") {
+        decode_chunked(body).ok_or_else(|| "devtools http: incomplete chunked body".to_string())?
+    } else if let Some(len) = head.lines().find_map(|line| {
+        line.strip_prefix("content-length:")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+    }) {
+        body[..len.min(body.len())].to_vec()
+    } else {
+        body.to_vec()
+    };
+    String::from_utf8(decoded).map_err(|e| format!("devtools http body utf8: {e}"))
+}
+
+fn decode_chunked(body: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    loop {
+        let line_end = find_subslice(rest, b"\r\n")?;
+        let size_text = std::str::from_utf8(&rest[..line_end]).ok()?;
+        let size = usize::from_str_radix(size_text.trim().split(';').next()?.trim(), 16).ok()?;
+        rest = &rest[line_end + 2..];
+        if size == 0 {
+            return Some(out);
+        }
+        if rest.len() < size + 2 {
+            return None;
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 /// Browser discovery: PATH names first, then well-known install paths.
@@ -818,19 +1553,25 @@ mod tests {
     }
 
     #[test]
-    fn cookie_header_requires_session_and_csrf() {
+    fn cookie_header_session_alone_is_logged_in_csrf_reported() {
+        // Regression: requiring session+CSRF together polled forever
+        // when CSRF never appeared, looking like a hang after login.
         let only_session = vec![cookie("sessionid", "s", ".fanqienovel.com")];
-        assert_eq!(cookie_header_from_cdp(&only_session), None);
+        let polled = cookie_header_from_cdp(&only_session).expect("session is logged in");
+        assert_eq!(polled.header, "sessionid=s");
+        assert!(!polled.has_csrf);
         let both = vec![
             cookie("sessionid", "s", ".fanqienovel.com"),
             cookie("passport_csrf_token", "c", "fanqienovel.com"),
             cookie("other", "x", ".example.com"),
             cookie("sessionid", "dup", ".fanqienovel.com"),
+            cookie("sid_tt", "evil", ".notfanqienovel.com"),
         ];
-        assert_eq!(
-            cookie_header_from_cdp(&both).as_deref(),
-            Some("sessionid=s; passport_csrf_token=c")
-        );
+        let polled = cookie_header_from_cdp(&both).expect("both present");
+        assert_eq!(polled.header, "sessionid=s; passport_csrf_token=c");
+        assert!(polled.has_csrf);
+        let no_session = vec![cookie("passport_csrf_token", "c", ".fanqienovel.com")];
+        assert!(cookie_header_from_cdp(&no_session).is_none());
     }
 
     #[test]
@@ -840,8 +1581,10 @@ mod tests {
             cookie("passport_csrf_token", "a;b", ".fanqienovel.com"),
             cookie("sid_tt", "ok", ".fanqienovel.com"),
         ];
-        // sid_tt counts as session but CSRF value was unsafe -> not ready.
-        assert_eq!(cookie_header_from_cdp(&bad), None);
+        // sid_tt counts as session; unsafe CSRF is skipped, not fatal.
+        let polled = cookie_header_from_cdp(&bad).expect("session present");
+        assert_eq!(polled.header, "sid_tt=ok");
+        assert!(!polled.has_csrf);
     }
 
     #[test]
@@ -922,11 +1665,86 @@ mod tests {
     }
 
     #[test]
+    fn login_url_is_writer_login_page() {
+        assert_eq!(LOGIN_URL, "https://fanqienovel.com/main/writer/login");
+    }
+
+    #[test]
+    fn startup_budget_is_separate_and_longer_than_old_30s() {
+        // Regression: 30s port cap killed the window mid-typing.
+        assert!(startup_timeout(false) >= Duration::from_secs(120));
+        assert!(startup_timeout(true) >= Duration::from_secs(60));
+        assert!(startup_timeout(false) > startup_timeout(true));
+    }
+
+    #[test]
+    fn profile_arg_strips_windows_verbatim_prefix() {
+        assert_eq!(
+            profile_arg(Path::new(r"\\?\E:\0\data\browser-profile")),
+            r"E:\0\data\browser-profile"
+        );
+        assert_eq!(
+            profile_arg(Path::new(r"\\?\UNC\host\share\browser-profile")),
+            r"\\host\share\browser-profile"
+        );
+        assert_eq!(
+            profile_arg(Path::new("/tmp/data/browser-profile")),
+            "/tmp/data/browser-profile"
+        );
+    }
+
+    #[test]
+    fn stale_profile_pid_parsing_and_browser_name_guard() {
+        assert_eq!(parse_pid(" 20876\n"), Some(20876));
+        assert_eq!(parse_pid("nope"), None);
+        assert_eq!(parse_singleton_lock_target("myhost-20876"), Some(20876));
+        assert_eq!(parse_singleton_lock_target("myhost"), None);
+        assert!(is_browser_process_name("chrome.exe"));
+        assert!(is_browser_process_name("msedge.exe"));
+        assert!(is_browser_process_name("/usr/bin/chromium"));
+        assert!(!is_browser_process_name("fqapi-server"));
+        assert!(!is_browser_process_name("notepad.exe"));
+    }
+
+    #[test]
+    fn devtools_http_body_content_length_and_chunked() {
+        // Regression: reading /json/version to EOF timed out on
+        // keep-alive/chunked replies, so the WS URL was never obtained
+        // even though DevTools was listening and login succeeded.
+        let cl = b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n{\"a\":1}trailing";
+        assert!(http_response_complete(cl));
+        assert_eq!(parse_http_body(cl).unwrap(), "{\"a\":1}");
+        let chunked =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"a\":\r\n2\r\n1}\r\n0\r\n\r\n";
+        assert!(http_response_complete(chunked));
+        assert_eq!(parse_http_body(chunked).unwrap(), "{\"a\":1}");
+        let partial = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{}";
+        assert!(!http_response_complete(partial));
+    }
+
+    #[test]
+    fn manual_capture_request_signals_running_job() {
+        let job = LoginJob::default();
+        assert!(!job.request_capture(), "idle: caller starts capture");
+        assert!(job.try_start());
+        assert!(job.request_capture(), "running: signalled to poll now");
+        assert!(job.take_capture_request());
+        assert!(!job.take_capture_request(), "flag is consumed once");
+        job.finish(&Ok("saved".to_string()));
+        assert!(!job.request_capture());
+    }
+
+    #[test]
     fn login_args_parse_and_bounds() {
         let opts =
             parse_login_args(["--data-dir", "d", "--renew"].map(String::from), |_| None).unwrap();
         assert_eq!(opts.data_dir, PathBuf::from("d"));
         assert!(opts.renew);
+        // CLI prints to a terminal: English. Admin path keeps Chinese.
+        assert!(opts.english);
+        assert!(!LoginOptions::default().english);
+        assert_eq!(msg(true, "中文".into(), "english".into()), "english");
+        assert_eq!(msg(false, "中文".into(), "english".into()), "中文");
         assert_eq!(opts.timeout, Duration::from_secs(60));
         assert!(parse_login_args(["--timeout-secs", "5"].map(String::from), |_| None).is_err());
         assert!(parse_login_args(["--nope"].map(String::from), |_| None).is_err());
