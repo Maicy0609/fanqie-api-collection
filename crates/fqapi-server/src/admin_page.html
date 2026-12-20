@@ -4,86 +4,193 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<title>fqapi-server</title>
+<title>fqapi-server 管理</title>
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f6f7f9;
+    --bg: #eef1f5;
     --surface: #ffffff;
-    --border: #dfe3e8;
-    --text: #1b1f24;
-    --muted: #6b7280;
+    --surface-2: #f4f6f9;
+    --border: #dde3ea;
+    --text: #161b21;
+    --muted: #66707d;
     --accent: #2563eb;
-    --ok: #0f766e;
-    --bad: #b91c1c;
+    --accent-soft: rgba(37, 99, 235, .10);
+    --ok: #0b7a5c;
+    --ok-soft: rgba(11, 122, 92, .12);
+    --bad: #b42318;
+    --bad-soft: rgba(180, 35, 24, .10);
+    --warn: #b54708;
+    --warn-soft: rgba(181, 71, 8, .12);
+    --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 4px 16px rgba(16, 24, 40, .05);
+    --radius: 14px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #14171a;
-      --surface: #1c2024;
-      --border: #2b3137;
-      --text: #e6e8eb;
-      --muted: #9aa4b2;
-      --accent: #60a5fa;
-      --ok: #34d399;
-      --bad: #f87171;
+      --bg: #101317;
+      --surface: #1a1f25;
+      --surface-2: #21272f;
+      --border: #2c333c;
+      --text: #e8ebef;
+      --muted: #98a2b0;
+      --accent: #5b93ff;
+      --accent-soft: rgba(91, 147, 255, .14);
+      --ok: #3ecf9b;
+      --ok-soft: rgba(62, 207, 155, .13);
+      --bad: #ff7a6e;
+      --bad-soft: rgba(255, 122, 110, .12);
+      --warn: #ffb35c;
+      --warn-soft: rgba(255, 179, 92, .13);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 16px rgba(0, 0, 0, .3);
     }
   }
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--text);
-    font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     overflow-x: hidden;
   }
-  main {
-    max-width: 1040px; margin: 0 auto;
-    padding: calc(24px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-             calc(64px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  /* ---------- 顶栏 ---------- */
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding-top: env(safe-area-inset-top);
   }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 20px; }
-  h1 { font-size: 18px; margin: 0; white-space: nowrap; }
-  h2 { font-size: 15px; margin: 0; white-space: nowrap; }
+  .topbar-inner {
+    max-width: 1080px; margin: 0 auto;
+    padding: 12px calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  }
+  h1 { font-size: 18px; margin: 0; white-space: nowrap; letter-spacing: .2px; }
+  h1 .sub { color: var(--muted); font-size: 13px; font-weight: 500; margin-left: 6px; }
   .spacer { flex: 1; }
   .pill {
-    font-size: 12px; padding: 2px 10px; border-radius: 999px; white-space: nowrap;
-    border: 1px solid var(--border); color: var(--muted);
+    font-size: 12px; font-weight: 600; padding: 3px 11px; border-radius: 999px; white-space: nowrap;
+    border: 1px solid var(--border); color: var(--muted); background: var(--surface-2);
+    transition: color .25s, border-color .25s, background .25s;
   }
-  .pill.ok { color: var(--ok); border-color: var(--ok); }
-  .pill.bad { color: var(--bad); border-color: var(--bad); }
-  button {
-    font: inherit; min-height: 40px; padding: 6px 14px; border-radius: 8px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
-    white-space: nowrap;
+  .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+  .pill.bad { color: var(--bad); border-color: var(--bad); background: var(--bad-soft); }
+  /* ---------- 分区导航 ---------- */
+  nav.tabs {
+    max-width: 1080px; margin: 0 auto;
+    padding: 8px calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
+    display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
   }
-  button:hover { border-color: var(--accent); }
-  button:disabled { opacity: .55; cursor: default; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.link { border: none; background: none; color: var(--accent); padding: 2px 6px; min-height: 0; }
-  input, textarea {
-    font: inherit; padding: 8px 10px; border-radius: 8px; min-width: 0;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  nav.tabs::-webkit-scrollbar { display: none; }
+  nav.tabs a {
+    position: relative; flex: none; text-decoration: none; color: var(--muted);
+    font-size: 14px; font-weight: 600; padding: 8px 14px 10px; border-radius: 8px 8px 0 0;
+    transition: color .2s, background .2s;
   }
-  section { margin-bottom: 28px; }
+  nav.tabs a::after {
+    content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 3px;
+    border-radius: 3px 3px 0 0; background: var(--accent);
+    transform: scaleX(0); transform-origin: left; transition: transform .28s cubic-bezier(.4, 0, .2, 1);
+  }
+  nav.tabs a:hover { color: var(--text); background: var(--surface-2); }
+  nav.tabs a.active { color: var(--accent); }
+  nav.tabs a.active::after { transform: scaleX(1); }
+  /* ---------- 主体 ---------- */
+  main {
+    max-width: 1080px; margin: 0 auto;
+    padding: 20px calc(16px + env(safe-area-inset-right))
+             calc(72px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  section.panel {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 20px; margin-bottom: 20px;
+    scroll-margin-top: 118px;
+    animation: rise .45s cubic-bezier(.22, .8, .32, 1) both;
+  }
+  section.panel:nth-of-type(1) { animation-delay: .02s; }
+  section.panel:nth-of-type(2) { animation-delay: .07s; }
+  section.panel:nth-of-type(3) { animation-delay: .12s; }
+  section.panel:nth-of-type(4) { animation-delay: .17s; }
+  section.panel:nth-of-type(5) { animation-delay: .22s; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 14px; }
+  .panel-head h2 { font-size: 16px; margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 9px; }
+  .panel-head h2::before {
+    content: ""; width: 4px; height: 18px; border-radius: 2px; background: var(--accent); flex: none;
+  }
+  .panel-head .desc { color: var(--muted); font-size: 12px; }
+  /* ---------- 概览卡片 ---------- */
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   .card {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px;
-    min-width: 0;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px;
+    min-width: 0; transition: transform .2s, border-color .2s;
   }
-  .card .label { color: var(--muted); font-size: 12px; }
-  .card strong { font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+  .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .card .label { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .card strong { font-size: 22px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  /* ---------- Cookie 大状态 ---------- */
+  .cookie-banner {
+    display: flex; align-items: center; gap: 14px;
+    border: 1.5px solid var(--border); background: var(--surface-2);
+    border-radius: 12px; padding: 16px 18px; margin-bottom: 14px;
+    transition: border-color .3s, background .3s;
+  }
+  .cookie-banner .dot {
+    width: 14px; height: 14px; border-radius: 50%; flex: none;
+    background: var(--muted); transition: background .3s;
+  }
+  .cookie-banner .big { font-size: 21px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+  .cookie-banner .small { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .cookie-banner.ok { border-color: var(--ok); background: var(--ok-soft); }
+  .cookie-banner.ok .dot { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
+  .cookie-banner.ok .big { color: var(--ok); }
+  .cookie-banner.bad { border-color: var(--bad); background: var(--bad-soft); }
+  .cookie-banner.bad .dot { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }
+  .cookie-banner.bad .big { color: var(--bad); }
+  .cookie-banner.running { border-color: var(--warn); background: var(--warn-soft); }
+  .cookie-banner.running .big { color: var(--warn); }
+  .cookie-banner.running .dot { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 0 var(--warn-soft); transform: scale(1); }
+    50% { box-shadow: 0 0 0 8px transparent; transform: scale(1.15); }
+  }
+  /* ---------- 控件 ---------- */
+  button {
+    font: inherit; font-weight: 600; min-height: 42px; padding: 7px 16px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    white-space: nowrap;
+    transition: border-color .18s, background .18s, transform .12s, box-shadow .18s, opacity .18s;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow); }
+  button:active:not(:disabled) { transform: translateY(0) scale(.98); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.link { border: none; background: none; color: var(--accent); padding: 2px 6px; min-height: 0; box-shadow: none; }
+  button.link:hover:not(:disabled) { transform: none; box-shadow: none; text-decoration: underline; }
+  input, textarea {
+    font: inherit; padding: 9px 12px; border-radius: 9px; min-width: 0;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    transition: border-color .18s, box-shadow .18s;
+  }
+  input:focus, textarea:focus {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
   .table-wrap {
     overflow-x: auto; -webkit-overflow-scrolling: touch;
-    border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 10px;
   }
   table { width: 100%; border-collapse: collapse; }
   table.wide { min-width: 600px; }
   table.narrow { min-width: 420px; }
-  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; white-space: nowrap; }
-  th { color: var(--muted); font-weight: 500; background: var(--bg); }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 13px; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
+  tbody tr { transition: background .15s; }
+  tbody tr:hover { background: var(--surface-2); }
   tr:last-child td { border-bottom: none; }
   td.num { font-variant-numeric: tabular-nums; }
   td.mono, code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -91,51 +198,73 @@
   .error { color: var(--bad); overflow-wrap: anywhere; }
   .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   details { margin-top: 10px; }
-  details summary { cursor: pointer; color: var(--accent); font-size: 13px; padding: 6px 0; }
+  details summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px 0; }
   details .hint { margin-top: 4px; }
   .steps { display: grid; gap: 12px; }
+  @media (min-width: 860px) { .steps { grid-template-columns: 1fr 1fr; align-items: start; } }
   .step {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-    padding: 14px 16px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px; transition: border-color .2s;
   }
-  .step h3 { font-size: 14px; margin: 0 0 6px; }
-  .step p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+  .step:hover { border-color: var(--accent); }
+  .step h3 { font-size: 15px; margin: 0 0 6px; }
+  .step p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
   .step p:last-child { margin-bottom: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  #login { max-width: 360px; }
+  #login { max-width: 420px; margin: 48px auto 0; }
   #login-form { display: flex; gap: 8px; margin-top: 12px; }
   #login-form input { flex: 1; }
-  #token-form { display: flex; gap: 8px; margin-bottom: 10px; }
+  #token-form { display: flex; gap: 8px; margin-bottom: 12px; }
   #token-form input { flex: 1; }
-  #cookie-form { display: flex; flex-direction: column; gap: 8px; }
+  #cookie-form { display: flex; flex-direction: column; gap: 10px; }
   #cookie-form textarea {
     resize: vertical; width: 100%;
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px;
   }
   .empty { color: var(--muted); padding: 12px; }
   @media (max-width: 640px) {
-    main { padding-top: calc(16px + env(safe-area-inset-top)); }
+    main { padding-top: 14px; }
+    section.panel { padding: 16px 14px; margin-bottom: 14px; scroll-margin-top: 112px; }
     .grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
     .card { padding: 10px 12px; }
-    .card strong { font-size: 17px; }
+    .card strong { font-size: 18px; }
+    .cookie-banner { padding: 14px; gap: 11px; }
+    .cookie-banner .big { font-size: 19px; }
     input, textarea { font-size: 16px; } /* 防止 iOS 聚焦自动缩放 */
     #cookie-form textarea { font-size: 16px; }
     .actions button { flex: 1; }
+    nav.tabs a { padding: 8px 11px 10px; }
+    h1 { font-size: 16px; }
+    h1 .sub { display: none; }
+    .topbar-inner button { min-height: 36px; padding: 5px 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <h1>fqapi-server</h1>
+<div class="topbar">
+  <div class="topbar-inner">
+    <h1>fqapi-server<span class="sub">管理</span></h1>
     <span id="status" class="pill">未登录</span>
     <span class="spacer"></span>
     <button id="refresh" hidden>刷新</button>
     <button id="logout" hidden>退出</button>
-  </header>
+  </div>
+  <nav class="tabs" id="tabs" hidden>
+    <a href="#sec-overview">概览</a>
+    <a href="#sec-devices">设备池</a>
+    <a href="#sec-tokens">令牌</a>
+    <a href="#sec-cookie">番茄 Cookie</a>
+    <a href="#sec-history">最近请求</a>
+  </nav>
+</div>
 
-  <section id="login" hidden>
-    <h2>登录</h2>
+<main>
+  <section class="panel" id="login" hidden>
+    <div class="panel-head"><h2>登录</h2></div>
     <form id="login-form">
       <input id="token-input" type="password" placeholder="API 令牌" autocomplete="current-password" required>
       <button class="primary" type="submit">登录</button>
@@ -145,16 +274,19 @@
   </section>
 
   <div id="dashboard" hidden>
-    <section class="grid">
-      <div class="card"><span class="label">设备</span><strong id="device-count">-</strong></div>
-      <div class="card"><span class="label">就绪</span><strong id="ready">-</strong></div>
-      <div class="card"><span class="label">媒体缓存</span><strong id="cache">-</strong></div>
-      <div class="card"><span class="label">版本</span><strong id="version">-</strong></div>
+    <section class="panel" id="sec-overview">
+      <div class="panel-head"><h2>概览</h2><span class="desc">服务当前状态</span></div>
+      <div class="grid">
+        <div class="card"><span class="label">设备</span><strong id="device-count">-</strong></div>
+        <div class="card"><span class="label">就绪</span><strong id="ready">-</strong></div>
+        <div class="card"><span class="label">媒体缓存</span><strong id="cache">-</strong></div>
+        <div class="card"><span class="label">版本</span><strong id="version">-</strong></div>
+      </div>
     </section>
 
-    <section>
-      <div class="section-head">
-        <h2>设备池</h2>
+    <section class="panel" id="sec-devices">
+      <div class="panel-head">
+        <h2>设备池</h2><span class="desc">上游请求用的注册设备</span>
         <span class="spacer"></span>
         <button id="refill">补齐到最少</button>
       </div>
@@ -166,8 +298,8 @@
       </div>
     </section>
 
-    <section>
-      <div class="section-head"><h2>令牌</h2></div>
+    <section class="panel" id="sec-tokens">
+      <div class="panel-head"><h2>令牌</h2><span class="desc">调用 API 用的 Bearer 令牌</span></div>
       <form id="token-form">
         <input id="new-token" placeholder="新令牌（至少 8 个字符）" autocomplete="off">
         <button type="submit">添加</button>
@@ -184,19 +316,22 @@
       </details>
     </section>
 
-    <section>
-      <div class="section-head">
-        <h2>番茄 Cookie</h2>
-        <span class="spacer"></span>
-        <span id="cookie-status" class="pill">未保存</span>
+    <section class="panel" id="sec-cookie">
+      <div class="panel-head"><h2>番茄 Cookie</h2><span class="desc">账号功能（书架 / 进度 / 推荐 / 评论）</span></div>
+      <div class="cookie-banner" id="cookie-banner">
+        <span class="dot"></span>
+        <div>
+          <div class="big" id="cookie-status">未保存</div>
+          <div class="small" id="cookie-sub">保存后账号请求自动带上，不用客户端持有。</div>
+        </div>
       </div>
       <p id="cookie-message" class="error" hidden></p>
       <div class="steps">
         <div class="step">
-          <h3>方式一 · 扫码登录（推荐）</h3>
-          <p>在本机浏览器打开番茄网页，扫码登录后自动保存。</p>
+          <h3>方式一 · 网页登录（推荐）</h3>
+          <p>在本机浏览器打开番茄登录页，登录后自动保存。</p>
           <div class="actions">
-            <button class="primary" id="cookie-login" type="button">扫码登录</button>
+            <button class="primary" id="cookie-login" type="button">网页登录</button>
             <button id="cookie-capture" type="button">已登录，获取 Cookie</button>
             <button id="cookie-renew" type="button">静默续期</button>
           </div>
@@ -229,15 +364,14 @@
       <p id="cookie-error" class="error" hidden></p>
     </section>
 
-    <section>
-      <div class="section-head"><h2>最近请求</h2></div>
+    <section class="panel" id="sec-history">
+      <div class="panel-head"><h2>最近请求</h2><span class="desc">只记路径，不记 query · 最多 200 条</span></div>
       <div class="table-wrap">
         <table class="wide">
           <thead><tr><th>时间</th><th>请求</th><th>状态</th><th class="num">耗时</th></tr></thead>
           <tbody id="history"></tbody>
         </table>
       </div>
-      <p class="hint">只记路径，不记 query。最多 200 条。</p>
     </section>
   </div>
 </main>
@@ -268,9 +402,15 @@
     return date.toLocaleTimeString();
   }
 
+  function formatDateTime(seconds) {
+    if (!seconds) return "";
+    return new Date(seconds * 1000).toLocaleString();
+  }
+
   function showLogin(message) {
     $("login").hidden = false;
     $("dashboard").hidden = true;
+    $("tabs").hidden = true;
     $("refresh").hidden = true;
     $("logout").hidden = true;
     $("status").textContent = "未登录";
@@ -285,9 +425,29 @@
   function showDashboard() {
     $("login").hidden = true;
     $("dashboard").hidden = false;
+    $("tabs").hidden = false;
     $("refresh").hidden = false;
     $("logout").hidden = false;
     if (!timer) timer = setInterval(load, 5000);
+  }
+
+  // 分区导航：滚动时高亮当前分区
+  const tabLinks = [...document.querySelectorAll("nav.tabs a")];
+  const spy = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        for (const link of tabLinks) {
+          link.classList.toggle("active", link.getAttribute("href") === `#${entry.target.id}`);
+        }
+      }
+    }
+  }, { rootMargin: "-30% 0px -60% 0px" });
+  for (const link of tabLinks) {
+    const target = document.querySelector(link.getAttribute("href"));
+    if (target) spy.observe(target);
+    link.addEventListener("click", () => {
+      for (const other of tabLinks) other.classList.toggle("active", other === link);
+    });
   }
 
   async function load() {
@@ -357,30 +517,39 @@
     }
 
     const cookie = state.cookie || {};
+    const banner = $("cookie-banner");
     const cookieStatus = $("cookie-status");
+    const cookieSub = $("cookie-sub");
     const cookieMessage = $("cookie-message");
     const login = cookie.login || {};
     $("cookie-login").disabled = login.state === "running";
     $("cookie-renew").disabled = login.state === "running";
     cookieMessage.hidden = true;
     if (login.state === "running") {
-      cookieStatus.textContent = "捕获中…";
-      cookieStatus.className = "pill";
-      cookieMessage.textContent = login.message || "请在打开的浏览器窗口完成登录。";
-      cookieMessage.className = "hint";
-      cookieMessage.hidden = false;
+      banner.className = "cookie-banner running";
+      cookieStatus.textContent = "正在捕获 Cookie…";
+      cookieSub.textContent = login.message || "请在打开的浏览器窗口完成登录。";
     } else if (login.state === "failed") {
+      banner.className = "cookie-banner bad";
       cookieStatus.textContent = "捕获失败";
-      cookieStatus.className = "pill bad";
+      cookieSub.textContent = "看下方原因，或改用手动粘贴。";
       cookieMessage.textContent = login.message || "";
       cookieMessage.className = "error";
       cookieMessage.hidden = !login.message;
+    } else if (cookie.stored && cookie.has_csrf) {
+      banner.className = "cookie-banner ok";
+      cookieStatus.textContent = "已保存 · 含 CSRF";
+      cookieSub.textContent = cookie.saved_at
+        ? `账号功能可用 · 保存于 ${formatDateTime(cookie.saved_at)}`
+        : "账号功能可用。";
     } else if (cookie.stored) {
-      cookieStatus.textContent = cookie.has_csrf ? "已保存 · 含 CSRF" : "已保存 · 缺 CSRF";
-      cookieStatus.className = cookie.has_csrf ? "pill ok" : "pill bad";
+      banner.className = "cookie-banner bad";
+      cookieStatus.textContent = "已保存 · 缺 CSRF";
+      cookieSub.textContent = "书架写入等需要 CSRF，请重新网页登录或粘贴完整 Cookie。";
     } else {
+      banner.className = "cookie-banner";
       cookieStatus.textContent = "未保存";
-      cookieStatus.className = "pill";
+      cookieSub.textContent = "保存后账号请求自动带上，不用客户端持有。";
     }
 
     const historyRows = $("history");

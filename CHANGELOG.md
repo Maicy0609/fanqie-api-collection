@@ -11,11 +11,13 @@
 
 ### Fixed
 
-- **扫码登录成功后无反应修复**：DevTools `/json/version` 改按 Content-Length/chunked 判定响应完整，不再读到 EOF（Chrome keep-alive 时后端永远拿不到 WS 地址，登录成功也无反应，关窗后才误报「启动后即退出、窗口未打开」）；轮询同时查 `Storage.getCookies` 与 `Network.getAllCookies`，session Cookie 单独出现也算登录（CSRF 给 10 秒宽限后 session-only 保存），单次轮询出错继续重试；关窗后自动无头重开同一 profile 恢复已持久化的登录 Cookie；管理页 running 状态显示后端真实进度。新增手动兜底「已登录，获取 Cookie」按钮（`POST /admin/api/cookie/capture`）：捕获进行中立即轮询该窗口，未进行时检查仍打开的窗口或无头恢复 profile。
+- **管理页大改与改名**：「扫码登录」改名「网页登录」（本就是打开番茄网页登录，README/管理页/后端提示同步；passport 二维码接口文档仍称扫码）；Cookie 状态改为大号醒目横幅（已保存 · 含 CSRF 一眼可见，带保存时间，捕获中呼吸动画）；页面分区卡片化 + 粘性顶栏分区导航（滚动高亮、平滑滚动），入场/悬停/按钮过渡动画，尊重 `prefers-reduced-motion`；无头浏览器手机/平板/PC 三档截图冒烟。
 
-- **扫码登录超时误杀窗口修复**：登录页改作家登录页 `fanqienovel.com/main/writer/login`；浏览器启动（调试端口）等待与登录等待分开计时（启动上限 30 秒→180 秒），超时不再 kill 用户正在输入的窗口，再次触发复用旧窗口继续检测；profile 被旧进程锁定时先探活复用、清 stale 进程/锁文件，清理不掉给出中文引导；Windows profile 路径剥 `\\?\` verbatim 前缀（LevelDB LOCK 诱因）；stderr 状态消息截断。
+- **网页登录成功后无反应修复**：DevTools `/json/version` 改按 Content-Length/chunked 判定响应完整，不再读到 EOF（Chrome keep-alive 时后端永远拿不到 WS 地址，登录成功也无反应，关窗后才误报「启动后即退出、窗口未打开」）；轮询同时查 `Storage.getCookies` 与 `Network.getAllCookies`，session Cookie 单独出现也算登录（CSRF 给 10 秒宽限后 session-only 保存），单次轮询出错继续重试；关窗后自动无头重开同一 profile 恢复已持久化的登录 Cookie；管理页 running 状态显示后端真实进度。新增手动兜底「已登录，获取 Cookie」按钮（`POST /admin/api/cookie/capture`）：捕获进行中立即轮询该窗口，未进行时检查仍打开的窗口或无头恢复 profile。
 
-- **扫码登录 Windows 不弹窗修复**：浏览器发现 Chrome 优先于 Edge（LOCALAPPDATA/USERPROFILE 兜底）、子进程退出快速失败、调试端口 30 秒上限、stderr 落日志并带入状态消息、profile 绝对路径、running 状态显示浏览器路径与 pid。
+- **网页登录超时误杀窗口修复**：登录页改作家登录页 `fanqienovel.com/main/writer/login`；浏览器启动（调试端口）等待与登录等待分开计时（启动上限 30 秒→180 秒），超时不再 kill 用户正在输入的窗口，再次触发复用旧窗口继续检测；profile 被旧进程锁定时先探活复用、清 stale 进程/锁文件，清理不掉给出中文引导；Windows profile 路径剥 `\\?\` verbatim 前缀（LevelDB LOCK 诱因）；stderr 状态消息截断。
+
+- **网页登录 Windows 不弹窗修复**：浏览器发现 Chrome 优先于 Edge（LOCALAPPDATA/USERPROFILE 兜底）、子进程退出快速失败、调试端口 30 秒上限、stderr 落日志并带入状态消息、profile 绝对路径、running 状态显示浏览器路径与 pid。
 
 - **管理页手机端修复与文案精简**：响应式布局（安全区、表格横滚、标题与状态不再挤压、触摸目标加大），说明改为折叠/分步卡片、只留短句；无头浏览器手机/平板/PC 三档截图冒烟。
 
@@ -24,7 +26,7 @@
 ### Added
 
 - **Cookie 引导与本地加密存储**：管理页粘贴网页版 Cookie（获取步骤内嵌），pool key 加密落盘 `cookie.enc`、永不回显、状态检测（已保存/含 CSRF）；账号路由请求体无 Cookie 时自动使用已保存的。
-- **扫码登录（专用登录窗口 + CDP，HTTP 触发）**：管理页「扫码登录」按钮 `POST /admin/api/cookie/login` 启动本机浏览器窗口轮询捕获存 `cookie.enc`，状态经 `/admin/api/state` 的 `cookie.login` 反映（单飞，重复触发 409）；`login` 子命令保留作无管理页/静默续期兜底。原条目：**`login` 子命令（专用登录窗口 + CDP）**：本机 Chrome/Edge 独立 profile 打开 fanqienovel.com（网页内可扫码），CDP `Storage.getCookies` 轮询登录态自动加密保存；profile 保留，`login --renew` 无头静默续期。零新依赖的极小 CDP 客户端（选型记录见 `cdp_login.rs` 模块注释：chromiumoxide/headless_chrome 均在维护，但为单个 CDP 调用不引入整棵依赖树）；手动粘贴保留兜底。
+- **网页登录（专用登录窗口 + CDP，HTTP 触发）**：管理页「网页登录」按钮 `POST /admin/api/cookie/login` 启动本机浏览器窗口轮询捕获存 `cookie.enc`，状态经 `/admin/api/state` 的 `cookie.login` 反映（单飞，重复触发 409）；`login` 子命令保留作无管理页/静默续期兜底。原条目：**`login` 子命令（专用登录窗口 + CDP）**：本机 Chrome/Edge 独立 profile 打开 fanqienovel.com，CDP `Storage.getCookies` 轮询登录态自动加密保存；profile 保留，`login --renew` 无头静默续期。零新依赖的极小 CDP 客户端（选型记录见 `cdp_login.rs` 模块注释：chromiumoxide/headless_chrome 均在维护，但为单个 CDP 调用不引入整棵依赖树）；手动粘贴保留兜底。
 - **docs sprint**：README 五分钟上手链路（搜索→详情→目录→正文→段评）与 Cookie 获取/保管指南（自托管定位、网站/App 版区别、CSRF 头名）。
 - **段评发表**：comments/add 段评形状默认四元组（15/1/0/2，配方来源 MoYiC6/fanqie-desktop），2026-12-19 真实账号发送验证 code=0（须真实 device/iid）。
 
@@ -75,7 +77,7 @@
 
 ### Documentation
 
-- 新增 `docs/ACCOUNT-WRITE-API.md`：整理网站侧账号接口族（书架增删/分组、进度上报、划线/书签、扫码登录）的第三方公开证据、与现有只读账号域的差异及风险决策点；实验性实现状态见上条。
+- 新增 `docs/ACCOUNT-WRITE-API.md`：整理网站侧账号接口族（书架增删/分组、进度上报、划线/书签、网页登录）的第三方公开证据、与现有只读账号域的差异及风险决策点；实验性实现状态见上条。
 
 - 蒸馏上游 Git 历史残留中的后端实测契约：明确 `search/suggest` 未实现、timeline 默认参数陷阱、author bookshelf 并非作者作品、rank 真实 `cell_id_str` 与两层响应形状，并在协议画像中记录独立维护的黑盒判据。
 

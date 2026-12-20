@@ -340,7 +340,7 @@ pub fn capture_now(
     let browser = resolve_browser(opts)?;
     recover_headless(opts, store, job, &browser, &profile).map_err(|e| {
         format!(
-            "未检测到已登录的 Cookie（{e}）。请先点「扫码登录」在窗口完成登录，\
+            "未检测到已登录的 Cookie（{e}）。请先点「网页登录」在窗口完成登录，\
              登录后点「已登录，获取 Cookie」，或改用管理页 /admin 手动粘贴 Cookie。"
         )
     })
@@ -356,7 +356,7 @@ pub fn run_login_job(
         return Err(
             "当前环境无图形桌面（未检测到 DISPLAY/WAYLAND_DISPLAY），无法打开登录窗口。\
              无桌面 Linux 兜底：①在有桌面的机器登录 fanqienovel.com 复制 Cookie，\
-             到管理页 /admin 手动粘贴保存；②若此前已扫码登录过、profile 还在，\
+             到管理页 /admin 手动粘贴保存；②若此前已网页登录过、profile 还在，\
              用「静默续期」（无头）刷新。"
                 .to_string(),
         );
@@ -550,7 +550,7 @@ fn capture_from_ws(
     let deadline = Instant::now() + opts.timeout;
     let mut cdp = Cdp::connect(ws_url)?;
     if !opts.renew {
-        eprintln!("已打开番茄登录页，请在浏览器窗口完成登录（可扫码）；检测到登录态后自动保存…");
+        eprintln!("已打开番茄登录页，请在浏览器窗口完成登录；检测到登录态后自动保存…");
     }
     if let Some(job) = job {
         job.progress(
@@ -637,10 +637,10 @@ fn capture_from_ws(
         }
         if Instant::now() >= deadline {
             return Err(if opts.renew {
-                "静默续期失败：浏览器 profile 登录态已失效，请重新扫码登录。".to_string()
+                "静默续期失败：浏览器 profile 登录态已失效，请重新网页登录。".to_string()
             } else {
                 "超时未检测到登录态，登录窗口未关闭：请在窗口完成登录后点\
-                 「已登录，获取 Cookie」（会立即检查该窗口），或再次点「扫码登录」\
+                 「已登录，获取 Cookie」（会立即检查该窗口），或再次点「网页登录」\
                  复用该窗口继续检测，或改用管理页 /admin 手动粘贴 Cookie。"
                     .to_string()
             });
@@ -809,7 +809,7 @@ fn wait_for_ws_url(
         if Instant::now() >= startup_deadline {
             return Err(format!(
                 "浏览器 {} 调试端口 {} 秒未就绪，登录窗口未关闭：若窗口已打开，\
-                 请在窗口完成登录后再次点「扫码登录」（会复用该窗口）；若窗口未打开，\
+                 请在窗口完成登录后再次点「网页登录」（会复用该窗口）；若窗口未打开，\
                  请先关闭旧的登录窗口再重试。stderr: {}。",
                 browser.display(),
                 started.elapsed().as_secs(),
