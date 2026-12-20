@@ -478,10 +478,13 @@ fn write_cookie_headers(params: &Params) -> ApiResult<Vec<(String, String)>> {
 }
 
 fn numeric_id(name: &str, v: String) -> ApiResult<String> {
-    if v.is_empty() || v.len() > 19 || !v.bytes().all(|b| b.is_ascii_digit()) || v == "0" {
-        return Err(ApiError::BadRequest(format!("{name} 必须是数字 id")));
-    }
-    Ok(v)
+    let parsed: i64 = v
+        .parse()
+        .ok()
+        .filter(|id| *id > 0)
+        .filter(|_| v.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| ApiError::BadRequest(format!("{name} 必须是数字 id")))?;
+    Ok(parsed.to_string())
 }
 
 fn optional_numeric_id(name: &str, v: String) -> ApiResult<Option<String>> {
@@ -499,7 +502,7 @@ fn bounded_text(text: String) -> ApiResult<String> {
     if text.chars().count() > 500 {
         return Err(ApiError::BadRequest("text 过长".to_string()));
     }
-    Ok(text)
+    Ok(text.trim().to_string())
 }
 
 fn strict_int(

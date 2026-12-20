@@ -455,6 +455,9 @@ fn match_series(parts: &[&str], q: &Params) -> Option<RouteMatch> {
                     });
                 }
                 if parts.len() >= 3 && parts[2] == "add" {
+                    // Series route is always a comment; danmaku has its
+                    // own route and must not be reachable by query mode.
+                    p.set("mode", "comment");
                     return Some(RouteMatch {
                         api: "playlet_comment_add",
                         params: p,

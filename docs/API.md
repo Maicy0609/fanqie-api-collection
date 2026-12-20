@@ -37,7 +37,7 @@ router 会去掉一个尾斜杠，部分 matcher 还会忽略额外尾段或回�
 | `/src`、`/src/*` | **永远**要凭证；额外接受 `?token=<token>`（`<img>`/`<video>` 发不了 header） |
 | `/api/v1/account/*` | 永远要 token；用 `--no-account-routes` / `FQ_ACCOUNT_ROUTES=0` 关闭后返回 `403` |
 | 账号写/个性化推荐（见账号节） | **默认关闭**（会改账号状态，须显式开启），关时 `403`；`--account-write` / `FQ_ACCOUNT_WRITE=1` 开启（旧名 `--experimental-account-write` / `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名）；`--anonymous-read` 绝不放行，`--no-account-routes` 一并关闭 |
-| 设备绑定写路由 | 永远要 token，且必须 POST |
+| 登录绑定写路由（剧评/弹幕/回复/digg） | 永远要 token、必须 POST，且须 `--account-write` + 已保存 Cookie |
 | 其余 dispatch 路径 | 默认要 token；`--anonymous-read` 时按路径放行，包括未知路径与核心 `/health`，不按方法判断只读 |
 
 `?token=` 只在 `/src/*` 生效，打 API 路由会被拒。若 `/src/*` 请求同时带了可解析
@@ -259,7 +259,7 @@ history 仍是实验性适配：`last_min_read_timestamp_ms` 虽为必填字段�
 这两个端点默认开启并转发用户自己的账号 Cookie；不需要时用
 `--no-account-routes` 或 `FQ_ACCOUNT_ROUTES=0` 关闭，关闭后返回 `403`。
 
-账号写八条（书架增删/分组、进度、评论、个性化推荐三面）**默认关闭**，须显式
+账号写九条（书架增删/分组、进度、评论/段评回复、个性化推荐三面）**默认关闭**，须显式
 `--account-write` 或 `FQ_ACCOUNT_WRITE=1`（旧名 `--experimental-account-write` /
 `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名）；关时返回 `403`，
 `--no-account-routes` 一并关闭，`--anonymous-read` 绝不放行。网站侧写要求 Cookie 含
