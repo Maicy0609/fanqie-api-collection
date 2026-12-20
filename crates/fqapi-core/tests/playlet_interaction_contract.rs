@@ -655,6 +655,7 @@ async fn playlet_comment_digg_matches_the_official_request() {
     assert_eq!(sent["comment_id"], "789");
     assert_eq!(sent["digg_type"], 1);
     assert_eq!(sent["target_type"], 5);
+    assert_eq!(sent["service_id"], 1);
     assert_eq!(sent["book_id"], "123");
     upstream.shutdown();
 }

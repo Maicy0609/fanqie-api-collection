@@ -11,6 +11,8 @@
 
 ### Fixed
 
+- **出版书单章哨兵**：主链对出版书回 `content="Invalid"`+`crypt_status=2`（2026-12-20《活着》实测）此前直送解密报 `base64: Invalid padding` 500；现单章与 batch 同守卫走 full→DH 回退，`crypt_status=2` 明文直通，回退全失败报语义错误。出版书全文仍未验证（DH 只回预览）。
+- **digg 补 `service_id`**：评论自带字段、缺省 1（来源 MoYiC6/fanqie-desktop MIT 取值事实）；2026-12-20 补齐五字段实测仍空 body 未生效，host/参数袋待下一变体。
 - **漫画优先解密落地**：主路正文变 materials 明文直链后（2026-12-20 实测），漫画接口先经 novel DH 路取 picInfos+encrypt_key 解密落地 `/src/img_<sha256>`，失败才回退远程 web_uri 直链。
 
 ### Added

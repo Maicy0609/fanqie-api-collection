@@ -184,3 +184,39 @@ async fn content_batch_code110_falls_back_to_full_mget_with_book_id() {
     assert_eq!(v["data"]["10"]["content"], "正文A");
     assert_eq!(v["data"]["11"]["title"], "B");
 }
+
+#[tokio::test]
+async fn content_single_invalid_sentinel_falls_back_not_base64_500() {
+    // 出版书主链哨兵 content="Invalid"+crypt_status=2（2026-12-20 实测）：
+    // 应走 full 回退，不得把哨兵送解密报 base64 Invalid padding。
+    let dir = TempDir::new("content-single-invalid");
+    let mock = MockUpstream::start(|req| {
+        if req.path.contains("reader/full") {
+            MockReply::json(json!({"code":0,"data":{"content":"Invalid","crypt_status":2,"novel_data":{"book_id":"700"}}}))
+        } else {
+            MockReply::json(json!({"code":0,"data":{"item_infos":{"10":{"title":"A","key":"","content":"正文A"}}}}))
+        }
+    }).await;
+    let server = build_server(&dir, Some(mock.origin.clone()), &[], &[], &pool_json(1)).await;
+    let (status, body) = body_string(&server, &request("/api/v1/chapters/10", "book_id=700")).await;
+    assert_eq!(status, 200, "body: {body}");
+    assert!(!body.contains("Invalid padding"), "body: {body}");
+    let v: Value = serde_json::from_str(&body).expect("json");
+    assert!(
+        v["data"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("正文A"),
+        "body: {body}"
+    );
+}
+
+#[tokio::test]
+async fn content_single_crypt2_plaintext_passes_through() {
+    let dir = TempDir::new("content-single-crypt2");
+    let upstream = json!({"code":0,"data":{"content":"明文正文","crypt_status":2}});
+    let (server, _mock) = server_replying(&dir, upstream.clone()).await;
+    let (status, body) = body_string(&server, &request("/api/v1/chapters/10", "book_id=700")).await;
+    assert_eq!(status, 200, "body: {body}");
+    assert_eq!(body, serialized(&upstream));
+}

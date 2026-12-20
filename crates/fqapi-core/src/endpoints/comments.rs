@@ -609,6 +609,9 @@ fn playlet_hot_comment_body(p: &PlayletHotCommentBody) -> ApiResult<Vec<u8>> {
 /// `DiggTargetType`：Comment=1 / Reply=2 / PlayletComment=5
 /// （`kmp/reading/model/DiggTargetType.java:13-17`）。短剧评论该用哪个
 /// target_type **未取证**，因此由调用方给，缺省 1。
+/// `service_id` 是评论自带字段（`common.service_id`），缺失/0 时兼容值 1
+/// （社区 MoYiC6/fanqie-desktop，MIT，仅引用取值事实；2026-12-20 实测
+/// 补 service_id=1 后仍空 body 未生效，host/参数袋待下一变体验证）。
 fn handle_playlet_comment_digg<'a>(
     ctx: &'a Ctx,
     params: &'a Params,
@@ -626,9 +629,11 @@ fn handle_playlet_comment_digg<'a>(
         if !matches!(target_type, 1 | 2 | 5) {
             return Err(ApiError::BadRequest("target_type 只允许 1/2/5".to_string()));
         }
+        let service_id = strict_int("service_id", params.get_str("service_id"), 1, 1..=1000)?;
         let mut body = json!({
             "comment_id": comment_id,
             "digg_type": if liked { 1 } else { 3 },
+            "service_id": service_id,
             "target_type": target_type,
         });
         if let Some(book_id) = optional_numeric_id("book_id", params.get_str("book_id"))? {

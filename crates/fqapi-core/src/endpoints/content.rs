@@ -59,7 +59,10 @@ async fn handle_single(
         .unwrap_or("")
         .to_string();
     let code = payload.get("code").and_then(Value::as_i64).unwrap_or(0);
-    if content.is_empty() || code != 0 {
+    // 出版书主链回哨兵 content="Invalid" + crypt_status=2（code=0，
+    // 2026-12-20《活着》实测）：与空正文同路回退，哨兵永不进解密
+    // （否则 base64 Invalid padding 500 掩盖上游拒给）。batch 已同守卫。
+    if content.is_empty() || content == "Invalid" || code != 0 {
         let book_id = if book_id_hint.is_empty() {
             payload
                 .get("data")
@@ -73,10 +76,22 @@ async fn handle_single(
         };
         return match fallback_single(ctx, item_id, &book_id).await {
             Ok(v) => Ok(v),
+            Err(_) if content == "Invalid" => Err(ApiError::Internal(
+                "upstream content invalid (sentinel), fallbacks exhausted".to_string(),
+            )),
             Err(_) => Ok(payload),
         };
     }
     let content = content.as_str();
+    let crypt = payload
+        .get("data")
+        .and_then(|d| d.get("crypt_status"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if crypt == 2 {
+        // crypt_status=2 正文已是明文（batch 同守卫 crypt!=2 才解密）。
+        return Ok(payload);
+    }
 
     match crate::crypto::decrypt_upstream(content, &dev.secret_key) {
         Ok(plain) => {
@@ -97,7 +112,7 @@ async fn handle_single(
                     .unwrap_or("")
                     .to_string();
             }
-            match fallback_single_from_full(ctx, payload, item_id, &book_id).await {
+            match fallback_single(ctx, item_id, &book_id).await {
                 Ok(v) => Ok(v),
                 Err(_) => Err(ApiError::Internal(format!("decrypt content: {err}"))),
             }
