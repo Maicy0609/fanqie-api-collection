@@ -100,6 +100,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/api/cookie", post(save_cookie))
         .route("/admin/api/cookie/remove", post(remove_cookie))
         .route("/admin/api/cookie/login", post(cookie_login))
+        .route("/admin/api/cookie/capture", post(cookie_capture))
 }
 
 async fn page() -> Response {
@@ -257,12 +258,7 @@ async fn cookie_login(State(state): State<AppState>, request: Request) -> Respon
     if !state.cookie_login.try_start() {
         return json_error(StatusCode::CONFLICT, "已有登录捕获正在进行");
     }
-    let opts = crate::cdp_login::LoginOptions {
-        data_dir: state.data_dir.clone(),
-        browser: std::env::var_os("FQ_BROWSER").map(std::path::PathBuf::from),
-        timeout: std::time::Duration::from_secs(if renew { 60 } else { 300 }),
-        renew,
-    };
+    let opts = login_options(&state, renew);
     let store = state.cookie_store.clone();
     let job = state.cookie_login.clone();
     tokio::task::spawn_blocking(move || {
@@ -272,6 +268,50 @@ async fn cookie_login(State(state): State<AppState>, request: Request) -> Respon
     (
         StatusCode::ACCEPTED,
         axum::Json(json!({ "ok": true, "cookie": cookie_status_json(&state) })),
+    )
+        .into_response()
+}
+
+fn login_options(state: &AppState, renew: bool) -> crate::cdp_login::LoginOptions {
+    crate::cdp_login::LoginOptions {
+        data_dir: state.data_dir.clone(),
+        browser: std::env::var_os("FQ_BROWSER").map(std::path::PathBuf::from),
+        timeout: std::time::Duration::from_secs(if renew { 60 } else { 300 }),
+        renew,
+    }
+}
+
+/// Manual "已登录，获取 Cookie": the operator tells the backend login
+/// is done. If a capture is already running, signal it to poll the
+/// login window immediately (accepting a session cookie even without
+/// CSRF yet); otherwise check the still-open window, or headless-
+/// relaunch the kept profile to read the persisted cookie.
+async fn cookie_capture(State(state): State<AppState>, request: Request) -> Response {
+    if !session_valid(&state, &request) {
+        return json_error(StatusCode::UNAUTHORIZED, "需要先登录");
+    }
+    if state.cookie_login.request_capture() {
+        return (
+            StatusCode::ACCEPTED,
+            axum::Json(
+                json!({ "ok": true, "requested": true, "cookie": cookie_status_json(&state) }),
+            ),
+        )
+            .into_response();
+    }
+    if !state.cookie_login.try_start() {
+        return json_error(StatusCode::CONFLICT, "已有登录捕获正在进行");
+    }
+    let opts = login_options(&state, false);
+    let store = state.cookie_store.clone();
+    let job = state.cookie_login.clone();
+    tokio::task::spawn_blocking(move || {
+        let result = crate::cdp_login::capture_now(&opts, Some(&store), Some(&job));
+        job.finish(&result);
+    });
+    (
+        StatusCode::ACCEPTED,
+        axum::Json(json!({ "ok": true, "requested": false, "cookie": cookie_status_json(&state) })),
     )
         .into_response()
 }

@@ -197,8 +197,10 @@
           <p>在本机浏览器打开番茄网页，扫码登录后自动保存。</p>
           <div class="actions">
             <button class="primary" id="cookie-login" type="button">扫码登录</button>
+            <button id="cookie-capture" type="button">已登录，获取 Cookie</button>
             <button id="cookie-renew" type="button">静默续期</button>
           </div>
+          <p class="hint">登录后没自动保存时，点「已登录，获取 Cookie」让后端立即检查。</p>
         </div>
         <div class="step">
           <h3>方式二 · 手动粘贴</h3>
@@ -364,7 +366,7 @@
     if (login.state === "running") {
       cookieStatus.textContent = "捕获中…";
       cookieStatus.className = "pill";
-      cookieMessage.textContent = "请在打开的浏览器窗口完成登录。";
+      cookieMessage.textContent = login.message || "请在打开的浏览器窗口完成登录。";
       cookieMessage.className = "hint";
       cookieMessage.hidden = false;
     } else if (login.state === "failed") {
@@ -479,6 +481,10 @@
 
   $("cookie-login").addEventListener("click", async () => {
     if (await postJson("/admin/api/cookie/login", {})) load();
+  });
+
+  $("cookie-capture").addEventListener("click", async () => {
+    if (await postJson("/admin/api/cookie/capture", {})) load();
   });
 
   $("cookie-renew").addEventListener("click", async () => {
