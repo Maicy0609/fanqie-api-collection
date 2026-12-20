@@ -11,6 +11,8 @@
 
 ### Fixed
 
+- **手动粘贴 Cookie 保存后探测有效性**：此前保存只清空文本框、无任何提示，过期 Cookie 要等账号请求失败才发现。现保存后后端立即只读探测书架（`shelf_list`，官方形状、单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），管理页大横幅 + 提示条明确显示「Cookie 有效（书架 N 本）/ 探测失败（上游 code）/ 有效性未确认」，结果经 `/admin/api/state` 的 `cookie.probe` 持久展示、刷新不丢；探测失败/未确认保留文本框可修正重试，保存被拒（缺 session 等）就地显示原因。Cookie 无论探测结果都已加密保存，网络故障不丢粘贴。`account_library` origin 对齐 `account_origin_override` 测试接缝（identical 78→77、deviates 29→30，已登记 UPSTREAM §3.3）。
+
 - **出版书单章哨兵**：主链对出版书回 `content="Invalid"`+`crypt_status=2`（2026-12-20《活着》实测）此前直送解密报 `base64: Invalid padding` 500；现单章与 batch 同守卫走 full→DH 回退，`crypt_status=2` 明文直通，回退全失败报语义错误。出版书全文仍未验证（DH 只回预览）。
 - **digg 补 `service_id`**：评论自带字段、缺省 1（来源 MoYiC6/fanqie-desktop MIT 取值事实）；2026-12-20 补齐五字段实测仍空 body 未生效，host/参数袋待下一变体。
 - **漫画优先解密落地**：主路正文变 materials 明文直链后（2026-12-20 实测），漫画接口先经 novel DH 路取 picInfos+encrypt_key 解密落地 `/src/img_<sha256>`，失败才回退远程 web_uri 直链。

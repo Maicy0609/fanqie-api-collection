@@ -229,12 +229,136 @@ async fn remove_token(State(state): State<AppState>, request: Request) -> Respon
 fn cookie_status_json(state: &AppState) -> serde_json::Value {
     let status = state.cookie_store.status();
     let login = state.cookie_login.snapshot();
+    let probe = state
+        .cookie_probe
+        .lock()
+        .map_or(serde_json::Value::Null, |slot| {
+            slot.clone().unwrap_or(serde_json::Value::Null)
+        });
     json!({
         "stored": status.stored,
         "has_session": status.has_session,
         "has_csrf": status.has_csrf,
         "saved_at": status.saved_at,
         "login": { "state": login.state, "message": login.message },
+        "probe": probe,
+    })
+}
+
+fn set_cookie_probe(state: &AppState, probe: serde_json::Value) {
+    if let Ok(mut slot) = state.cookie_probe.lock() {
+        *slot = Some(probe);
+    }
+}
+
+fn clear_cookie_probe(state: &AppState) {
+    if let Ok(mut slot) = state.cookie_probe.lock() {
+        *slot = None;
+    }
+}
+
+/// Read-only validity probe for a just-saved manual cookie: one
+/// `shelf_list` capture through the existing account-library handler
+/// (official shape, pooled device, no retry, cookie only in the POST
+/// body). Saving used to clear the textarea silently, so the operator
+/// could not tell a live cookie from an expired one until an account
+/// request failed later; the result is stored in state and returned
+/// so the page can say so explicitly. The cookie is saved regardless
+/// of the outcome - a network failure must not discard a good paste.
+async fn probe_saved_cookie(state: &AppState, cookie: &str) -> serde_json::Value {
+    let checked_at = fqapi_core::timeutil::now_secs().max(0) as u64;
+    if !state.account_routes {
+        return json!({
+            "state": "skipped",
+            "ok": false,
+            "checked_at": checked_at,
+            "message": "Cookie 已保存。账号路由已关闭（--no-account-routes），未探测有效性。",
+        });
+    }
+    let body = json!({ "cookie": cookie, "resource": "shelf_list" }).to_string();
+    let request = fqapi_core::dispatch::Request {
+        method: "POST".to_string(),
+        path: "/api/v1/account/fanqie/library".to_string(),
+        query: String::new(),
+        body: body.into_bytes(),
+        headers: Vec::new(),
+    };
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(15),
+        fqapi_core::dispatch::dispatch(&state.server, &request),
+    )
+    .await;
+    let probe = match outcome {
+        Ok(response) => match response.into_bytes().await {
+            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Ok(wrapper) => interpret_probe(&wrapper),
+                Err(_) => probe_unknown("探测响应无法解析"),
+            },
+            Err(_) => probe_unknown("探测响应读取失败"),
+        },
+        Err(_) => probe_unknown("探测超时（15 秒）"),
+    };
+    let mut probe = probe;
+    if let Some(obj) = probe.as_object_mut() {
+        obj.insert("checked_at".to_string(), json!(checked_at));
+    }
+    probe
+}
+
+fn probe_unknown(reason: &str) -> serde_json::Value {
+    json!({
+        "state": "unknown",
+        "ok": false,
+        "message": format!("Cookie 已保存，但{reason}，有效性未确认；稍后账号请求失败时请重新粘贴。"),
+    })
+}
+
+/// Interprets the account-library wrapper `{code, upstream_status,
+/// payload, error}`. Only an upstream `payload.code == 0` proves the
+/// login state is alive; a nonzero code is a rejection (expired /
+/// logged out), while transport errors stay `unknown` so a network
+/// blip is never reported as a bad cookie.
+fn interpret_probe(wrapper: &serde_json::Value) -> serde_json::Value {
+    if wrapper.get("error").is_some_and(|e| !e.is_null()) {
+        return probe_unknown("无法连接番茄上游");
+    }
+    let payload = wrapper.get("payload").cloned().unwrap_or_default();
+    let Some(code) = payload.get("code").and_then(serde_json::Value::as_i64) else {
+        return probe_unknown("上游响应缺少 code");
+    };
+    if code != 0 {
+        let detail = payload
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .map(|m| m.chars().take(60).collect::<String>())
+            .filter(|m| !m.is_empty())
+            .map_or_default(|m| format!("（{m}）"));
+        return json!({
+            "state": "failed",
+            "ok": false,
+            "upstream_code": code,
+            "message": format!(
+                "Cookie 已保存，但探测失败：上游 code={code}{detail}，登录态可能已过期，请重新登录后复制整串再保存。"
+            ),
+        });
+    }
+    let shelf_count = ["book_list", "books", "list"].iter().find_map(|key| {
+        payload
+            .get("data")
+            .and_then(|data| data.get(key))
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len)
+    });
+    let message = match shelf_count {
+        Some(count) => format!("Cookie 有效：书架探测成功，书架 {count} 本。"),
+        None => "Cookie 有效：书架探测成功。".to_string(),
+    };
+    json!({
+        "state": "ok",
+        "ok": true,
+        "upstream_code": 0,
+        "shelf_count": shelf_count,
+        "message": message,
     })
 }
 
@@ -258,6 +382,7 @@ async fn cookie_login(State(state): State<AppState>, request: Request) -> Respon
     if !state.cookie_login.try_start() {
         return json_error(StatusCode::CONFLICT, "已有登录捕获正在进行");
     }
+    clear_cookie_probe(&state);
     let opts = login_options(&state, renew);
     let store = state.cookie_store.clone();
     let job = state.cookie_login.clone();
@@ -304,6 +429,7 @@ async fn cookie_capture(State(state): State<AppState>, request: Request) -> Resp
     if !state.cookie_login.try_start() {
         return json_error(StatusCode::CONFLICT, "已有登录捕获正在进行");
     }
+    clear_cookie_probe(&state);
     let opts = login_options(&state, false);
     let store = state.cookie_store.clone();
     let job = state.cookie_login.clone();
@@ -333,7 +459,17 @@ async fn save_cookie(State(state): State<AppState>, request: Request) -> Respons
     let raw = value.get("cookie").and_then(|c| c.as_str()).unwrap_or("");
     match state.cookie_store.save(raw) {
         Ok(_) => {
-            axum::Json(json!({ "ok": true, "cookie": cookie_status_json(&state) })).into_response()
+            // Probe before answering: the page must show whether the
+            // pasted login state actually works, not just clear the box.
+            let stored = state.cookie_store.cookie().unwrap_or_default();
+            let probe = probe_saved_cookie(&state, &stored).await;
+            set_cookie_probe(&state, probe.clone());
+            axum::Json(json!({
+                "ok": true,
+                "cookie": cookie_status_json(&state),
+                "probe": probe,
+            }))
+            .into_response()
         }
         Err(message) => json_error(StatusCode::BAD_REQUEST, &message),
     }
@@ -345,6 +481,7 @@ async fn remove_cookie(State(state): State<AppState>, request: Request) -> Respo
     }
     match state.cookie_store.clear() {
         Ok(()) => {
+            clear_cookie_probe(&state);
             axum::Json(json!({ "ok": true, "cookie": cookie_status_json(&state) })).into_response()
         }
         Err(message) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &message),
@@ -526,6 +663,39 @@ mod tests {
             wait <= 10,
             "the wait must reflect the oldest failure, got {wait}"
         );
+    }
+
+    #[test]
+    fn probe_ok_reports_shelf_count() {
+        let probe = interpret_probe(&json!({
+            "code": 0, "upstream_status": 200,
+            "payload": { "code": 0, "data": { "book_list": [{}, {}, {}] } },
+        }));
+        assert_eq!(probe["state"], "ok");
+        assert_eq!(probe["ok"], true);
+        assert_eq!(probe["shelf_count"], 3);
+        assert!(probe["message"].as_str().expect("msg").contains("有效"));
+    }
+
+    #[test]
+    fn probe_rejection_is_failed_not_unknown() {
+        let probe = interpret_probe(&json!({
+            "code": 0, "upstream_status": 200,
+            "payload": { "code": 103006, "message": "用户未登录" },
+        }));
+        assert_eq!(probe["state"], "failed");
+        assert_eq!(probe["upstream_code"], 103006);
+        assert!(probe["message"].as_str().expect("msg").contains("过期"));
+    }
+
+    #[test]
+    fn probe_transport_error_stays_unknown() {
+        let probe = interpret_probe(&json!({
+            "code": 0, "upstream_status": 0, "payload": null,
+            "error": "无法读取番茄书架数据，请稍后重试",
+        }));
+        assert_eq!(probe["state"], "unknown");
+        assert_eq!(probe["ok"], false);
     }
 
     #[test]

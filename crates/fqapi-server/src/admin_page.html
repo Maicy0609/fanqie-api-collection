@@ -168,6 +168,19 @@
   .cookie-banner.running { border-color: var(--warn); background: var(--warn-soft); }
   .cookie-banner.running .big { color: var(--warn); }
   .cookie-banner.running .dot { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+  .cookie-banner.warn { border-color: var(--warn); background: var(--warn-soft); }
+  .cookie-banner.warn .dot { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
+  .cookie-banner.warn .big { color: var(--warn); }
+  /* 保存/探测结果提示：显式成功或失败，不再静默清空文本框 */
+  .cookie-notice {
+    border: 1.5px solid var(--border); border-radius: 12px;
+    padding: 12px 16px; margin: 0 0 14px; font-size: 15px; font-weight: 600;
+    overflow-wrap: anywhere; animation: notice-in .25s ease-out;
+  }
+  .cookie-notice.ok { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+  .cookie-notice.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
+  .cookie-notice.warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+  @keyframes notice-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
   @keyframes pulse {
     0%, 100% { box-shadow: 0 0 0 0 var(--warn-soft); transform: scale(1); }
     50% { box-shadow: 0 0 0 8px transparent; transform: scale(1.15); }
@@ -446,6 +459,7 @@
         </div>
       </div>
       <p id="cookie-message" class="error" hidden></p>
+      <p id="cookie-notice" class="cookie-notice" role="status" aria-live="polite" hidden></p>
       <div class="steps">
         <div class="step">
           <h3>方式一 · 网页登录（推荐）</h3>
@@ -459,11 +473,11 @@
         </div>
         <div class="step">
           <h3>方式二 · 手动粘贴</h3>
-          <p>无桌面或找不到浏览器时用这个。</p>
+          <p>无桌面或找不到浏览器时用这个。保存后会只读探测书架，确认登录态是否有效。</p>
           <form id="cookie-form">
             <textarea id="cookie-input" rows="3" placeholder="粘贴 Cookie 整串" autocomplete="off" spellcheck="false"></textarea>
             <div class="actions">
-              <button class="primary" type="submit">保存</button>
+              <button class="primary" id="cookie-save" type="submit">保存并探测</button>
               <button id="cookie-remove" type="button">删除已保存</button>
             </div>
           </form>
@@ -664,9 +678,19 @@
     const cookieSub = $("cookie-sub");
     const cookieMessage = $("cookie-message");
     const login = cookie.login || {};
+    const probe = cookie.probe || null;
     $("cookie-login").disabled = login.state === "running";
     $("cookie-renew").disabled = login.state === "running";
     cookieMessage.hidden = true;
+    const notice = $("cookie-notice");
+    if (probe && probe.message && login.state !== "running") {
+      notice.textContent = probe.message;
+      notice.className = "cookie-notice " +
+        (probe.state === "ok" ? "ok" : probe.state === "failed" ? "bad" : "warn");
+      notice.hidden = false;
+    } else if (!notice.dataset.busy) {
+      notice.hidden = true;
+    }
     if (login.state === "running") {
       banner.className = "cookie-banner running";
       cookieStatus.textContent = "正在捕获 Cookie…";
@@ -678,9 +702,19 @@
       cookieMessage.textContent = login.message || "";
       cookieMessage.className = "error";
       cookieMessage.hidden = !login.message;
+    } else if (cookie.stored && probe && probe.state === "failed") {
+      banner.className = "cookie-banner bad";
+      cookieStatus.textContent = "已保存 · 探测失败";
+      cookieSub.textContent = "登录态可能已过期，请重新登录后复制整串再保存。";
+    } else if (cookie.stored && probe && (probe.state === "unknown" || probe.state === "skipped")) {
+      banner.className = "cookie-banner warn";
+      cookieStatus.textContent = "已保存 · 有效性未确认";
+      cookieSub.textContent = cookie.saved_at
+        ? `保存于 ${formatDateTime(cookie.saved_at)} · 探测未完成，看上方提示。`
+        : "探测未完成，看上方提示。";
     } else if (cookie.stored && cookie.has_csrf) {
       banner.className = "cookie-banner ok";
-      cookieStatus.textContent = "已保存 · 含 CSRF";
+      cookieStatus.textContent = probe && probe.state === "ok" ? "已保存 · Cookie 有效" : "已保存 · 含 CSRF";
       cookieSub.textContent = cookie.saved_at
         ? `账号功能可用 · 保存于 ${formatDateTime(cookie.saved_at)}`
         : "账号功能可用。";
@@ -799,10 +833,48 @@
     event.preventDefault();
     const raw = $("cookie-input").value.trim();
     if (!raw) return;
+    const saveBtn = $("cookie-save");
+    const notice = $("cookie-notice");
     $("cookie-error").hidden = true;
-    if (await postJson("/admin/api/cookie", { cookie: raw })) {
-      $("cookie-input").value = "";
-      load();
+    saveBtn.disabled = true;
+    saveBtn.textContent = "保存并探测中…";
+    notice.dataset.busy = "1";
+    notice.className = "cookie-notice warn";
+    notice.textContent = "正在保存，并只读探测书架确认 Cookie 是否有效…";
+    notice.hidden = false;
+    try {
+      const response = await fetch("/admin/api/cookie", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cookie: raw }),
+      });
+      if (response.status === 401) { showLogin("会话已过期，请重新登录"); return; }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        // 保存本身被拒（缺 session 等）：文本框保留，原因就地显示。
+        notice.className = "cookie-notice bad";
+        notice.textContent = `保存失败：${data.error || `HTTP ${response.status}`}（文本框已保留，可修正后重试）`;
+        return;
+      }
+      const probe = data.probe || {};
+      if (probe.state === "ok" || probe.state === "skipped") {
+        $("cookie-input").value = "";
+      }
+      // 探测失败/未确认时保留文本框，方便核对后重试；结果由
+      // state 里的 probe 渲染，刷新页面也不会丢。
+      await load();
+      if (probe.state === "failed" || probe.state === "unknown") {
+        notice.textContent = `${probe.message || "探测未通过。"}（文本框已保留，可修正后重试）`;
+        notice.hidden = false;
+      }
+    } catch (_) {
+      notice.className = "cookie-notice bad";
+      notice.textContent = "保存请求失败：无法连接后端（文本框已保留，可重试）";
+    } finally {
+      delete notice.dataset.busy;
+      saveBtn.disabled = false;
+      saveBtn.textContent = "保存并探测";
     }
   });
 

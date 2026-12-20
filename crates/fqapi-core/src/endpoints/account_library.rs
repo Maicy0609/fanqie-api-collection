@@ -147,7 +147,11 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         Resource::Topping => ("GET", "/reading/bookapi/bookshelf/topping/get/v1/"),
         Resource::Tabs => ("GET", "/reading/bookapi/bookshelf/tab/v1/"),
     };
-    let mut url = match reqwest::Url::parse(&format!("{ORIGIN}{path}")) {
+    // Test harnesses point the account family at a local mock via
+    // `account_origin_override` (same seam account_write honours);
+    // production leaves it unset and uses the real origin.
+    let origin = ctx.account_origin_override.as_deref().unwrap_or(ORIGIN);
+    let mut url = match reqwest::Url::parse(&format!("{origin}{path}")) {
         Ok(url) => url,
         Err(_) => return failure(500, "书架采集接口配置无效"),
     };
