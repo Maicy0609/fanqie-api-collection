@@ -311,6 +311,22 @@ async fn healthz_is_open_and_reports_the_pool() {
 }
 
 #[tokio::test]
+async fn favicon_is_open_without_a_token() {
+    // Browsers probe /favicon.ico with no credentials; it must not 401.
+    let h = start("secret", false, 5).await;
+    let response = client()
+        .get(h.url("/favicon.ico"))
+        .send()
+        .await
+        .expect("get");
+    assert_eq!(response.status(), 200, "favicon must not need a token");
+    assert!(
+        header(&response, "content-type").starts_with("image/"),
+        "favicon is an image"
+    );
+}
+
+#[tokio::test]
 async fn readyz_is_ready_when_the_pool_has_devices() {
     let h = start("secret", false, 5).await;
     let response = client().get(h.url("/readyz")).send().await.expect("get");

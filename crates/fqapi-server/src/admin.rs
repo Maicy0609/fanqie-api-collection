@@ -278,6 +278,8 @@ fn login_options(state: &AppState, renew: bool) -> crate::cdp_login::LoginOption
         browser: std::env::var_os("FQ_BROWSER").map(std::path::PathBuf::from),
         timeout: std::time::Duration::from_secs(if renew { 60 } else { 300 }),
         renew,
+        // Admin page displays these messages: keep Chinese there.
+        english: false,
     }
 }
 

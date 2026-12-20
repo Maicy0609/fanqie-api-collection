@@ -238,6 +238,77 @@
     h1 .sub { display: none; }
     .topbar-inner button { min-height: 36px; padding: 5px 12px; }
   }
+
+  /* ---------- Dashboard 布局：侧边栏 + 网格 ---------- */
+  .shell { display: block; }
+  .sidebar { display: none; }
+  .content { min-width: 0; }
+  .metric-icon {
+    width: 34px; height: 34px; border-radius: 9px; flex: none;
+    display: grid; place-items: center; font-size: 17px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .card .row { display: flex; align-items: center; gap: 10px; }
+  .card .sub { color: var(--muted); font-size: 12px; }
+  .meter { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin-top: 6px; }
+  .meter > i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--accent);
+    transition: width .6s cubic-bezier(.22,.8,.32,1); }
+  .meter.ok > i { background: var(--ok); }
+  /* 请求耗时柱状图 */
+  .chart { display: flex; align-items: flex-end; gap: 3px; height: 76px;
+    padding: 10px 12px 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface-2); margin-bottom: 12px; overflow: hidden; }
+  .chart .bar { flex: 1 1 0; min-width: 3px; border-radius: 3px 3px 0 0; background: var(--accent);
+    opacity: .75; transition: height .4s cubic-bezier(.22,.8,.32,1), opacity .2s; }
+  .chart .bar:hover { opacity: 1; }
+  .chart .bar.warn { background: var(--warn); }
+  .chart .bar.bad { background: var(--bad); }
+  .chart-empty { color: var(--muted); font-size: 12px; align-self: center; margin: 0 auto; padding-bottom: 10px; }
+  .usebar { display: inline-block; vertical-align: middle; width: 64px; height: 6px;
+    border-radius: 3px; background: var(--border); margin-left: 8px; overflow: hidden; }
+  .usebar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  @media (min-width: 1024px) {
+    .shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); align-items: start; }
+    .sidebar {
+      display: flex; flex-direction: column; gap: 6px;
+      position: sticky; top: 0; height: 100dvh; overflow-y: auto;
+      padding: calc(20px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom))
+               calc(14px + env(safe-area-inset-left));
+      background: var(--surface); border-right: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; }
+    .brand .logo { width: 34px; height: 34px; border-radius: 10px; flex: none;
+      background: linear-gradient(135deg, #e23b2e, #f2762e); display: grid; place-items: center;
+      color: #fff; font-size: 18px; }
+    .brand .name { font-size: 16px; font-weight: 700; line-height: 1.2; }
+    .brand .tag { color: var(--muted); font-size: 12px; }
+    .sidebar nav.tabs { flex-direction: column; overflow: visible; padding: 0; margin: 0; gap: 2px; }
+    .sidebar nav.tabs a { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+      border-radius: 9px; font-size: 14px; }
+    .sidebar nav.tabs a::after { display: none; }
+    .sidebar nav.tabs a.active { background: var(--accent-soft); color: var(--accent); }
+    .sidebar .foot { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+    .sidebar .foot .ver { color: var(--muted); font-size: 12px; }
+    /* 顶栏只剩标题与操作；导航/状态在侧边栏 */
+    .topbar-inner, nav.tabs { max-width: none; }
+    .content .topbar-inner { padding: 16px 24px 12px; }
+    .content nav.tabs { display: none; }
+    main { max-width: none; padding: 20px 24px calc(40px + env(safe-area-inset-bottom)); }
+    #dashboard { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 20px; }
+    #dashboard > section.panel { margin-bottom: 0; scroll-margin-top: 84px; }
+    #sec-overview { grid-column: span 12; }
+    #sec-devices { grid-column: span 7; }
+    #sec-cookie { grid-column: span 5; }
+    #sec-tokens { grid-column: span 5; }
+    #sec-history { grid-column: span 7; }
+    #sec-cookie .steps { grid-template-columns: 1fr; }
+    .grid { grid-template-columns: repeat(4, 1fr); }
+  }
+  @media (min-width: 1024px) and (max-width: 1280px) {
+    #sec-devices, #sec-cookie, #sec-tokens, #sec-history { grid-column: span 6; }
+    .grid { grid-template-columns: repeat(2, 1fr); }
+  }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -245,6 +316,25 @@
 </style>
 </head>
 <body>
+<div class="shell">
+<aside class="sidebar">
+  <div class="brand">
+    <span class="logo">番</span>
+    <span><span class="name">fqapi-server</span><br><span class="tag">番茄 API 管理台</span></span>
+  </div>
+  <nav class="tabs" id="side-tabs" hidden>
+    <a href="#sec-overview">▦ 概览</a>
+    <a href="#sec-devices">⬢ 设备池</a>
+    <a href="#sec-tokens">⚿ 令牌</a>
+    <a href="#sec-cookie">◎ 番茄 Cookie</a>
+    <a href="#sec-history">≣ 最近请求</a>
+  </nav>
+  <div class="foot">
+    <span class="ver" id="side-version">-</span>
+    <span class="ver">自托管 · 数据只存本机</span>
+  </div>
+</aside>
+<div class="content">
 <div class="topbar">
   <div class="topbar-inner">
     <h1>fqapi-server<span class="sub">管理</span></h1>
@@ -277,10 +367,27 @@
     <section class="panel" id="sec-overview">
       <div class="panel-head"><h2>概览</h2><span class="desc">服务当前状态</span></div>
       <div class="grid">
-        <div class="card"><span class="label">设备</span><strong id="device-count">-</strong></div>
-        <div class="card"><span class="label">就绪</span><strong id="ready">-</strong></div>
-        <div class="card"><span class="label">媒体缓存</span><strong id="cache">-</strong></div>
-        <div class="card"><span class="label">版本</span><strong id="version">-</strong></div>
+        <div class="card">
+          <div class="row"><span class="metric-icon">⬢</span><span class="label">设备池</span></div>
+          <strong id="device-count">-</strong>
+          <div class="meter" id="pool-meter"><i></i></div>
+          <span class="sub" id="pool-sub">注册设备 / 最少保有</span>
+        </div>
+        <div class="card">
+          <div class="row"><span class="metric-icon">●</span><span class="label">服务就绪</span></div>
+          <strong id="ready">-</strong>
+          <span class="sub" id="ready-sub">/readyz 状态</span>
+        </div>
+        <div class="card">
+          <div class="row"><span class="metric-icon">▤</span><span class="label">媒体缓存</span></div>
+          <strong id="cache">-</strong>
+          <span class="sub">本地 src 缓存</span>
+        </div>
+        <div class="card">
+          <div class="row"><span class="metric-icon">⚙</span><span class="label">版本</span></div>
+          <strong id="version">-</strong>
+          <span class="sub">fqapi-server</span>
+        </div>
       </div>
     </section>
 
@@ -366,6 +473,7 @@
 
     <section class="panel" id="sec-history">
       <div class="panel-head"><h2>最近请求</h2><span class="desc">只记路径，不记 query · 最多 200 条</span></div>
+      <div class="chart" id="chart" title="最近请求耗时"></div>
       <div class="table-wrap">
         <table class="wide">
           <thead><tr><th>时间</th><th>请求</th><th>状态</th><th class="num">耗时</th></tr></thead>
@@ -375,6 +483,8 @@
     </section>
   </div>
 </main>
+</div>
+</div>
 
 <script>
   const $ = (id) => document.getElementById(id);
@@ -411,6 +521,7 @@
     $("login").hidden = false;
     $("dashboard").hidden = true;
     $("tabs").hidden = true;
+    $("side-tabs").hidden = true;
     $("refresh").hidden = true;
     $("logout").hidden = true;
     $("status").textContent = "未登录";
@@ -426,6 +537,7 @@
     $("login").hidden = true;
     $("dashboard").hidden = false;
     $("tabs").hidden = false;
+    $("side-tabs").hidden = false;
     $("refresh").hidden = false;
     $("logout").hidden = false;
     if (!timer) timer = setInterval(load, 5000);
@@ -474,9 +586,16 @@
     $("status").textContent = state.ready ? "就绪" : "设备池为空";
     $("status").className = state.ready ? "pill ok" : "pill bad";
     $("device-count").textContent = `${devices.length} / ${state.min_pool_size}`;
-    $("ready").textContent = state.ready ? "是" : "否";
+    const poolPct = state.min_pool_size
+      ? Math.min(100, Math.round(devices.length / state.min_pool_size * 100)) : 100;
+    $("pool-meter").className = state.ready ? "meter ok" : "meter";
+    $("pool-meter").firstElementChild.style.width = `${poolPct}%`;
+    $("pool-sub").textContent = state.ready ? "设备充足" : "设备不足，注册中";
+    $("ready").textContent = state.ready ? "就绪" : "未就绪";
+    $("ready-sub").textContent = state.ready ? "可对外提供 API" : "等设备池注册完成";
     $("cache").textContent = `${(state.cache?.files ?? 0)} 个 · ${formatBytes(state.cache?.bytes ?? 0)}`;
     $("version").textContent = state.version || "-";
+    $("side-version").textContent = state.version ? `v${state.version}` : "-";
 
     const deviceRows = $("devices");
     deviceRows.replaceChildren();
@@ -492,7 +611,15 @@
       row.append(text("td", device.device_id, "mono"));
       row.append(text("td", device.install_id, "mono"));
       row.append(text("td", device.last_used || "-"));
-      row.append(text("td", String(device.use_count ?? 0), "num"));
+      const useCell = text("td", String(device.use_count ?? 0), "num");
+      const maxUse = Math.max(1, ...devices.map((d) => d.use_count ?? 0));
+      const bar = document.createElement("span");
+      bar.className = "usebar";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.round((device.use_count ?? 0) / maxUse * 100)}%`;
+      bar.append(fill);
+      useCell.append(bar);
+      row.append(useCell);
       row.append(text("td", device.has_key ? "是" : "无密钥", device.has_key ? "" : "error"));
       deviceRows.append(row);
     }
@@ -550,6 +677,22 @@
       banner.className = "cookie-banner";
       cookieStatus.textContent = "未保存";
       cookieSub.textContent = "保存后账号请求自动带上，不用客户端持有。";
+    }
+
+    const chart = $("chart");
+    chart.replaceChildren();
+    const recent = (state.history || []).slice(-48);
+    if (!recent.length) {
+      chart.append(text("span", "还没有请求，调用 API 后这里显示耗时柱状图", "chart-empty"));
+    } else {
+      const maxMs = Math.max(1, ...recent.map((e) => e.ms ?? 0));
+      for (const entry of recent) {
+        const bar = document.createElement("div");
+        bar.className = "bar" + (entry.status >= 500 ? " bad" : entry.status >= 400 ? " warn" : "");
+        bar.style.height = `${Math.max(6, Math.round((entry.ms ?? 0) / maxMs * 100))}%`;
+        bar.title = `${entry.method} ${entry.path} · ${entry.status} · ${entry.ms} ms`;
+        chart.append(bar);
+      }
     }
 
     const historyRows = $("history");

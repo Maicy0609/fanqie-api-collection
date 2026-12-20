@@ -351,18 +351,50 @@ impl RepeatFolder {
 
 static TERMINAL: Mutex<Option<RepeatFolder>> = Mutex::new(None);
 
+/// Terminal-safe rendering of a log line. Own log lines are English,
+/// but embedded upstream/client messages may carry Chinese, which a
+/// terminal without a CJK font - or a legacy GBK console reading UTF-8
+/// bytes - turns into mojibake. The terminal copy therefore escapes
+/// CJK/fullwidth chars as `\\u{XXXX}` (reversible; symbols like the
+/// banner box and warning sign pass through), while the `rust.log`
+/// file copy keeps the full UTF-8 text.
+pub fn terminal_safe(text: &str) -> String {
+    if text.chars().all(|ch| !is_cjk(ch)) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_cjk(ch) {
+            out.push_str(&format!("\\u{{{:x}}}", ch as u32));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn is_cjk(ch: char) -> bool {
+    matches!(ch,
+        '\u{2e80}'..='\u{9fff}'   // CJK radicals, kana, han
+        | '\u{f900}'..='\u{faff}' // compatibility ideographs
+        | '\u{ff00}'..='\u{ffef}' // fullwidth forms
+    )
+}
+
 /// Prints one log line to the terminal surface (stdout) with level colour
 /// and repeat folding. `key` decides identity for folding and must exclude
 /// volatile fields (timestamp, duration). Shared by core logs and the
 /// server's access log so interleaved streams fold against one state.
 pub fn print_terminal(key: &str, line: &str) {
+    let key = terminal_safe(key);
+    let line = terminal_safe(line);
     let lines = match TERMINAL.lock() {
         Ok(mut guard) => {
             guard
                 .get_or_insert_with(RepeatFolder::new)
-                .push(key, line, Instant::now())
+                .push(&key, &line, Instant::now())
         }
-        Err(_) => vec![render_terminal_line(line)],
+        Err(_) => vec![render_terminal_line(&line)],
     };
     for line in lines {
         println!("{line}");
@@ -472,6 +504,19 @@ mod tests {
             "target kept in message: {message}"
         );
         assert!(message.ends_with("boom"), "message kept: {message}");
+    }
+
+    #[test]
+    fn terminal_safe_escapes_cjk_but_keeps_symbols() {
+        // Embedded Chinese (upstream/client messages) must not reach a
+        // terminal without CJK support as mojibake; the file copy keeps
+        // the original. Symbols (banner box, warning sign) pass through.
+        assert_eq!(
+            terminal_safe("api failed: 缺少参数"),
+            "api failed: \\u{7f3a}\\u{5c11}\\u{53c2}\\u{6570}"
+        );
+        assert_eq!(terminal_safe("⚠ warn ─ │ …"), "⚠ warn ─ │ …");
+        assert_eq!(terminal_safe("plain english"), "plain english");
     }
 
     #[test]

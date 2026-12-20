@@ -329,7 +329,9 @@ scripts/smoke.sh fanqie-api-collection:local
 `[W]`、5xx 记 `[E]`）；CORS preflight 等由外层中间件直接处理的请求可能不进入该日志。
 终端（TTY）上日志带级别颜色（错误红、警告黄、信息青、状态码按类着色），连续相同的
 行折叠为首行加 `[xN]` 汇总（管理页轮询不再刷屏）；`NO_COLOR` 或非 TTY（管道、
-`docker logs`）自动纯文本。`rust.log` 文件副本始终 plain 且不折叠。启动时打印产品化
+`docker logs`）自动纯文本。终端/日志输出为英文（管理页中文保留），内嵌消息里的中文
+在终端副本转义为 `\u{XXXX}`，无 CJK 字体/旧代码页终端不乱码。`rust.log` 文件副本
+始终 plain、不折叠、保留完整 UTF-8。启动时打印产品化
 横幅（监听地址、管理页、数据目录与安全开关，风险项黄字提示）。耗时包含排队、读请求体、
 dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS 处理。它**故意不写文件**，
 也**不记录 query string**，因为媒体 URL 里带令牌。
