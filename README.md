@@ -325,8 +325,12 @@ scripts/smoke.sh fanqie-api-collection:local
 | stdout | 核心日志 + 访问日志，容器直接 `docker logs` 看 |
 | `<data-dir>/rust.log` | 只有核心日志，1 MiB 轮转、1 份备份 |
 
-访问日志通常一行一请求：`[I] <iso> access: GET /api/v1/search 200 42ms`；CORS
-preflight 等由外层中间件直接处理的请求可能不进入该日志。耗时包含排队、读请求体、
+访问日志通常一行一请求：`[I] <iso> access: GET /api/v1/search 200 42ms`（4xx 记
+`[W]`、5xx 记 `[E]`）；CORS preflight 等由外层中间件直接处理的请求可能不进入该日志。
+终端（TTY）上日志带级别颜色（错误红、警告黄、信息青、状态码按类着色），连续相同的
+行折叠为首行加 `[xN]` 汇总（管理页轮询不再刷屏）；`NO_COLOR` 或非 TTY（管道、
+`docker logs`）自动纯文本。`rust.log` 文件副本始终 plain 且不折叠。启动时打印产品化
+横幅（监听地址、管理页、数据目录与安全开关，风险项黄字提示）。耗时包含排队、读请求体、
 dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS 处理。它**故意不写文件**，
 也**不记录 query string**，因为媒体 URL 里带令牌。
 

@@ -145,7 +145,7 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
 
 当前可用：
 
-- **访问日志**：通常每个请求一行，含被拒的 401/413；CORS preflight 等外层请求可能不记录。
+- **访问日志**：通常每个请求一行（4xx=`[W]`、5xx=`[E]`），含被拒的 401/413；CORS preflight 等外层请求可能不记录。TTY 上带颜色且连续相同行折叠为 `[xN]`，`NO_COLOR`/非 TTY 纯文本；`rust.log` 始终 plain 全量。
   耗时包含排队、读请求体、dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS。
 - **`rust.log`**：核心侧日志，含注册、退役与播放门打点；上游错误分类是否出现取决于
   具体 handler/客户端日志路径，不能当成完整分类账。

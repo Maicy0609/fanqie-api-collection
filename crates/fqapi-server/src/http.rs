@@ -168,12 +168,18 @@ async fn log_access(
     state
         .metrics
         .record(response.status().as_u16(), millis.saturating_mul(1000));
-    println!(
-        "[I] {} access: {method} {path} {} {}ms",
+    // Terminal presentation only: level by status class (5xx error, 4xx
+    // warning), status coloured, and consecutive identical requests folded
+    // into `[xN]` - the admin page polling its own state every few seconds
+    // otherwise buries real traffic. Identity excludes timestamp/duration.
+    let status = response.status().as_u16();
+    let line = format!(
+        "[{}] {} access: {method} {path} {} {millis}ms",
+        crate::term::access_level(status),
         iso_utc_now(),
-        response.status().as_u16(),
-        millis
+        crate::term::paint_status(status)
     );
+    fqapi_core::core_log::print_terminal(&format!("access {method} {path} {status}"), &line);
     if !path.starts_with("/admin") {
         state
             .history
