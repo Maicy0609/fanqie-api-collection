@@ -45,6 +45,19 @@
     }
   }
   * { box-sizing: border-box; }
+  /* hidden 必须压过下面所有 display 布局规则（grid/flex），否则未登录时 dashboard 还露着 */
+  [hidden] { display: none !important; }
+  /* 未登录：只展示登录卡，侧边栏/顶栏/dashboard 全隐藏 */
+  body.logged-out .sidebar,
+  body.logged-out .topbar,
+  body.logged-out #dashboard { display: none !important; }
+  body.logged-out .shell { display: block; }
+  body.logged-out main {
+    min-height: 100dvh; display: grid; place-items: center;
+    padding: calc(20px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+             calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  }
+  body.logged-out #login { width: min(420px, 100%); margin: 0; }
   html { scroll-behavior: smooth; }
   body {
     margin: 0;
@@ -315,7 +328,7 @@
   }
 </style>
 </head>
-<body>
+<body class="logged-out">
 <div class="shell">
 <aside class="sidebar">
   <div class="brand">
@@ -353,7 +366,7 @@
 </div>
 
 <main>
-  <section class="panel" id="login" hidden>
+  <section class="panel" id="login">
     <div class="panel-head"><h2>登录</h2></div>
     <form id="login-form">
       <input id="token-input" type="password" placeholder="API 令牌" autocomplete="current-password" required>
@@ -518,6 +531,7 @@
   }
 
   function showLogin(message) {
+    document.body.classList.add("logged-out");
     $("login").hidden = false;
     $("dashboard").hidden = true;
     $("tabs").hidden = true;
@@ -534,6 +548,7 @@
   }
 
   function showDashboard() {
+    document.body.classList.remove("logged-out");
     $("login").hidden = true;
     $("dashboard").hidden = false;
     $("tabs").hidden = false;
