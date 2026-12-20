@@ -1,7 +1,8 @@
 //! Account writes (opt-in, default off) and cookie-personalized
 //! recommendation. Shelf add/delete/update and progress sync were
 //! live-verified against a real account on 2026-12-19 and restored;
-//! comment add still has no verified enum recipe. The cookie arrives
+//! paragraph comment add and reply were live-verified 2026-12-19/20.
+//! The cookie arrives
 //! in the POST body, is forwarded once, and is never logged or echoed.
 
 use serde::Deserialize;
@@ -25,6 +26,7 @@ pub enum Action {
     ShelfUpdate,
     ProgressUpdate,
     CommentAdd,
+    CommentReply,
     Recommend,
     RecommendChannels,
     RecommendSeriesFeed,
@@ -38,6 +40,7 @@ impl Action {
             "/api/v1/account/fanqie/shelf/update" => Self::ShelfUpdate,
             "/api/v1/account/fanqie/progress/update" => Self::ProgressUpdate,
             "/api/v1/account/fanqie/comments/add" => Self::CommentAdd,
+            "/api/v1/account/fanqie/comments/reply" => Self::CommentReply,
             "/api/v1/account/fanqie/recommend" => Self::Recommend,
             "/api/v1/account/fanqie/recommend/channels" => Self::RecommendChannels,
             "/api/v1/account/fanqie/recommend/series-feed" => Self::RecommendSeriesFeed,
@@ -51,6 +54,7 @@ impl Action {
             Self::ShelfUpdate => "shelf_update",
             Self::ProgressUpdate => "progress_update",
             Self::CommentAdd => "comment_add",
+            Self::CommentReply => "comment_reply",
             Self::Recommend => "recommend",
             Self::RecommendChannels => "recommend_channels",
             Self::RecommendSeriesFeed => "recommend_series_feed",
@@ -80,6 +84,9 @@ struct AccountWriteRequest {
     cell_id: Option<String>,
     para_index: Option<u64>,
     para_content: Option<String>,
+    reply_to_comment_id: Option<String>,
+    reply_to_user_id: Option<String>,
+    reply_to_reply_id: Option<String>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -139,6 +146,69 @@ fn web_headers(cookie: &str, csrf: &str, json_body: bool) -> Vec<(String, String
         h.push(("Content-Type".into(), "application/json".into()));
     }
     h
+}
+
+/// Paragraph business_param shared by comment add and reply (recipe
+/// source MoYiC6/fanqie-desktop para_business; implementation自写).
+#[allow(clippy::result_large_err)]
+fn para_business_param(book_id: i64, input: &AccountWriteRequest) -> Result<Value, Response> {
+    let para = input
+        .para_index
+        .ok_or_else(|| failure(400, "缺少 para_index"))?;
+    if para > 100_000 {
+        return Err(failure(400, "para_index 超出允许范围"));
+    }
+    let content = input
+        .para_content
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| failure(400, "段评形状缺少 para_content（段落原文）"))?;
+    if content.chars().count() > 2000 {
+        return Err(failure(400, "para_content 过长"));
+    }
+    let utf16_len = content.encode_utf16().count();
+    Ok(
+        json!({"book_id": book_id.to_string(), "item_version": "0", "para_content": content,
+        "pos_v1": {"start_para_index": para, "end_para_index": para,
+        "start_word_pos": 0, "end_word_pos": utf16_len,
+        "start_media_index": 0, "end_media_index": 0}}),
+    )
+}
+
+/// Signed App commentapi call (70132 query bag, real device/iid) shared
+/// by paragraph add/reply; iid=0 is known to return 103001.
+fn app_comment_call(
+    app_origin: &str,
+    path: &str,
+    cookie: &str,
+    payload: &Value,
+    device: Option<(&str, &str)>,
+) -> UpstreamCall {
+    let body = serde_json::to_vec(payload).unwrap_or_default();
+    let (device_id, install_id) = device.unwrap_or(("0", "0"));
+    // Query bag mirrors MoYiC6/fanqie-desktop build_query +
+    // compliance_status=0 (recipe source cited in CommentAdd).
+    let query = format!(
+        "iid={install_id}&device_id={device_id}&ac=wifi&channel=43536163a\
+         &aid=1967&app_name=novelapp&version_code=70132&version_name=7.0.1.32\
+         &device_platform=android&os=android&ssmix=a&os_version=10\
+         &device_type=P30&device_brand=realme&update_version_code=70132\
+         &manifest_version_code=70132&pv_player=70132&compliance_status=0"
+    );
+    let mut headers = Manager::new().generate_headers(&query, Some(&body));
+    headers.push(("Cookie".into(), cookie.to_owned()));
+    headers.push(("User-Agent".into(), "com.dragon.read".into()));
+    headers.push((
+        "Content-Type".into(),
+        "application/json; charset=utf-8".into(),
+    ));
+    UpstreamCall {
+        method: "POST",
+        url: format!("{app_origin}{path}?{query}"),
+        headers,
+        body: Some(body),
+    }
 }
 
 /// Builds the fixed upstream call for one action. No caller URL/path/header
@@ -309,24 +379,8 @@ fn build_call(
                 Some(v) => numeric(Some(v)).ok_or_else(|| failure(400, "item_id 必须是数字 id"))?,
                 None => id,
             };
-            let business_param = if let Some(para) = input.para_index {
-                if para > 100_000 {
-                    return Err(failure(400, "para_index 超出允许范围"));
-                }
-                let content = input
-                    .para_content
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|c| !c.is_empty())
-                    .ok_or_else(|| failure(400, "段评形状缺少 para_content（段落原文）"))?;
-                if content.chars().count() > 2000 {
-                    return Err(failure(400, "para_content 过长"));
-                }
-                let utf16_len = content.encode_utf16().count();
-                json!({"book_id": id.to_string(), "item_version": "0", "para_content": content,
-                    "pos_v1": {"start_para_index": para, "end_para_index": para,
-                    "start_word_pos": 0, "end_word_pos": utf16_len,
-                    "start_media_index": 0, "end_media_index": 0}})
+            let business_param = if input.para_index.is_some() {
+                para_business_param(id, input)?
             } else {
                 json!({"book_id": id.to_string()})
             };
@@ -339,31 +393,65 @@ fn build_call(
                 "group_type": group_type,
                 "text": text,
             });
-            let body = serde_json::to_vec(&payload).unwrap_or_default();
-            let (device_id, install_id) = device.unwrap_or(("0", "0"));
-            // Query bag mirrors MoYiC6/fanqie-desktop build_query +
-            // compliance_status=0 (recipe source cited above); the earlier
-            // minimal 73932 bag reached upstream but returned 103001.
-            let query = format!(
-                "iid={install_id}&device_id={device_id}&ac=wifi&channel=43536163a\
-                 &aid=1967&app_name=novelapp&version_code=70132&version_name=7.0.1.32\
-                 &device_platform=android&os=android&ssmix=a&os_version=10\
-                 &device_type=P30&device_brand=realme&update_version_code=70132\
-                 &manifest_version_code=70132&pv_player=70132&compliance_status=0"
-            );
-            let mut headers = Manager::new().generate_headers(&query, Some(&body));
-            headers.push(("Cookie".into(), cookie.to_owned()));
-            headers.push(("User-Agent".into(), "com.dragon.read".into()));
-            headers.push((
-                "Content-Type".into(),
-                "application/json; charset=utf-8".into(),
-            ));
-            Ok(UpstreamCall {
-                method: "POST",
-                url: format!("{app_origin}/novel/commentapi/comment/add/v1/?{query}"),
-                headers,
-                body: Some(body),
-            })
+            Ok(app_comment_call(
+                app_origin,
+                "/novel/commentapi/comment/add/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
+        }
+        Action::CommentReply => {
+            // Paragraph reply tuple (group_type=15, data_type=1,
+            // commit_source=8, no comment_type) from MoYiC6/fanqie-desktop
+            // reply_add (static recipe, cited; implementation自写).
+            // Enums are pinned server-side; caller overrides are refused
+            // so the shape cannot silently drift from the recipe.
+            if input.group_type.is_some()
+                || input.data_type.is_some()
+                || input.commit_source.is_some()
+                || input.comment_type.is_some()
+            {
+                return Err(failure(400, "段评回复枚举由服务端写死，不接受调用方覆盖"));
+            }
+            let id = book_id()?;
+            let item = numeric(input.item_id.as_deref())
+                .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
+            let text = input
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| failure(400, "缺少 text"))?;
+            if text.chars().count() > 500 {
+                return Err(failure(400, "text 过长"));
+            }
+            let reply_to_comment_id = numeric(input.reply_to_comment_id.as_deref())
+                .ok_or_else(|| failure(400, "reply_to_comment_id 必须是数字 id"))?;
+            let reply_to_user_id = numeric(input.reply_to_user_id.as_deref())
+                .ok_or_else(|| failure(400, "reply_to_user_id 必须是数字 id"))?;
+            let mut payload = json!({
+                "business_param": para_business_param(id, input)?,
+                "commit_source": 8,
+                "data_type": 1,
+                "group_id": item.to_string(),
+                "group_type": 15,
+                "reply_to_comment_id": reply_to_comment_id.to_string(),
+                "reply_to_userid": reply_to_user_id.to_string(),
+                "text": text,
+            });
+            if let Some(v) = input.reply_to_reply_id.as_deref() {
+                let reply_id = numeric(Some(v))
+                    .ok_or_else(|| failure(400, "reply_to_reply_id 必须是数字 id"))?;
+                payload["reply_to_replyid"] = json!(reply_id.to_string());
+            }
+            Ok(app_comment_call(
+                app_origin,
+                "/novel/commentapi/reply/add/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
         }
         Action::Recommend => {
             // Read-only. Parameters mirror the existing homepage handler
@@ -643,6 +731,7 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
     let device = if matches!(
         action,
         Action::CommentAdd
+            | Action::CommentReply
             | Action::Recommend
             | Action::RecommendChannels
             | Action::RecommendSeriesFeed

@@ -329,3 +329,32 @@ async fn an_auth_rejection_is_a_device_failure_and_is_not_same_device_retried() 
     assert_eq!(pool.count().await, 5);
     upstream.shutdown();
 }
+
+/// Non-idempotent writes opt out: a 5xx/403 must surface after exactly
+/// one attempt, never re-post on the same or a rotated device.
+#[tokio::test]
+async fn no_retry_writes_make_exactly_one_attempt() {
+    for status in [503u16, 403] {
+        let upstream = MockUpstream::start(move |_| MockReply::status(status)).await;
+        let dir = TempDir::new("retry-no-retry");
+        let (_pool, client) = client_with_pool(&dir, &upstream.origin).await;
+        let mut req = probe(&upstream.origin);
+        req.method = Some("POST".to_string());
+        req.body = Some(b"{}".to_vec());
+        req.no_retry = true;
+        let err = client
+            .do_with_device_capped(&req, 1024)
+            .await
+            .expect_err("failure must surface");
+        assert_eq!(
+            upstream
+                .requests()
+                .iter()
+                .filter(|r| r.path == "/probe")
+                .count(),
+            1,
+            "status {status}: {err:?}"
+        );
+        upstream.shutdown();
+    }
+}

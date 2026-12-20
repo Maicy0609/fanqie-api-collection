@@ -9,7 +9,7 @@ use crate::endpoints::base::{
     UpstreamRequestSpec, HOST_FQNOVEL,
 };
 use crate::endpoints::util::{clean_item_ids, default_val, int_default};
-use crate::endpoints::{Ctx, Params, Server};
+use crate::endpoints::{Ctx, Params, Server, INTERNAL_COOKIE_KEY};
 use crate::error::{ApiError, ApiResult};
 
 const BOOK_REVIEWS_PATH: &str = "/novel/commentapi/comment/list/";
@@ -415,17 +415,118 @@ struct PlayletCommentAddBody {
     commit_source: i64,
     data_type: i64,
     book_id: String,
-    score: i64,
+    score: Option<i64>,
     offset_ms: i64,
     shark_type: String,
     vid: String,
 }
 
-fn playlet_comment_add_body(p: &PlayletCommentAddBody) -> ApiResult<Vec<u8>> {
-    let mut business = json!({
-        "book_id": p.book_id,
-        "score": p.score,
+/// Serialize login-bound writes with >=1s pacing (same policy as
+/// account writes): a buggy caller must not burst against the account.
+/// Guard is held across the upstream call by the caller.
+async fn write_gate(
+    ctx: &Ctx,
+) -> ApiResult<tokio::sync::MutexGuard<'static, Option<std::time::Instant>>> {
+    static GATE: tokio::sync::Mutex<Option<std::time::Instant>> =
+        tokio::sync::Mutex::const_new(None);
+    let mut gate = GATE.lock().await;
+    if ctx.account_write_pacing_ms > 0
+        && gate.is_some_and(|t| {
+            t.elapsed() < std::time::Duration::from_millis(ctx.account_write_pacing_ms)
+        })
+    {
+        return Err(ApiError::BadRequest(
+            "账号操作限速：串行执行且两次至少间隔 1 秒，禁止批量/高频".to_string(),
+        ));
+    }
+    *gate = Some(std::time::Instant::now());
+    Ok(gate)
+}
+
+/// Login-bound write guardrails (2026-12-20 live finding: upstream
+/// rejects these four surfaces without an account login - digg 101030,
+/// comment/danmaku 103006). The stored cookie arrives only via the
+/// internal param dispatch fills from the server shell; caller query
+/// values are stripped there. Every caller value is bounded locally so
+/// an absurd id/enum/text never reaches the account-bound upstream.
+fn write_cookie_headers(params: &Params) -> ApiResult<Vec<(String, String)>> {
+    let cookie = params.get_str(INTERNAL_COOKIE_KEY);
+    let cookie = cookie.trim();
+    let has_session = cookie.split(';').any(|part| {
+        part.trim().split_once('=').is_some_and(|(k, v)| {
+            matches!(k, "sessionid" | "sessionid_ss" | "sid_tt") && !v.is_empty()
+        })
     });
+    // The public server shell gates these routes on --account-write and
+    // a stored cookie (local 403/400 there); core stays transport-
+    // agnostic for the loopback/FFI path, where a caller-supplied
+    // internal header is the only cookie source and upstream decides.
+    let mut headers = dragon_read_json_headers();
+    if cookie.is_empty() {
+        return Ok(headers);
+    }
+    if cookie.len() > 12 * 1024
+        || !cookie.bytes().all(|b| (0x20..=0x7e).contains(&b))
+        || !has_session
+    {
+        return Err(ApiError::BadRequest(
+            "登录 Cookie 格式无效：请重新在管理页网页登录或粘贴 Cookie".to_string(),
+        ));
+    }
+    headers.push(("Cookie".to_string(), cookie.to_string()));
+    Ok(headers)
+}
+
+fn numeric_id(name: &str, v: String) -> ApiResult<String> {
+    if v.is_empty() || v.len() > 19 || !v.bytes().all(|b| b.is_ascii_digit()) || v == "0" {
+        return Err(ApiError::BadRequest(format!("{name} 必须是数字 id")));
+    }
+    Ok(v)
+}
+
+fn optional_numeric_id(name: &str, v: String) -> ApiResult<Option<String>> {
+    if v.is_empty() {
+        Ok(None)
+    } else {
+        numeric_id(name, v).map(Some)
+    }
+}
+
+fn bounded_text(text: String) -> ApiResult<String> {
+    if text.trim().is_empty() {
+        return Err(ApiError::BadRequest("缺少text参数".to_string()));
+    }
+    if text.chars().count() > 500 {
+        return Err(ApiError::BadRequest("text 过长".to_string()));
+    }
+    Ok(text)
+}
+
+fn strict_int(
+    name: &str,
+    raw: String,
+    default: i64,
+    range: std::ops::RangeInclusive<i64>,
+) -> ApiResult<i64> {
+    if raw.is_empty() {
+        return Ok(default);
+    }
+    let v: i64 = raw
+        .parse()
+        .map_err(|_| ApiError::BadRequest(format!("{name} 必须是整数")))?;
+    if !range.contains(&v) {
+        return Err(ApiError::BadRequest(format!("{name} 超出允许范围")));
+    }
+    Ok(v)
+}
+
+fn playlet_comment_add_body(p: &PlayletCommentAddBody) -> ApiResult<Vec<u8>> {
+    // 剧评 score 必填且须为正：不带/score=0 实测 103001、score=5
+    // code=0（2026-12-20 单变量变体）。弹幕已验证形状带 score=0。
+    let mut business = json!({ "book_id": p.book_id });
+    if let Some(score) = p.score {
+        business["score"] = json!(score);
+    }
     if p.offset_ms > 0 {
         business["offset"] = json!(p.offset_ms);
     }
@@ -510,18 +611,24 @@ fn handle_playlet_comment_digg<'a>(
     params: &'a Params,
 ) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
-        let comment_id = params.get_str("comment_id");
-        if comment_id.is_empty() {
-            return Err(ApiError::BadRequest("缺少comment_id参数".to_string()));
+        let headers = write_cookie_headers(params)?;
+        let _gate = write_gate(ctx).await?;
+        let comment_id = numeric_id("comment_id", params.get_str("comment_id"))?;
+        let liked = match params.get_str("liked").as_str() {
+            "" | "true" => true,
+            "false" => false,
+            _ => return Err(ApiError::BadRequest("liked 必须是 true/false".to_string())),
+        };
+        let target_type = strict_int("target_type", params.get_str("target_type"), 1, 1..=5)?;
+        if !matches!(target_type, 1 | 2 | 5) {
+            return Err(ApiError::BadRequest("target_type 只允许 1/2/5".to_string()));
         }
-        let liked = params.get_str("liked") != "false";
         let mut body = json!({
             "comment_id": comment_id,
             "digg_type": if liked { 1 } else { 3 },
-            "target_type": int_default(&params.get_str("target_type"), 1),
+            "target_type": target_type,
         });
-        let book_id = params.get_str("book_id");
-        if !book_id.is_empty() {
+        if let Some(book_id) = optional_numeric_id("book_id", params.get_str("book_id"))? {
             body["book_id"] = json!(book_id);
         }
 
@@ -535,7 +642,8 @@ fn handle_playlet_comment_digg<'a>(
                 body: Some(
                     serde_json::to_vec(&body).map_err(|e| ApiError::Internal(e.to_string()))?,
                 ),
-                headers: dragon_read_json_headers(),
+                headers,
+                no_retry: true,
                 ..Default::default()
             })
             .await
@@ -550,20 +658,12 @@ fn handle_playlet_comment_reply<'a>(
     params: &'a Params,
 ) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
-        let text = params.get_str("text");
-        if text.trim().is_empty() {
-            return Err(ApiError::BadRequest("缺少text参数".to_string()));
-        }
-        let series_id = params.get_str("series_id");
-        if series_id.is_empty() {
-            return Err(ApiError::BadRequest("缺少series_id参数".to_string()));
-        }
-        let reply_to_comment_id = params.get_str("reply_to_comment_id");
-        if reply_to_comment_id.is_empty() {
-            return Err(ApiError::BadRequest(
-                "缺少reply_to_comment_id参数".to_string(),
-            ));
-        }
+        let headers = write_cookie_headers(params)?;
+        let _gate = write_gate(ctx).await?;
+        let text = bounded_text(params.get_str("text"))?;
+        let series_id = numeric_id("series_id", params.get_str("series_id"))?;
+        let reply_to_comment_id =
+            numeric_id("reply_to_comment_id", params.get_str("reply_to_comment_id"))?;
 
         let mut body = json!({
             "business_param": { "book_id": series_id },
@@ -575,13 +675,15 @@ fn handle_playlet_comment_reply<'a>(
             "text": text,
         });
         // 二级回复才带这两个：官方只在有值时序列化。
-        for (key, value) in [
-            ("reply_to_replyid", params.get_str("reply_to_reply_id")),
-            ("reply_to_userid", params.get_str("reply_to_user_id")),
-        ] {
-            if !value.is_empty() {
-                body[key] = json!(value);
-            }
+        if let Some(value) =
+            optional_numeric_id("reply_to_reply_id", params.get_str("reply_to_reply_id"))?
+        {
+            body["reply_to_replyid"] = json!(value);
+        }
+        if let Some(value) =
+            optional_numeric_id("reply_to_user_id", params.get_str("reply_to_user_id"))?
+        {
+            body["reply_to_userid"] = json!(value);
         }
 
         Upstream::new(ctx.up.clone())
@@ -594,7 +696,8 @@ fn handle_playlet_comment_reply<'a>(
                 body: Some(
                     serde_json::to_vec(&body).map_err(|e| ApiError::Internal(e.to_string()))?,
                 ),
-                headers: dragon_read_json_headers(),
+                headers,
+                no_retry: true,
                 ..Default::default()
             })
             .await
@@ -611,54 +714,60 @@ fn handle_playlet_comment_add<'a>(
     params: &'a Params,
 ) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
-        let text = params.get_str("text");
-        if text.trim().is_empty() {
-            return Err(ApiError::BadRequest("缺少text参数".to_string()));
-        }
-        let series_id = params.get_str("series_id");
-        if series_id.is_empty() {
-            return Err(ApiError::BadRequest("缺少series_id参数".to_string()));
-        }
-        let is_danmaku = params.get_str("mode") == "danmaku";
-        let vid = params.get_str("vid");
-        if is_danmaku && vid.is_empty() {
+        let headers = write_cookie_headers(params)?;
+        let _gate = write_gate(ctx).await?;
+        let text = bounded_text(params.get_str("text"))?;
+        let series_id = numeric_id("series_id", params.get_str("series_id"))?;
+        let is_danmaku = match params.get_str("mode").as_str() {
+            "" | "comment" => false,
+            "danmaku" => true,
+            _ => {
+                return Err(ApiError::BadRequest(
+                    "mode 只允许 comment/danmaku".to_string(),
+                ))
+            }
+        };
+        let vid = optional_numeric_id("vid", params.get_str("vid"))?;
+        if is_danmaku && vid.is_none() {
             return Err(ApiError::BadRequest("缺少vid参数".to_string()));
         }
-
-        // 弹幕：group_id=vid、group_type=SeriesVideo(30)、data_type=Danmaku(20)、
-        // commit_source=NovelItemDanmakuAdd(1500)、book_id 取剧集 id、offset 毫秒。
-        // 剧评：group_id=seriesId、group_type=Book(1)、
-        // commit_source=NovelPlayletCommentAdd(12)。
-        // vid 在弹幕分支里同时要当 group_id 和（剧评分支的）可选字段，
-        // 先克隆一份给 body，避免所有权被 group_id 吃掉。
-        let vid_for_body = vid.clone();
-        let (group_id, group_type, data_type, commit_source, book_id) = if is_danmaku {
-            (vid, 30, 20, 1500, series_id)
+        let comment_type = strict_int("comment_type", params.get_str("comment_type"), 0, 0..=0)?;
+        // 剧评 data_type 证据只有 Book(2) 与快捷评星 FakeBook(3)；
+        // 弹幕写死 Danmaku(20)，不接受调用方改枚举。
+        let data_type = if is_danmaku {
+            20
         } else {
-            (
-                series_id.clone(),
-                1,
-                int_default(&params.get_str("data_type"), 2),
-                12,
-                series_id,
-            )
+            strict_int("data_type", params.get_str("data_type"), 2, 2..=3)?
+        };
+        let score = if is_danmaku {
+            Some(0) // 已验证弹幕形状（2026-12-20 code=0）
+        } else {
+            // 剧评 score 必填为正：不带/0 均 103001，5 已验证 code=0。
+            Some(strict_int("score", params.get_str("score"), 5, 1..=10)?)
+        };
+        let offset_ms = if is_danmaku {
+            strict_int("offset", params.get_str("offset"), 0, 0..=86_400_000)?
+        } else {
+            0
+        };
+
+        let vid_for_body = vid.clone().unwrap_or_default();
+        let (group_id, group_type, commit_source, book_id) = if is_danmaku {
+            (vid.clone().unwrap_or_default(), 30, 1500, series_id.clone())
+        } else {
+            (series_id.clone(), 1, 12, series_id.clone())
         };
 
         let body = playlet_comment_add_body(&PlayletCommentAddBody {
             text,
-            group_id: group_id.clone(),
+            group_id,
             group_type,
-            // UgcNovelCommentType.UserActualComment = 0（p0.java:215）。
-            comment_type: int_default(&params.get_str("comment_type"), 0),
+            comment_type,
             commit_source,
             data_type,
             book_id,
-            score: int_default(&params.get_str("score"), 0),
-            offset_ms: if is_danmaku {
-                int_default(&params.get_str("offset"), 0)
-            } else {
-                0
-            },
+            score,
+            offset_ms,
             shark_type: if is_danmaku {
                 "short_play".to_string()
             } else {
@@ -682,7 +791,8 @@ fn handle_playlet_comment_add<'a>(
                 path: COMMENT_ADD_PATH.to_string(),
                 params: query,
                 body: Some(body),
-                headers: dragon_read_json_headers(),
+                headers,
+                no_retry: true,
                 ..Default::default()
             })
             .await

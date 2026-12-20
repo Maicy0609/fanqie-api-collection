@@ -43,12 +43,26 @@ pub async fn require_token(
     next: Next,
 ) -> Response {
     let path = request.uri().path().to_string();
-    if fqapi_core::endpoints::account_write::Action::from_path(&path).is_some()
-        && !state.account_write
+    // Account writes and the login-bound comment writes share the switch,
+    // and --no-account-routes closes both families.
+    if (fqapi_core::endpoints::account_write::Action::from_path(&path).is_some()
+        || (requires_capability(&path) && !path.starts_with("/api/v1/account/")))
+        && (!state.account_write || !state.account_routes)
     {
         return json_error(
             StatusCode::FORBIDDEN,
             "account write is disabled on this server",
+        );
+    }
+    if requires_capability(&path)
+        && !path.starts_with("/api/v1/account/")
+        && state.cookie_store.cookie().is_none()
+    {
+        // Login-bound writes would only earn an upstream 103006/101030;
+        // refuse locally with guidance instead of spending the account.
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "no stored Fanqie cookie: log in via the admin page first",
         );
     }
     if path.starts_with("/api/v1/account/") && !state.account_routes {

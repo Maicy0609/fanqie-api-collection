@@ -16,7 +16,13 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 async fn server_with(dir: &TempDir, origin: &str) -> Arc<fqapi_core::endpoints::Server> {
-    build_server(dir, Some(origin.to_string()), &[], &[], &pool_json(5)).await
+    let server = build_server(dir, Some(origin.to_string()), &[], &[], &pool_json(5)).await;
+    // Login-bound writes share the account-write switch (2026-12-20).
+    server
+        .ctx
+        .account_write
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    server
 }
 
 fn api_get(path: &str, query: &str) -> Request {
@@ -35,7 +41,11 @@ fn api_post(path: &str, query: &str, body: &str) -> Request {
         path: path.to_string(),
         query: query.to_string(),
         body: body.as_bytes().to_vec(),
-        headers: Vec::new(),
+        // Shell-injected stored cookie (fake test value).
+        headers: vec![(
+            fqapi_core::endpoints::INTERNAL_COOKIE_HEADER.to_string(),
+            "sessionid=fake-session".to_string(),
+        )],
     }
 }
 
@@ -533,6 +543,7 @@ async fn playlet_comment_add_matches_the_official_request() {
     assert_eq!(sent["commit_source"], 12);
     assert_eq!(sent["business_param"]["book_id"], "123");
     assert_eq!(sent["business_param"]["score"], 5);
+    assert_eq!(request.header("cookie"), Some("sessionid=fake-session"));
     assert!(
         sent.get("offset").is_none() && sent["business_param"].get("offset").is_none(),
         "剧评不带弹幕的 offset"
@@ -553,7 +564,7 @@ async fn playlet_danmaku_add_matches_the_official_request() {
         dispatch(
             &server,
             &api_post(
-                "/api/v1/videos/VID-3/danmaku/add",
+                "/api/v1/videos/456/danmaku/add",
                 "text=前方高能&series_id=123&offset=12500",
                 "",
             ),
@@ -565,7 +576,7 @@ async fn playlet_danmaku_add_matches_the_official_request() {
     let request = upstream.last_request().expect("call");
     assert_eq!(request.path, "/novel/commentapi/comment/add/v1/");
     let sent = body_of(&request);
-    assert_eq!(sent["group_id"], "VID-3");
+    assert_eq!(sent["group_id"], "456");
     assert_eq!(sent["group_type"], 30);
     assert_eq!(sent["data_type"], 20);
     assert_eq!(sent["commit_source"], 1500);
@@ -629,7 +640,7 @@ async fn playlet_comment_digg_matches_the_official_request() {
         dispatch(
             &server,
             &api_post(
-                "/api/v1/comments/c9/digg",
+                "/api/v1/comments/789/digg",
                 "liked=true&book_id=123&target_type=5",
                 "",
             ),
@@ -641,7 +652,7 @@ async fn playlet_comment_digg_matches_the_official_request() {
     let request = upstream.last_request().expect("call");
     assert_eq!(request.path, "/reading/ugc/novel_comment/digg/v");
     let sent = body_of(&request);
-    assert_eq!(sent["comment_id"], "c9");
+    assert_eq!(sent["comment_id"], "789");
     assert_eq!(sent["digg_type"], 1);
     assert_eq!(sent["target_type"], 5);
     assert_eq!(sent["book_id"], "123");
@@ -658,7 +669,7 @@ async fn playlet_comment_undigg_uses_the_cancel_action() {
     let (status, _) = json_body(
         dispatch(
             &server,
-            &api_post("/api/v1/comments/c9/digg", "liked=false", ""),
+            &api_post("/api/v1/comments/789/digg", "liked=false", ""),
         )
         .await,
     )
@@ -685,8 +696,8 @@ async fn playlet_comment_reply_matches_the_official_request() {
         dispatch(
             &server,
             &api_post(
-                "/api/v1/comments/c9/reply",
-                "text=同感&series_id=123&reply_to_comment_id=c9",
+                "/api/v1/comments/789/reply",
+                "text=同感&series_id=123&reply_to_comment_id=789",
                 "",
             ),
         )
@@ -702,7 +713,7 @@ async fn playlet_comment_reply_matches_the_official_request() {
     assert_eq!(sent["group_type"], 1);
     assert_eq!(sent["commit_source"], 13);
     assert_eq!(sent["data_type"], 2);
-    assert_eq!(sent["reply_to_comment_id"], "c9");
+    assert_eq!(sent["reply_to_comment_id"], "789");
     assert_eq!(sent["business_param"]["book_id"], "123");
     assert!(sent.get("reply_to_replyid").is_none());
     upstream.shutdown();
@@ -719,8 +730,8 @@ async fn playlet_comment_second_level_reply_carries_the_parent_reply() {
         dispatch(
             &server,
             &api_post(
-                "/api/v1/comments/c9/reply",
-                "text=同意&series_id=123&reply_to_comment_id=c9                 &reply_to_reply_id=r1&reply_to_user_id=u7",
+                "/api/v1/comments/789/reply",
+                "text=同意&series_id=123&reply_to_comment_id=789&reply_to_reply_id=790&reply_to_user_id=42",
                 "",
             ),
         )
@@ -729,8 +740,8 @@ async fn playlet_comment_second_level_reply_carries_the_parent_reply() {
     .await;
     assert_eq!(status, 200);
     let sent = body_of(&upstream.last_request().expect("call"));
-    assert_eq!(sent["reply_to_replyid"], "r1");
-    assert_eq!(sent["reply_to_userid"], "u7");
+    assert_eq!(sent["reply_to_replyid"], "790");
+    assert_eq!(sent["reply_to_userid"], "42");
     upstream.shutdown();
 }
 
@@ -779,5 +790,73 @@ async fn playlet_share_fills_group_id_from_the_series_id() {
     assert!(query.contains("group_id=7491705400958405694"), "{query}");
     assert!(query.contains("album_id=7491705400958405694"), "{query}");
     assert!(query.contains("share_type=7"), "{query}");
+    upstream.shutdown();
+}
+
+/// Login-bound writes: out-of-bound values -> 400 without any upstream
+/// call (switch/stored-cookie gating lives in the server shell). A
+/// caller query value must not spoof the internal cookie param.
+#[tokio::test]
+async fn login_bound_writes_gate_and_bounds() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0}))).await;
+    let dir = TempDir::new("playlet-write-gate");
+    let server = server_with(&dir, &upstream.origin).await;
+    let mut no_cookie = api_post(
+        "/api/v1/series/123/comments/add",
+        "text=x&_stored_cookie=sessionid%3Devil",
+        "",
+    );
+    no_cookie.headers.clear();
+    let (status, _) = json_body(dispatch(&server, &no_cookie).await).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        upstream.last_request().expect("call").header("cookie"),
+        None,
+        "query cannot spoof stored cookie"
+    );
+    let upstream_before = upstream.requests().len();
+    for (path, query) in [
+        ("/api/v1/series/abc/comments/add", "text=x"),
+        ("/api/v1/series/123/comments/add", "text=x&score=99"),
+        ("/api/v1/series/123/comments/add", "text=x&data_type=9"),
+        (
+            "/api/v1/videos/456/danmaku/add",
+            "text=x&series_id=123&offset=-1",
+        ),
+        ("/api/v1/comments/789/digg", "target_type=3"),
+        ("/api/v1/comments/789/digg", "liked=maybe"),
+        (
+            "/api/v1/comments/789/reply",
+            "text=x&series_id=123&reply_to_comment_id=abc",
+        ),
+    ] {
+        let (status, _) = json_body(dispatch(&server, &api_post(path, query, "")).await).await;
+        assert_eq!(status, 400, "{path}?{query}");
+    }
+    assert_eq!(
+        upstream.requests().len(),
+        upstream_before,
+        "bounds reject before upstream"
+    );
+    upstream.shutdown();
+}
+
+/// 剧评 score 默认 5（不带/0 实测 103001，5 code=0，2026-12-20 变体）。
+#[tokio::test]
+async fn playlet_comment_add_defaults_score_to_five() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0, "data": {}}))).await;
+    let dir = TempDir::new("playlet-comment-noscore");
+    let server = server_with(&dir, &upstream.origin).await;
+    let (status, _) = json_body(
+        dispatch(
+            &server,
+            &api_post("/api/v1/series/123/comments/add", "text=好看", ""),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let sent = body_of(&upstream.last_request().expect("call"));
+    assert_eq!(sent["business_param"]["score"], 5);
     upstream.shutdown();
 }

@@ -106,6 +106,8 @@ pub struct UpstreamRequest {
     pub headers: Vec<(String, String)>,
     pub no_sign: bool,
     pub chapter_envelope: bool,
+    /// One attempt only (non-idempotent writes); see endpoint spec.
+    pub no_retry: bool,
     pub pin: Option<PinnedDevice>,
 }
 
@@ -310,6 +312,7 @@ impl UpstreamClient {
         body_limit: Option<usize>,
         auth_is_device_failure: bool,
         retry_empty_body: bool,
+        allow_retry: bool,
     ) -> Result<(Vec<u8>, Vec<(String, String)>), ClientError> {
         let mut attempt = 0;
         let mut delay = TRANSIENT_BACKOFF;
@@ -350,7 +353,7 @@ impl UpstreamClient {
             };
             match result {
                 Err(err @ ClientError::Transient { retry_after, .. })
-                    if attempt < TRANSIENT_RETRIES =>
+                    if allow_retry && attempt < TRANSIENT_RETRIES =>
                 {
                     if !super::budget::retry_pause(retry_after.unwrap_or(delay)).await {
                         return Err(err);
@@ -394,7 +397,8 @@ impl UpstreamClient {
         let mut last_err: Option<ClientError> = None;
         let mut pin = req.pin.clone();
 
-        for _attempt in 0..self.max_retries {
+        let attempts = if req.no_retry { 1 } else { self.max_retries };
+        for _attempt in 0..attempts {
             let mut next_pin = pin.clone();
             let dev = match &next_pin {
                 Some(p) => match self.pool.get_by_id(&p.device_id).await {
@@ -436,6 +440,7 @@ impl UpstreamClient {
                     body_limit,
                     !attempt.no_sign,
                     false,
+                    !attempt.no_retry,
                 )
                 .await
             {
@@ -443,6 +448,11 @@ impl UpstreamClient {
                 Err(err) => {
                     last_err = Some(err.clone());
                     if err.is_device_failed() {
+                        if req.no_retry {
+                            // One attempt only: no device replacement
+                            // (which would register) and no re-post.
+                            return Err(err);
+                        }
                         if super::budget::remaining().is_some_and(|left| left.is_zero()) {
                             return Err(err);
                         }
@@ -521,6 +531,7 @@ impl UpstreamClient {
                         headers: signed.headers,
                         no_sign: true,
                         chapter_envelope: false,
+                        no_retry: false,
                         pin: None,
                     })
                 },
@@ -529,6 +540,7 @@ impl UpstreamClient {
                 // Empty bodies are the caller's business: repeating them on the
                 // same identity is exactly the loop that never recovers.
                 false,
+                true,
             );
             match super::playback_trace::with_device(&dev.device_id, request).await {
                 Ok((data, _)) if data.is_empty() => {
@@ -614,6 +626,7 @@ impl UpstreamClient {
                 headers: signed.headers,
                 no_sign: true,
                 chapter_envelope: false,
+                no_retry: false,
                 pin: None,
             };
             let send = self.do_resp_with_transient_retry(
@@ -621,6 +634,7 @@ impl UpstreamClient {
                 Some(crate::upstream::http::API_BODY_LIMIT_BYTES),
                 true,
                 false,
+                true,
             );
             match super::playback_trace::with_device(&dev.device_id, send).await {
                 Ok((data, _)) => return Ok((data, dev)),
@@ -748,12 +762,14 @@ impl UpstreamClient {
                     headers: signed.headers,
                     no_sign: true,
                     chapter_envelope: false,
+                    no_retry: false,
                     pin: None,
                 })
             },
             Some(crate::upstream::http::API_BODY_LIMIT_BYTES),
             true,
             false,
+            true,
         );
         let (data, _) = super::playback_trace::with_device(&device.device_id, send).await?;
         Ok(data)

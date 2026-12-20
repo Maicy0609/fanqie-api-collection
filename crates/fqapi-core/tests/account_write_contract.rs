@@ -52,6 +52,7 @@ async fn disabled_by_default_returns_403_without_upstream_call() {
         "/api/v1/account/fanqie/shelf/update",
         "/api/v1/account/fanqie/progress/update",
         "/api/v1/account/fanqie/comments/add",
+        "/api/v1/account/fanqie/comments/reply",
         "/api/v1/account/fanqie/recommend",
     ] {
         let resp = dispatch(
@@ -390,5 +391,129 @@ async fn validation_rejects_out_of_range_before_upstream() {
         upstream_calls(&upstream).is_empty(),
         "invalid input must never reach upstream"
     );
+    upstream.shutdown();
+}
+
+/// 段评回复（MoYiC6 reply_add 静态配方）：15/1/8、无 comment_type、
+/// reply_to_userid 拼写、楼中楼才带 reply_to_replyid。
+#[tokio::test]
+async fn paragraph_reply_pins_recipe_shape() {
+    let upstream = MockUpstream::start(|_| {
+        MockReply::json(json!({"code": 0, "data": {"reply_info": {"reply_id": "9"}}}))
+    })
+    .await;
+    let dir = TempDir::new("account-para-reply");
+    let server = enabled_server(&upstream, &dir).await;
+    let base = json!({
+        "cookie": FAKE_COOKIE, "book_id": BOOK, "item_id": "7671854308148658713",
+        "para_index": 1, "para_content": "段落原文", "text": "回复一下",
+        "reply_to_comment_id": "7720941436543189822", "reply_to_user_id": "42"
+    });
+    let resp = dispatch(
+        &server,
+        &post("/api/v1/account/fanqie/comments/reply", base.clone()),
+    )
+    .await;
+    assert_eq!(resp.status, 200);
+    let mut nested = base.clone();
+    nested["reply_to_reply_id"] = json!("790");
+    let resp = dispatch(
+        &server,
+        &post("/api/v1/account/fanqie/comments/reply", nested),
+    )
+    .await;
+    assert_eq!(resp.status, 200);
+
+    let calls = upstream_calls(&upstream);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].path, "/novel/commentapi/reply/add/v1/");
+    assert!(calls[0].query.contains("version_code=70132"));
+    assert!(calls[0].query.contains("compliance_status=0"));
+    assert!(
+        !calls[0].query.contains("iid=0&"),
+        "real iid: {}",
+        calls[0].query
+    );
+    assert_eq!(calls[0].header("cookie"), Some(FAKE_COOKIE));
+    let body: Value = serde_json::from_slice(&calls[0].body).expect("json");
+    assert_eq!(body["group_type"], 15);
+    assert_eq!(body["data_type"], 1);
+    assert_eq!(body["commit_source"], 8);
+    assert!(body.get("comment_type").is_none());
+    assert_eq!(body["group_id"], "7671854308148658713");
+    assert_eq!(body["reply_to_comment_id"], "7720941436543189822");
+    assert_eq!(body["reply_to_userid"], "42");
+    assert!(body.get("reply_to_replyid").is_none());
+    assert_eq!(body["business_param"]["book_id"], json!(BOOK));
+    assert_eq!(body["business_param"]["pos_v1"]["end_word_pos"], 4);
+    let body2: Value = serde_json::from_slice(&calls[1].body).expect("json");
+    assert_eq!(body2["reply_to_replyid"], "790");
+    upstream.shutdown();
+}
+
+/// 段评回复校验：缺必填/枚举覆盖/超界本地 400 零透传。
+#[tokio::test]
+async fn paragraph_reply_validation_rejects_before_upstream() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0}))).await;
+    let dir = TempDir::new("account-para-reply-bad");
+    let server = enabled_server(&upstream, &dir).await;
+    let base = json!({
+        "cookie": FAKE_COOKIE, "book_id": BOOK, "item_id": "7671854308148658713",
+        "para_index": 1, "para_content": "段落原文", "text": "回复一下",
+        "reply_to_comment_id": "7720941436543189822", "reply_to_user_id": "42"
+    });
+    for mutate in [
+        json!({"commit_source": 8}),
+        json!({"reply_to_user_id": "abc"}),
+        json!({"para_index": 100001}),
+        json!({"text": ""}),
+    ] {
+        let mut body = base.clone();
+        for (k, v) in mutate.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        let resp = dispatch(
+            &server,
+            &post("/api/v1/account/fanqie/comments/reply", body),
+        )
+        .await;
+        assert_eq!(resp.status, 400, "{mutate}");
+    }
+    let mut missing = base.clone();
+    missing.as_object_mut().unwrap().remove("item_id");
+    let resp = dispatch(
+        &server,
+        &post("/api/v1/account/fanqie/comments/reply", missing),
+    )
+    .await;
+    assert_eq!(resp.status, 400);
+    assert!(upstream_calls(&upstream).is_empty());
+    upstream.shutdown();
+}
+
+/// 段评发表默认形状回归钉（helper 抽取后防漂移）：15/1/0/2。
+#[tokio::test]
+async fn paragraph_add_default_shape_pinned() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0, "data": {}}))).await;
+    let dir = TempDir::new("account-para-add-shape");
+    let server = enabled_server(&upstream, &dir).await;
+    let resp = dispatch(
+        &server,
+        &post(
+            "/api/v1/account/fanqie/comments/add",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "item_id": "7671854308148658713",
+                   "para_index": 1, "para_content": "段落原文", "text": "牛逼"}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status, 200);
+    let calls = upstream_calls(&upstream);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].path, "/novel/commentapi/comment/add/v1/");
+    let body: Value = serde_json::from_slice(&calls[0].body).expect("json");
+    assert_eq!(body["group_type"], 15);
+    assert_eq!(body["data_type"], 1);
+    assert_eq!(body["comment_type"], 0);
+    assert_eq!(body["commit_source"], 2);
     upstream.shutdown();
 }

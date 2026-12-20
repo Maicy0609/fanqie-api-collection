@@ -260,21 +260,41 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
     };
 
     let body = inject_stored_cookie(&state, parts.uri.path(), body);
+    // Login-bound comment writes (剧评/弹幕/回复/digg) need the stored
+    // cookie upstream (2026-12-20 live finding). Hand it to core via an
+    // internal header only for those routes; the client's own header of
+    // the same name is always dropped so it cannot spoof the injection.
+    let mut headers: Vec<(String, String)> = parts
+        .headers
+        .iter()
+        .filter(|(name, _)| {
+            !name
+                .as_str()
+                .eq_ignore_ascii_case(fqapi_core::endpoints::INTERNAL_COOKIE_HEADER)
+        })
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+    if dispatch::requires_capability(parts.uri.path())
+        && !parts.uri.path().starts_with("/api/v1/account/")
+    {
+        if let Some(stored) = state.cookie_store.cookie() {
+            headers.push((
+                fqapi_core::endpoints::INTERNAL_COOKIE_HEADER.to_string(),
+                stored,
+            ));
+        }
+    }
     let core_request = dispatch::Request {
         method: parts.method.to_string(),
         path: parts.uri.path().to_string(),
         query: parts.uri.query().unwrap_or("").to_string(),
         body,
-        headers: parts
-            .headers
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_string(),
-                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                )
-            })
-            .collect(),
+        headers,
     };
     let media = is_media_path(&core_request.path);
 

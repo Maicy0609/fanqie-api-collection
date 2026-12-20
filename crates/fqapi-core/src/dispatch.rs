@@ -256,6 +256,15 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
         }
     };
     params = m.params;
+    // Internal keys are never caller input: strip any query-supplied
+    // values, then fill the stored cookie only from the shell's internal
+    // header (the shell removes the client's own header first).
+    params.set(crate::endpoints::INTERNAL_COOKIE_KEY, "");
+    if DEVICE_BOUND_WRITE_APIS.contains(&m.api) {
+        if let Some(cookie) = req.header(crate::endpoints::INTERNAL_COOKIE_HEADER) {
+            params.set(crate::endpoints::INTERNAL_COOKIE_KEY, cookie.to_string());
+        }
+    }
 
     // Method enforcement for device-bound writes: see DEVICE_BOUND_WRITE_APIS
     // and the note it references.

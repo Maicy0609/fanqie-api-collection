@@ -3197,6 +3197,7 @@ async fn unsigned_get(ctx: &Ctx, url: &str, user_agent: &str, max_bytes: usize) 
         headers: vec![("User-Agent".to_string(), user_agent.to_string())],
         no_sign: true,
         chapter_envelope: false,
+        no_retry: false,
         pin: None,
     };
     match ctx.up.do_request_capped(&req, max_bytes).await {

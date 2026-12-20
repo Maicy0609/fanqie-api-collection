@@ -494,8 +494,8 @@ async fn anonymous_read_opens_reads_but_not_device_bound_writes() {
         .expect("write");
     assert_eq!(
         write.status(),
-        401,
-        "a device-bound write must still require a token"
+        403,
+        "a login-bound write is closed while --account-write is off"
     );
 }
 
@@ -1030,6 +1030,7 @@ async fn account_write_is_403_when_switch_off() {
         "/api/v1/account/fanqie/shelf/add",
         "/api/v1/account/fanqie/progress/update",
         "/api/v1/account/fanqie/comments/add",
+        "/api/v1/account/fanqie/comments/reply",
         "/api/v1/account/fanqie/recommend",
     ] {
         let response = client()

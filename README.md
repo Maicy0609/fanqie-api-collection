@@ -4,26 +4,26 @@
 [![Release](https://img.shields.io/github/v/release/Maicy0609/fanqie-api-collection)](https://github.com/Maicy0609/fanqie-api-collection/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 78 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
+**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 79 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
 
 它移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，改成独立服务后前端可以多平台复用、前后端分离、并接入第三方工具。当前发布版本 **v0.6.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 现在支持什么功能
 
-> 本段随版本及时更新，反映当前 master 的实际能力（78 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
+> 本段随版本及时更新，反映当前 master 的实际能力（79 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
 
 - **小说**：搜索（含联想词 suggest）、详情、目录、正文（aid=8662 全信封签名主路径，空 body/110 时自动回退 full/novel）、批量章节 batch、章节摘要、本章说
 - **短剧**：剧集详情与批量详情、取流（CDN 地址 + `key_hex`，或服务端下载解密缓存）、剧评
 - **漫画 / 听书**：漫画图片解密缓存；音频播放、音色列表与时间点；另有书旗（Shuqi）独立源
-- **评论**：段评正文与发表（已真实验证）、书评、剧评、回复列表、点赞；上游 comment/list 故障（Code=110001）时段评/书评/剧评自动回退 ugc 接口
-- **账号**：书架/历史/阅读进度只读采集（默认开启，可关闭）；书架增删、分组移动、进度同步等账号写（默认关闭，须 `--account-write` 显式开启，均经真实账号验证）
+- **评论**：段评正文与发表（已真实验证）、段评回复（已真实验证）、书评、剧评、弹幕发表（已真实验证）、回复列表、点赞；剧评/弹幕/回复/digg 为登录绑定写，须 `--account-write` + 已保存 Cookie；上游 comment/list 故障（Code=110001）时段评/书评/剧评自动回退 ugc 接口
+- **账号**：书架/历史/阅读进度只读采集（默认开启，可关闭）；书架增删、分组移动、进度同步等账号写（默认关闭，须 `--account-write` 显式开启，已验证项见 docs/ACCOUNT-WRITE-API.md）
 - **Cookie 个性化推荐**：带登录 Cookie 时首页、channels、series-feed 按账号偏好推荐（实测个性化信号强，默认关闭随账号写开关）
 - **插件协议**：`GET /api/v1/capabilities` 声明协议版本、能力清单与 signed 路由映射（运行时未实现）
 - **运维面**：`/healthz` `/readyz` 探针、Prometheus `/metrics`、`/admin` 管理页面、Docker 部署；Bearer token 鉴权必填
 
 ## 能不能用：先看这三条
 
-- **状态**：个人/小团队自托管项目，独立维护中。核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记：81 个文件逐字节一致，其余偏离、未搬运与本地独有文件见 [[`docs/UPSTREAM.md`](docs/UPSTREAM.md)](docs/UPSTREAM.md) §3。
+- **状态**：个人/小团队自托管项目，独立维护中。核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记：79 个文件逐字节一致，其余偏离、未搬运与本地独有文件见 [[`docs/UPSTREAM.md`](docs/UPSTREAM.md)](docs/UPSTREAM.md) §3。
 - **上游随时可能改协议或轮换签名密钥**，届时接口会失效，只能更新本项目；失效时要改的常量清单在 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §6。
 - **单实例设计，适合个人或小团队**：多实例会各自注册设备、放大上游风控风险（详见文末「部署前必须知道」）。
 
@@ -194,7 +194,7 @@ data/
 | `--pretty-json` | 关 | 缩进 dispatch 返回的缓冲 JSON（调试用；会改变响应字节） |
 | `--gzip-json` | 关 | 按 `Accept-Encoding` 对大于 256 字节的 JSON 响应 gzip 压缩 |
 | `--no-account-routes` | 关（即 account 路由默认开启） | 关闭 `/api/v1/account/*`，关闭后返回 403 |
-| `--account-write` | 关 | 开启账号写（书架增删/分组、进度、评论）与 Cookie 个性化推荐（首页/channels/series-feed）8 条路由，会改账号状态；书架增删/分组与进度同步已真实验证并恢复，段评发表已真实验证（2026-12-19）；`FQ_ACCOUNT_WRITE=1` 等效，旧名 `--experimental-account-write` / `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名，`--no-account-routes` 一并关闭 |
+| `--account-write` | 关 | 开启账号写（书架增删/分组、进度、评论/段评回复）与 Cookie 个性化推荐（首页/channels/series-feed）9 条路由，及剧评/弹幕/剧评回复/digg 登录绑定写，会改账号状态；书架增删/分组与进度同步已真实验证并恢复，段评发表已真实验证（2026-12-19）；`FQ_ACCOUNT_WRITE=1` 等效，旧名 `--experimental-account-write` / `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名，`--no-account-routes` 一并关闭 |
 
 对应环境变量为 `FQ_DATA_DIR`、`FQ_LISTEN`、`FQ_API_TOKENS`、`FQ_ANONYMOUS_READ`、
 `FQ_MAX_CONCURRENCY`、`FQ_TIMEOUT_SECS`、`FQ_CORS_ORIGINS`、`FQ_UPSTREAM_ORIGIN`、
@@ -342,7 +342,7 @@ dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS 处
 crates/fqapi-core/     # 从 fqapp/rust 移植的核心（偏离见 docs/UPSTREAM.md §3）
   src/runtime/         # 进程级状态：init / shutdown / 取消 / 超时
   src/dispatch.rs      # 唯一分发器（Request -> Response，HTTP 形状）
-  src/endpoints/       # 56 个已注册 API / 78 条文档路径（含书旗 4 条、1 条未实现路径）
+  src/endpoints/       # 56 个已注册 API / 79 条文档路径（含书旗 4 条、1 条未实现路径）
   src/sign/            # x-argus / x-ladon / x-gorgon / simon / sm3 / 短剧 V5
   src/device/          # 设备池 + 四步注册 + 池文件加密
   src/upstream/        # 带签名的 HTTP、设备轮换、CM/DH 握手、播放门与预算
@@ -379,7 +379,7 @@ docs/
 ## 客户端
 
 `clients/python/` 是一个纯标准库的参考实现和端到端测试驱动器；它只覆盖常用子集，
-不是 78 条路径的完整客户端，接口契约以 [`docs/API.md`](docs/API.md) 为准：
+不是 79 条路径的完整客户端，接口契约以 [`docs/API.md`](docs/API.md) 为准：
 
 ```bash
 export FQ_API_TOKEN=your-token

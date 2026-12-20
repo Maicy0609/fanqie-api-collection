@@ -42,6 +42,12 @@ use crate::filter::FilterManager;
 use crate::upstream::UpstreamClient;
 
 pub const INTERNAL_DEVICE_PIN_KEY: &str = "_pinned_device";
+/// Stored account cookie injected by the server shell (never accepted from
+/// caller query/body) for the login-bound comment write routes. Dispatch
+/// strips any caller-supplied value and fills it only from the internal
+/// header the shell sets after removing the client's own.
+pub const INTERNAL_COOKIE_KEY: &str = "_stored_cookie";
+pub const INTERNAL_COOKIE_HEADER: &str = "x-fq-stored-cookie";
 
 /// Query/param bag mirroring Go's `url.Values` for the operations the
 /// endpoints use (Get returns the first value, Set replaces all).

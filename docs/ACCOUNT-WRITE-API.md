@@ -1,8 +1,8 @@
 # 网站侧账号接口族（已实现，默认关闭）
 
 > **状态：已实现、默认关闭（会改账号状态，须显式开启）。**
-> 书架增删/分组、进度同步、评论发表与 Cookie 个性化推荐
-> （首页/channels/series-feed）共 8 条路由，须 `--account-write` /
+> 书架增删/分组、进度同步、评论发表/段评回复与 Cookie 个性化推荐
+> （首页/channels/series-feed）共 9 条路由，须 `--account-write` /
 > `FQ_ACCOUNT_WRITE=1` 显式开启（旧名 `--experimental-account-write` /
 > `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名）；`--no-account-routes`
 > 一并关闭，`--anonymous-read` 绝不放行。书架 add/delete/update 与
@@ -20,7 +20,12 @@
   静态阅读，未运行其代码。
 - 两者都是**第三方实证**（作者声称在用），不是官方文档；参数、
   版本号、CSRF 头名在两项目间已有出入（见下）。书架 add/delete 已于 2026-12-19 经 Maicy 批准真实验证（见下）；
-  段评发表配方来自 MoYiC6/fanqie-desktop 并已真实验证；其余未实现条目仍未实测。
+  段评发表配方来自 MoYiC6/fanqie-desktop 并已真实验证；段评回复同源
+  reply_add 配方已于 2026-12-20 真实验证 code=0；其余未实现条目仍未实测。另：剧评/
+  弹幕/剧评回复/digg 四面 2026-12-20 实测上游要求登录态，现统一随
+  `--account-write` 门控并注入已保存 Cookie（弹幕、剧评 score=5 均已
+  真实验证 code=0；digg 只读核对 user_digg=false/digg_count=0，
+  先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。
 
 ## 接口表（网站侧，host 均为 `fanqienovel.com`）
 
@@ -80,6 +85,7 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 | `POST /api/v1/account/fanqie/shelf/update` | 网站侧 bookshelf/update | `group_name` 必填（实测只带 group_id 无效），`group_id` 可选同带；2026-12-19 真实验证移组并恢复（新建的空测试分组实体留在账号上） |
 | `POST /api/v1/account/fanqie/progress/update` | 网站侧 update_progress | `read_timestamp` 服务端生成当前秒 |
 | `POST /api/v1/account/fanqie/comments/add` | App 侧 comment/add/v1（设备签名 + Cookie） | 段评形状（`para_index`+`para_content`）默认四元组 group_type=15/data_type=1/comment_type=0/commit_source=2（配方来源 MoYiC6/fanqie-desktop comment_add，2026-12-19 真实账号发送验证 code=0；须真实 device/iid，iid=0 回 103001）；非段评形状四元组仍须调用方显式给出 |
+| `POST /api/v1/account/fanqie/comments/reply` | App 侧 reply/add/v1（设备签名 + Cookie） | 段评回复：group_type=15/data_type=1/commit_source=8 写死、无 comment_type、`reply_to_userid` 拼写、楼中楼才带 `reply_to_replyid`（配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0；host 沿用 sinfonlineb 成功，配方 host 为 sinfonlinec） |
 | `POST /api/v1/account/fanqie/recommend` | App 侧 bookmall/tab/v（只读） | 参数与现有 homepage handler 完全一致（reading724 参数袋 + 首页字段），仅多 Cookie 头这一个变量；放账号域而非给公开 homepage 加可选 cookie，保持「带 cookie 的路由都在 /account/*、永远要 token、可整族关闭」的隔离原则 |
 | `POST /api/v1/account/fanqie/recommend/channels` | App 侧 bookmall/tab/v（只读） | 参数与 channel_tabs handler 一致，仅多 Cookie 头；2026-12-19 实测跨条件 Jaccard 0.026 |
 | `POST /api/v1/account/fanqie/recommend/series-feed` | App 侧 bookmall/cell/change/v（只读） | 参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 必填；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
