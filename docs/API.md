@@ -178,7 +178,7 @@ digg 101030、剧评/弹幕 103006）：须 `--account-write` 显式开启并在
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。通常返回 `images: ["/src/img_<sha256>.<ext>", ...]`，fallback 可为远程 URL |
+| GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。优先经 novel DH 路取 picInfos+encrypt_key 解密落地，返回 `images: ["/src/img_<sha256>.<ext>", ...]`；解密路失败才回退 materials 明文远程 URL（2026-12-20 实测主路正文已变 materials 形状、novel 路 picInfos 解密验证通过） |
 | GET | `/api/v1/manga/videos/{pseries_id}` | — | — | 漫剧的剧集目录。返回形状与 `/books/{id}/directory` 相同（`data.item_data_list[]`）；分页参数 `offset`/`count`/`total`/`pseries_type` 上游已不再读取 |
 
 `show_html=1` 时返回 `{content: "<img ...>"}`，不与 `images` 同时返回。

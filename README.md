@@ -23,7 +23,7 @@
 
 ## 能不能用：先看这三条
 
-- **状态**：个人/小团队自托管项目，独立维护中。核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记：79 个文件逐字节一致，其余偏离、未搬运与本地独有文件见 [[`docs/UPSTREAM.md`](docs/UPSTREAM.md)](docs/UPSTREAM.md) §3。
+- **状态**：个人/小团队自托管项目，独立维护中。核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记：78 个文件逐字节一致，其余偏离、未搬运与本地独有文件见 [[`docs/UPSTREAM.md`](docs/UPSTREAM.md)](docs/UPSTREAM.md) §3。
 - **上游随时可能改协议或轮换签名密钥**，届时接口会失效，只能更新本项目；失效时要改的常量清单在 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §6。
 - **单实例设计，适合个人或小团队**：多实例会各自注册设备、放大上游风控风险（详见文末「部署前必须知道」）。
 
@@ -226,7 +226,7 @@ token 与 CORS 环境变量会与命令行值合并，不是二选一。布尔�
 |---|---|---|
 | `GET /api/v1/videos/{id}?mode=stream` | 返回 CDN 地址 + `key_hex`，**服务端不落地** | 客户端能自己解 CENC（原生 App） |
 | `GET /api/v1/videos/{id}` | 服务端下载并缓存，返回 `/src/{id}.mp4`、`.m4s` 或 `.ts`；CENC 文件保持密文并在 `/src` 按 Range 解密，clear 文件按原字节保存 | 客户端不想管解密；支持离线 |
-| `GET /api/v1/manga/{id}` | 通常解密图片并返回 `/src/img_{sha256}.<ext>`；特定 fallback 可返回远程图片 URL | 漫画没有完整的透传模式 |
+| `GET /api/v1/manga/{id}` | 优先 novel DH 解密落地返回 `/src/img_{sha256}.<ext>`，失败回退远程图片 URL | 漫画没有完整的透传模式 |
 
 缓存统一放在 `<data-dir>/src`。已完成视频与漫画图片的预算为 512 MiB，淘汰主要按文件
 修改时间而非播放访问时间；prune 异步执行、可能因已有 prune 在运行而跳过，刚下载的

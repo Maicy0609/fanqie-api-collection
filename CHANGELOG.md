@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **漫画优先解密落地**：主路正文变 materials 明文直链后（2026-12-20 实测），漫画接口先经 novel DH 路取 picInfos+encrypt_key 解密落地 `/src/img_<sha256>`，失败才回退远程 web_uri 直链。
+
 ### Added
 
 - **段评回复**：新增 `POST /api/v1/account/fanqie/comments/reply`（枚举写死 15/1/8、无 comment_type，配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）。文档路径 78→79。

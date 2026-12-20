@@ -269,7 +269,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 重新生成 baseline 需要维护者本地的 `11f463a9` 快照。日常验证只依赖仓库内的
 `scripts/upstream-baseline.json` 与 `scripts/check_upstream_blobs.py`，不需要上游检出。
 
-**当前判断标准**：完整门禁通过，79 个登记为 identical 的文件仍与基线一致，偏离、
+**当前判断标准**：完整门禁通过，78 个登记为 identical 的文件仍与基线一致，偏离、
 未搬运与本地独有文件均已分类。`tests/` 已包含本地独有的 gzip 签名输入测试，
 不能再要求整个 `tests/` 与上游逐字节一致。
 
@@ -339,6 +339,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 | 独立维护 | `src/endpoints/content.rs`、`src/upstream/client.rs`、`src/endpoints/base.rs`、`src/sign/v5.rs` | 章节信封（2026-12-19 实测）：reader/full 与 batch_full 改 aid=8662/7.4.5.32 袋（channel vivo_8662_64）+ x-gorgon/x-helios/x-medusa 全信封（medusa field21=312 与 74532 配对，anonymous_medusa 版本名参数化）；多章 batch 上游 content="Invalid" 透传。画像事实引 superhuluwa/hongguoTV（GPL-3.0）与 POf-L 公开 Issue，代码自写 | **有**：章节正文/batch 上游请求画像与签名头变化 |
 
 | 独立维护 | `src/endpoints/comments.rs`、`src/dispatch.rs`、`src/endpoints/mod.rs`、`src/endpoints/base.rs`、`src/upstream/client.rs`、`tests/playlet_interaction_contract.rs`、`tests/upstream_retry.rs` | 登录绑定写（2026-12-20 实测上游无登录态拒绝剧评/弹幕/回复/digg）：四面随 `--account-write` 门控、注入已保存 Cookie（内部 param，调用方 query 剥离）、参数本地有界、非幂等写 `no_retry` 只尝试一次（瞬时重试与设备替换均跳过）；剧评 score 默认 5（不带/0 实测 103001，5 code=0）。段评回复走本地独有 account_write（15/1/8，2026-12-20 实测 code=0） | **有**：四面默认关、无 Cookie 本地拒绝、超界本地 400、失败不自动重发 |
+| 独立维护 | `src/endpoints/manga.rs` | 漫画解密优先（2026-12-20 实测：reader/full 主路正文变 materials 明文 web_uri、无 key，novel DH 正文仍带 picInfos+encrypt_key 且 AES-256-GCM 解密真实验证通过）：materials/空下载时先经 novel DH 解密落地 `/src/img_`，失败回退远程直链 | **有**：漫画通常返回本地 `/src/img_` 而非远程 URL，多一次 DH 请求 |
 
 ### 3.4 与上游一致的源文件（逐字节一致）
 
@@ -356,13 +357,13 @@ for p in $(git -C /path/to/fqapp ls-tree -r --name-only 11f463a9 rust/src rust/t
 done
 ```
 
-当前本地 `src/` 有 86 个文件：60 个 identical、22 个 deviates、4 个 local_only。
+当前本地 `src/` 有 86 个文件：59 个 identical、23 个 deviates、4 个 local_only。
 `tests/` 有 33 个文件：13 个 identical、6 个 deviates、14 个 local_only；`testdata/` 6 个文件全部
-identical。identical 合计 79 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
+identical。identical 合计 78 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
 not_ported 文件未进入本地 `src/`。
 
 **这份一致性由 CI 强制。** `scripts/upstream-baseline.json` 按 blob 哈希钉住
-`11f463a9` 的 79 个一致文件，并登记 28 个偏离、5 个不搬、18 个本地独有
+`11f463a9` 的 78 个一致文件，并登记 29 个偏离、5 个不搬、18 个本地独有
 （`src/runtime/mod.rs`、`src/endpoints/account_write.rs`、`tests/account_write_contract.rs`、`tests/gzip_signature_input.rs`、`tests/series_batch_contract.rs`、`tests/paragraph_reviews_contract.rs`、`tests/book_series_comments_fallback.rs`、`tests/search_suggest_contract.rs`、`tests/sign_vectors.rs`、`src/endpoints/video/{cache_sweep,cenc_sample_entry}.rs`）；
 `scripts/check_upstream_blobs.py` 只凭工作树复核（不需要网络，也不需要上游检出），
 在 CI 的 `api doc + client` job 里与文档契约检查并列运行。它会在四种情况下失败：
@@ -428,7 +429,7 @@ Phase 0 时 47 个源文件逐字节一致；Phase 2 之后 `server.rs` 与 `dev
 `server.rs` 的既有偏离，第 10 批重打了 `endpoints/video.rs` 的 `apply_cenc_index`。
 当时偏离文件仍是八个；随后 metrics 与技术债清理新增
 `upstream/mod.rs`、`upstream/playback_routes.rs`、`endpoints/base.rs` 三个 deviates，
-当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，当前 identical 79 / deviates 28 / local_only 18。
+当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，漫画解密优先（2026-12-20）新增 `endpoints/manga.rs` 1 个 deviates，当前 identical 78 / deviates 29 / local_only 18。
 ---
 
 ## 4. Phase 0 验证记录
