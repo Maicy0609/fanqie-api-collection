@@ -69,6 +69,18 @@ fn match_chapters(parts: &[&str], q: &Params) -> Option<RouteMatch> {
                 params: p,
             });
         }
+        // 批量章节信息（独立维护新增，协议事实引 ui70/novel-core
+        // 8828951 审计）：`infos` 是保留段，不能被当成 item_id 落到
+        // 单章正文。静态段必须先于 id 段拦截。
+        "infos" => {
+            if parts.len() == 1 {
+                return Some(RouteMatch {
+                    api: "chapter_infos",
+                    params: p,
+                });
+            }
+            return None;
+        }
         "full" => {
             return Some(RouteMatch {
                 api: "full",
@@ -161,6 +173,15 @@ fn match_chapters(parts: &[&str], q: &Params) -> Option<RouteMatch> {
 fn match_books(parts: &[&str], q: &Params) -> Option<RouteMatch> {
     if parts.is_empty() {
         return None;
+    }
+    // 批量书籍详情（独立维护新增，协议事实引 ui70/novel-core
+    // 8828951 审计）：`batch` 是保留段，不能被当成 book_id 落到
+    // 单本详情。静态段必须先于 id 段拦截，且不注入 book_id。
+    if parts.len() == 1 && parts[0] == "batch" {
+        return Some(RouteMatch {
+            api: "books_batch",
+            params: q.clone(),
+        });
     }
     let id = parts[0];
     let mut p = q.clone();
