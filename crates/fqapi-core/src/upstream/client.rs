@@ -800,6 +800,13 @@ impl UpstreamClient {
 }
 
 pub fn substitute_device(raw_url: &str, dev: &Device) -> String {
+    if raw_url.contains("{secret_key}") {
+        // No current template puts the device secret in a URL. If one
+        // ever does, the substituted value must never reach a log line
+        // or error string; transport errors are URL-stripped at the
+        // source, and this warning makes the new template visible.
+        log::error!("url template substitutes {{secret_key}}; value must stay out of logs");
+    }
     let openudid = match dev.openudid.as_str() {
         "" => dev.device_id.as_str(),
         value => value,

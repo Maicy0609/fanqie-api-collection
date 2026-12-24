@@ -4,6 +4,11 @@
 //! decompresses when the transport itself asked for gzip (or when the body
 //! carries the gzip magic), and some endpoints set `Accept-Encoding` by hand.
 //! Redirect policy and business-error handling therefore stay identical too.
+//! Error strings are stripped of their URL at the source
+//! (`without_url`): reqwest's Display appends the full URL, whose query
+//! carries device ids, content ids and search terms into every log line
+//! and error response built from it.
+//!
 //! The only addition is an in-scope observation hook: while a playback trace
 //! scope is active the redirect decision, the response shape and the inflate
 //! result are logged as lengths, booleans and enums. Outside the scope nothing
@@ -159,7 +164,7 @@ impl HttpTransport {
         }
         let client = builder
             .build()
-            .map_err(|e| format!("build http client: {e}"))?;
+            .map_err(|e| format!("build http client: {}", e.without_url()))?;
         Ok(HttpTransport {
             client,
             timeout: Duration::from_secs(timeout_secs),
@@ -259,13 +264,22 @@ impl HttpTransport {
         let mut builder = self.client.request(m, url).timeout(timeout);
         if !headers.is_empty() {
             let mut map = reqwest::header::HeaderMap::new();
+            let mut dropped = 0usize;
             for (k, v) in headers {
                 if let (Ok(name), Ok(value)) = (
                     reqwest::header::HeaderName::from_bytes(k.as_bytes()),
                     reqwest::header::HeaderValue::from_str(v),
                 ) {
                     map.insert(name, value);
+                } else {
+                    // A silently dropped Cookie/signature header makes the
+                    // upstream rejection undebuggable; count only, never
+                    // the name/value (either could carry a credential).
+                    dropped += 1;
                 }
+            }
+            if dropped > 0 {
+                log::warn!("upstream request dropped {dropped} invalid header(s)");
             }
             builder = builder.headers(map);
         }
@@ -279,7 +293,7 @@ impl HttpTransport {
                 let mut metrics = HttpTraceMetrics::new(send_error_class(&e), request_body_len);
                 metrics.head = started.map(|s| s.elapsed());
                 log_http_trace(&trace, metrics);
-                return Err(TransportError::Network(e.to_string()));
+                return Err(TransportError::Network(e.without_url().to_string()));
             }
         };
         let head = started.map(|s| s.elapsed());
@@ -324,7 +338,7 @@ impl HttpTransport {
                     metrics.raw_bytes = Some(raw.len());
                     metrics.raw_chunks = Some(raw_chunks);
                     log_http_trace(&trace, metrics);
-                    return Err(TransportError::Network(e.to_string()));
+                    return Err(TransportError::Network(e.without_url().to_string()));
                 }
             };
             if let Some(limit) = body_limit {
@@ -392,6 +406,11 @@ impl HttpTransport {
             raw
         };
 
+        if gzip_outcome == Some("corrupt") {
+            // Corrupt gzip is passed through raw for the downstream parser
+            // to reject; outside a playback trace that used to be silent.
+            log::warn!("gzip corrupt body passed through raw_bytes={raw_len}");
+        }
         if tracing {
             let mut metrics = HttpTraceMetrics::new("ok", request_body_len).with_response(response);
             metrics.head = head;
