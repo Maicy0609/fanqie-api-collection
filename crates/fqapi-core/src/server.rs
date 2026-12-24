@@ -294,9 +294,15 @@ async fn handle_request(state: AppState, req: axum::extract::Request) -> Respons
 
     let method = req.method().to_string();
     let uri = req.uri().clone();
+    // The stored-cookie internal header is shell-only; a loopback
+    // client must not spoof it.
     let headers: Vec<(String, String)> = req
         .headers()
         .iter()
+        .filter(|(k, _)| {
+            !k.as_str()
+                .eq_ignore_ascii_case(crate::endpoints::INTERNAL_COOKIE_HEADER)
+        })
         .map(|(k, v)| {
             (
                 k.as_str().to_string(),

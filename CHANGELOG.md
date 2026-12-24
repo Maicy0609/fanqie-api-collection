@@ -9,6 +9,28 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **core 日志审计全修（P1+P2）**：上游业务码拒绝（110001/110/101144 等）此前透传无痕、账号三路由失败包成 `code:0` 且零日志、写面业务拒绝显示成功，现 dispatch 信封嗅探 + 账号路由补 warn（响应语义与 `code:0` 包装不变，只补观测）；错误串源头去 URL（reqwest `without_url`，device_id/iid/搜索词不再进日志与错误响应）、注册响应体改信封摘要、`{secret_key}` 占位代换告警；日志出口加固：消息 ESC/CR/LF 净化防注入、install 失败终端兜底不再全哑、轮换失败截断兜底防无界增长、文件/终端同时间戳、折叠摘要定时 flush；重试/换设备/评论·正文·漫画·听书·书旗回退全部留痕，取流 trace 降 debug（`RUST_LOG=debug` 可开，正常取流只剩 final 一行 info），400 warn/500 error 分级，healthz/favicon/admin 轮询成功行不进 `access.log`。新增 7 个上游偏离文件（identical 77→70、deviates 30→37，已登记 UPSTREAM §3.3）。
+
+- **网页登录保存后也探测 Cookie**：网页登录捕获、静默续期、「已登录，获取 Cookie」保存后此前只显示已保存、有效性未知；现与手动粘贴一致，保存后立即只读探测书架（`shelf_list`，单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），探测完成前登录状态保持 running 并显示「正在只读探测」，管理页单个状态横幅显示有效（书架 N 本）/失败（上游 code）/未确认，结果经 `cookie.probe` 持久展示。另新增「探测已保存 Cookie」按钮（`POST /admin/api/cookie/probe`，需管理页登录、未保存 400、捕获进行中 409）：不用重新登录或粘贴即可复验已保存的 `cookie.enc` 登录态。
+- **手动粘贴 Cookie 保存后探测有效性**：此前保存只清空文本框、无任何提示，过期 Cookie 要等账号请求失败才发现。现保存后后端立即只读探测书架（`shelf_list`，官方形状、单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），管理页单个大状态横幅明确显示「Cookie 有效（书架 N 本）/ 探测失败（上游 code）/ 有效性未确认」，结果经 `/admin/api/state` 的 `cookie.probe` 持久展示、刷新不丢；探测失败/未确认保留文本框可修正重试，保存被拒（缺 session 等）就地显示原因。Cookie 无论探测结果都已加密保存，网络故障不丢粘贴。`account_library` origin 对齐 `account_origin_override` 测试接缝（identical 78→77、deviates 29→30，已登记 UPSTREAM §3.3）。
+
+- **出版书单章哨兵**：主链对出版书回 `content="Invalid"`+`crypt_status=2`（2026-12-20《活着》实测）此前直送解密报 `base64: Invalid padding` 500；现单章与 batch 同守卫走 full→DH 回退，`crypt_status=2` 明文直通，回退全失败报语义错误。出版书全文仍未验证（DH 只回预览）。
+- **digg 补 `service_id`**：评论自带字段、缺省 1（来源 MoYiC6/fanqie-desktop MIT 取值事实）；2026-12-20 补齐五字段实测仍空 body 未生效，host/参数袋待下一变体。
+- **漫画优先解密落地**：主路正文变 materials 明文直链后（2026-12-20 实测），漫画接口先经 novel DH 路取 picInfos+encrypt_key 解密落地 `/src/img_<sha256>`，失败才回退远程 web_uri 直链。
+
+### Added
+
+- **段评回复**：新增 `POST /api/v1/account/fanqie/comments/reply`（枚举写死 15/1/8、无 comment_type，配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）。文档路径 78→79。
+
+### Changed
+
+- **core 与 HTTP 日志统一**：同一终端窗口、同一 term 风格行形 `[级别] <iso> core:|access: 消息` 单锁串行交错（不撕行、不乱序；此前打印在折叠锁外并发时可乱序），级别与来源着色（`core:` 青、`access:` 品红），终端重复折叠 `[xN]` 保持，`NO_COLOR`/`TERM=dumb`/非 TTY 纯文本。落盘分开：core 继续 `rust.log`，HTTP 新增 `access.log`（此前访问日志不写文件），同一轮换策略（1 MiB、1 份备份）；两份落盘都 plain 全量、无 ANSI、不折叠、每条完整写，访问日志不记 query string。
+- **管理页 Cookie 区单横幅 + 间距**：状态横幅与探测提示条两个绿框合并为单个状态横幅（有效性结论 + 书架探测细节/保存时间在同一块内；保存中/探测中/保存被拒等瞬时状态也走同一横幅，不被 5 秒轮询刷掉）；「探测已保存 Cookie」按钮与说明同一行，方式卡片间距/内边距、说明行高加大，区块不再贴边。真服务三档截图冒烟。
+- **管理页 UX 优化**（设计原则参考 nextlevelbuilder/ui-ux-pro-max-skill quick-reference 清单，MIT；实现自写，未引入其代码/脚本）：设计令牌（4/8 间距、统一动效、焦点环）、键盘焦点可见与跳过链接、表单标签/`aria-describedby`/错误 `role="alert"` 与 `aria-invalid`、导航 `aria-current`、状态 `aria-live`、触控目标 ≥44px、统一 SVG 图标（替代杂散 Unicode 字形）、异步按钮禁用 + `aria-busy` 转圈防重复提交、危险操作（删 Cookie/令牌）红色区分、请求耗时图加图例/最高值/读屏摘要（明细仍在表格）、次要文字对比度达 4.5:1、登录卡品牌头。未登录只展示登录卡、dashboard 分区、Cookie 大状态横幅、响应式/安全区保持不变；真服务三档截图冒烟。
+- **剧评/弹幕/剧评回复/digg 改登录绑定写**：2026-12-20 实测上游无登录态拒绝（digg 101030、剧评/弹幕 103006；弹幕带登录态 code=0）。四面统一随 `--account-write` 门控（默认关 403）、自动注入管理页已保存 Cookie（无 Cookie 本地 400）、参数本地有界（id 纯数字 ≤19、text ≤500、score 1..10、offset 有界、枚举白名单）、上游只尝试一次不自动重试/换设备（防重复发表）。剧评 `score` 必填为正、默认 5（不带/0 实测 103001，score=5 真实验证 code=0）；digg 只读核对未生效（user_digg=false），仍未验证成功。
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

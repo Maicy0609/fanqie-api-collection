@@ -43,15 +43,41 @@ pub async fn require_token(
     next: Next,
 ) -> Response {
     let path = request.uri().path().to_string();
-    if fqapi_core::endpoints::account_write::Action::from_path(&path).is_some()
-        && !state.account_write
+    // Account writes and the login-bound comment writes share the switch,
+    // and --no-account-routes closes both families.
+    if (fqapi_core::endpoints::account_write::Action::from_path(&path).is_some()
+        || (requires_capability(&path) && !path.starts_with("/api/v1/account/")))
+        && (!state.account_write || !state.account_routes)
     {
+        log::warn!(
+            "auth refused status=403 reason=account_write_disabled path={}",
+            fqapi_core::core_log::sanitize_log_text(&path, 200)
+        );
         return json_error(
             StatusCode::FORBIDDEN,
             "account write is disabled on this server",
         );
     }
+    if requires_capability(&path)
+        && !path.starts_with("/api/v1/account/")
+        && state.cookie_store.cookie().is_none()
+    {
+        // Login-bound writes would only earn an upstream 103006/101030;
+        // refuse locally with guidance instead of spending the account.
+        log::warn!(
+            "auth refused status=400 reason=no_stored_cookie path={}",
+            fqapi_core::core_log::sanitize_log_text(&path, 200)
+        );
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "no stored Fanqie cookie: log in via the admin page first",
+        );
+    }
     if path.starts_with("/api/v1/account/") && !state.account_routes {
+        log::warn!(
+            "auth refused status=403 reason=account_routes_disabled path={}",
+            fqapi_core::core_log::sanitize_log_text(&path, 200)
+        );
         // These routes forward a user's upstream cookie into this process.
         // Refusing them outright is stronger than requiring a token: a caller
         // that holds a token should not be able to reach them by accident.
@@ -72,6 +98,10 @@ pub async fn require_token(
         }
     }
 
+    log::warn!(
+        "auth refused status=401 reason=bad_token path={}",
+        fqapi_core::core_log::sanitize_log_text(&path, 200)
+    );
     json_error(StatusCode::UNAUTHORIZED, "missing or invalid API token")
 }
 

@@ -68,6 +68,11 @@ pub struct AppState {
     pub data_dir: std::path::PathBuf,
     /// Single-flight progress of that capture, shown in admin state.
     pub cookie_login: Arc<crate::cdp_login::LoginJob>,
+    /// Last cookie validity probe result (manual paste, web login,
+    /// or re-probe of the stored cookie), shown in admin state so the
+    /// operator sees success/failure explicitly. Never carries the
+    /// cookie value.
+    pub cookie_probe: Arc<std::sync::Mutex<crate::admin::CookieProbeState>>,
 }
 
 impl AppState {
@@ -92,6 +97,9 @@ impl AppState {
             cookie_store: Arc::new(crate::cookie_store::CookieStore::load(&cfg.data_dir)),
             data_dir: cfg.data_dir.clone(),
             cookie_login: crate::cdp_login::LoginJob::new(),
+            cookie_probe: Arc::new(std::sync::Mutex::new(
+                crate::admin::CookieProbeState::default(),
+            )),
         }
     }
 }
@@ -189,22 +197,45 @@ async fn log_access(
     state
         .metrics
         .record(response.status().as_u16(), millis.saturating_mul(1000));
-    // Terminal presentation only: level by status class (5xx error, 4xx
-    // warning), status coloured, and consecutive identical requests folded
-    // into `[xN]` - the admin page polling its own state every few seconds
-    // otherwise buries real traffic. Identity excludes timestamp/duration.
+    // Both exits through the core log sink: `access.log` gets every
+    // request complete and plain, the terminal shares one window with
+    // core logs (`[level] <iso> access: ...`, level by status class -
+    // 5xx error, 4xx warning - status coloured, consecutive identical
+    // requests folded into `[xN]` so admin polling does not bury real
+    // traffic). Identity excludes timestamp/duration; the query string
+    // is never logged (media URLs carry the token).
     let status = response.status().as_u16();
-    let line = format!(
-        "[{}] {} access: {method} {path} {} {millis}ms",
+    // Path/method are caller-controlled: escape control characters so a
+    // crafted path cannot inject terminal escapes or forge log lines.
+    let path = fqapi_core::core_log::sanitize_log_text(&path, 512);
+    let method = fqapi_core::core_log::sanitize_log_text(method.as_str(), 16);
+    // Probe/poll success lines (health checks, favicon, admin state
+    // polling) stay on the folded terminal but out of `access.log`:
+    // at a few seconds' cadence they would rotate away the real access
+    // history within a day. Failures still land in the file.
+    let poll_noise = status < 400
+        && matches!(
+            path.as_str(),
+            "/healthz" | "/readyz" | "/favicon.ico" | "/admin/api/state"
+        );
+    let log = if poll_noise {
+        fqapi_core::core_log::log_access_terminal_only
+    } else {
+        fqapi_core::core_log::log_access
+    };
+    log(
         crate::term::access_level(status),
-        iso_utc_now(),
-        crate::term::paint_status(status)
+        &format!("access {method} {path} {status}"),
+        &format!("{method} {path} {status} {millis}ms"),
+        &format!(
+            "{method} {path} {} {millis}ms",
+            crate::term::paint_status(status)
+        ),
     );
-    fqapi_core::core_log::print_terminal(&format!("access {method} {path} {status}"), &line);
     if !path.starts_with("/admin") && path != "/favicon.ico" {
         state
             .history
-            .record(method.as_str(), &path, response.status().as_u16(), millis);
+            .record(&method, &path, response.status().as_u16(), millis);
     }
     response
 }
@@ -237,10 +268,6 @@ fn inject_stored_cookie(state: &AppState, path: &str, body: Vec<u8>) -> Vec<u8> 
     serde_json::to_vec(&value).unwrap_or(body)
 }
 
-fn iso_utc_now() -> String {
-    fqapi_core::timeutil::format_unix(fqapi_core::timeutil::now_secs()).replacen(' ', "T", 1)
-}
-
 /// The cached-media namespace, served by `fqapi_core::static_files`.
 ///
 /// Matched exactly: `/srcx` is not media, and neither is `/api/v1/src/...`.
@@ -260,21 +287,41 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
     };
 
     let body = inject_stored_cookie(&state, parts.uri.path(), body);
+    // Login-bound comment writes (剧评/弹幕/回复/digg) need the stored
+    // cookie upstream (2026-12-20 live finding). Hand it to core via an
+    // internal header only for those routes; the client's own header of
+    // the same name is always dropped so it cannot spoof the injection.
+    let mut headers: Vec<(String, String)> = parts
+        .headers
+        .iter()
+        .filter(|(name, _)| {
+            !name
+                .as_str()
+                .eq_ignore_ascii_case(fqapi_core::endpoints::INTERNAL_COOKIE_HEADER)
+        })
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+    if dispatch::requires_capability(parts.uri.path())
+        && !parts.uri.path().starts_with("/api/v1/account/")
+    {
+        if let Some(stored) = state.cookie_store.cookie() {
+            headers.push((
+                fqapi_core::endpoints::INTERNAL_COOKIE_HEADER.to_string(),
+                stored,
+            ));
+        }
+    }
     let core_request = dispatch::Request {
         method: parts.method.to_string(),
         path: parts.uri.path().to_string(),
         query: parts.uri.query().unwrap_or("").to_string(),
         body,
-        headers: parts
-            .headers
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_string(),
-                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                )
-            })
-            .collect(),
+        headers,
     };
     let media = is_media_path(&core_request.path);
 

@@ -249,6 +249,10 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
                 response.headers.push(("location".to_string(), url));
                 return response;
             }
+            log::debug!(
+                "dispatch not_found path={}",
+                crate::core_log::sanitize_log_text(path, 200)
+            );
             return Response::json(
                 404,
                 &json!({ "success": false, "error": format!("not found: {path}") }),
@@ -256,10 +260,20 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
         }
     };
     params = m.params;
+    // Internal keys are never caller input: strip any query-supplied
+    // values, then fill the stored cookie only from the shell's internal
+    // header (the shell removes the client's own header first).
+    params.set(crate::endpoints::INTERNAL_COOKIE_KEY, "");
+    if DEVICE_BOUND_WRITE_APIS.contains(&m.api) {
+        if let Some(cookie) = req.header(crate::endpoints::INTERNAL_COOKIE_HEADER) {
+            params.set(crate::endpoints::INTERNAL_COOKIE_KEY, cookie.to_string());
+        }
+    }
 
     // Method enforcement for device-bound writes: see DEVICE_BOUND_WRITE_APIS
     // and the note it references.
     if DEVICE_BOUND_WRITE_APIS.contains(&m.api) && !req.method.eq_ignore_ascii_case("POST") {
+        log::warn!("api {} method_not_allowed method={}", m.api, req.method);
         let mut response = Response::json(
             405,
             &json!({ "success": false, "error": "method not allowed" }),
@@ -277,9 +291,16 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
                 status,
                 content_type,
                 body,
-            }) => Response::text(status, content_type, body),
+            }) => {
+                if status >= 500 {
+                    log::error!("api {} raw status={status}", m.api);
+                } else if status >= 400 {
+                    log::warn!("api {} raw status={status}", m.api);
+                }
+                Response::text(status, content_type, body)
+            }
             Err(e) => {
-                log::warn!("api {} failed: {}", m.api, e.message());
+                log_api_error(m.api, &e);
                 error_response(&e)
             }
         };
@@ -300,15 +321,37 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
 
     match ep(ctx, &params).await {
         Ok(mut data) => {
+            // Upstream business rejections ride inside an HTTP 200
+            // envelope (comment/list 110001, batch_full 110, search
+            // 101144, device-bound write refusals): without this sniff
+            // they left no trace at all and the access log showed a
+            // green 200. Observation only - the envelope passes through
+            // byte-identical, payload never logged.
+            if let Some((code, message)) = crate::core_log::envelope_rejection(&data) {
+                log::warn!(
+                    "api {} upstream_rejected code={code} message={message}",
+                    m.api
+                );
+            }
             data = ctx.filters.apply(path, data);
             Response::json(200, &data)
         }
         Err(e) => {
-            // Release builds have no console; this is the only trace a
-            // business failure leaves in logcat (tag fqapi_core).
-            log::warn!("api {} failed: {}", m.api, e.message());
+            log_api_error(m.api, &e);
             error_response(&e)
         }
+    }
+}
+
+/// Business-failure trace, graded by status: a deterministic 400 (bad
+/// input) is a warning, a 500 (upstream/parse failure) is an error, so
+/// client noise cannot bury real faults at the same level.
+fn log_api_error(api: &str, e: &ApiError) {
+    let message = crate::core_log::sanitize_log_text(e.message(), 512);
+    if e.status() >= 500 {
+        log::error!("api {api} failed status={} error={message}", e.status());
+    } else {
+        log::warn!("api {api} failed status={} error={message}", e.status());
     }
 }
 

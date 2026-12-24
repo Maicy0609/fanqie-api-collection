@@ -193,7 +193,21 @@ async fn mock_upstream() -> (String, tokio::task::JoinHandle<()>) {
 /// a book so the test can tell "reached the upstream" from "empty envelope".
 async fn mock_handler(request: axum::extract::Request) -> AxumResponse {
     let path = request.uri().path().to_string();
-    let body = if path.contains("/search/") {
+    let cookie = request
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let body = if path.contains("/bookshelf/list/") {
+        // Cookie-probe target: a "bad" session is rejected like an
+        // expired login, anything else sees a two-book shelf.
+        if cookie.contains("sessionid=bad") {
+            json!({ "code": 103006, "message": "用户未登录" })
+        } else {
+            json!({ "code": 0, "data": { "book_list": [{ "book_id": "1" }, { "book_id": "2" }] } })
+        }
+    } else if path.contains("/search/") {
         json!({
             "code": 0,
             "data": {
@@ -494,8 +508,8 @@ async fn anonymous_read_opens_reads_but_not_device_bound_writes() {
         .expect("write");
     assert_eq!(
         write.status(),
-        401,
-        "a device-bound write must still require a token"
+        403,
+        "a login-bound write is closed while --account-write is off"
     );
 }
 
@@ -1030,6 +1044,7 @@ async fn account_write_is_403_when_switch_off() {
         "/api/v1/account/fanqie/shelf/add",
         "/api/v1/account/fanqie/progress/update",
         "/api/v1/account/fanqie/comments/add",
+        "/api/v1/account/fanqie/comments/reply",
         "/api/v1/account/fanqie/recommend",
     ] {
         let response = client()
@@ -1140,4 +1155,149 @@ async fn account_write_full_chain_reaches_mock_upstream() {
     assert_eq!(response.status(), 200);
     let body = json_body(response).await;
     assert_eq!(body["code"], 0, "wrapper: {body}");
+}
+
+#[tokio::test]
+async fn manual_cookie_save_probes_shelf_and_reports_result() {
+    // Saving a pasted cookie must probe it (read-only shelf_list via
+    // the mock account origin) and report success/failure explicitly
+    // instead of silently clearing the textarea.
+    let _ = fqapi_core::device::pool_crypto::provision_pool_key(vec![0x42; 32]);
+    let h = start("secret", false, 5).await;
+    let session = login(&h, "secret").await;
+
+    let response = json_body_request(
+        &client(),
+        h.url("/admin/api/cookie"),
+        &session,
+        r#"{"cookie":"sessionid=good; passport_csrf_token=csrf"}"#,
+    )
+    .send()
+    .await
+    .expect("save good cookie");
+    assert_eq!(response.status(), 200);
+    let body = json_body(response).await;
+    assert_eq!(body["probe"]["state"], "ok", "body: {body}");
+    assert_eq!(body["probe"]["shelf_count"], 2);
+    assert_eq!(body["cookie"]["stored"], true);
+    assert_eq!(body["cookie"]["probe"]["state"], "ok");
+
+    // The result persists in state so a page refresh still shows it.
+    let response = client()
+        .get(h.url("/admin/api/state"))
+        .header("cookie", &session)
+        .send()
+        .await
+        .expect("state");
+    let body = json_body(response).await;
+    assert_eq!(body["cookie"]["probe"]["state"], "ok", "body: {body}");
+
+    // An expired login is saved but reported as a failed probe.
+    let response = json_body_request(
+        &client(),
+        h.url("/admin/api/cookie"),
+        &session,
+        r#"{"cookie":"sessionid=bad; passport_csrf_token=csrf"}"#,
+    )
+    .send()
+    .await
+    .expect("save bad cookie");
+    assert_eq!(response.status(), 200);
+    let body = json_body(response).await;
+    assert_eq!(body["probe"]["state"], "failed", "body: {body}");
+    assert_eq!(body["probe"]["upstream_code"], 103006);
+    assert_eq!(
+        body["cookie"]["stored"], true,
+        "saved despite probe failure"
+    );
+}
+
+#[tokio::test]
+async fn manual_cookie_save_skips_probe_when_account_routes_off() {
+    let _ = fqapi_core::device::pool_crypto::provision_pool_key(vec![0x42; 32]);
+    let h = start_with("secret", false, 5, false, false, false).await;
+    let session = login(&h, "secret").await;
+    let response = json_body_request(
+        &client(),
+        h.url("/admin/api/cookie"),
+        &session,
+        r#"{"cookie":"sessionid=good; passport_csrf_token=csrf"}"#,
+    )
+    .send()
+    .await
+    .expect("save cookie");
+    assert_eq!(response.status(), 200);
+    let body = json_body(response).await;
+    assert_eq!(body["probe"]["state"], "skipped", "body: {body}");
+}
+
+#[tokio::test]
+async fn probe_saved_cookie_endpoint_reprobes_without_repasting() {
+    // The operator can re-probe the stored cookie (e.g. cookie.enc
+    // from an earlier session) without re-login or re-pasting.
+    let _ = fqapi_core::device::pool_crypto::provision_pool_key(vec![0x42; 32]);
+    let h = start("secret", false, 5).await;
+
+    // Unauthenticated: refused before anything is probed.
+    let response = client()
+        .post(h.url("/admin/api/cookie/probe"))
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await
+        .expect("probe unauthenticated");
+    assert_eq!(response.status(), 401);
+
+    let session = login(&h, "secret").await;
+
+    // Nothing stored yet: explicit 400, no upstream probe.
+    let response = json_body_request(&client(), h.url("/admin/api/cookie/probe"), &session, "{}")
+        .send()
+        .await
+        .expect("probe with nothing stored");
+    assert_eq!(response.status(), 400);
+
+    // Save a good cookie, then re-probe the stored one.
+    let response = json_body_request(
+        &client(),
+        h.url("/admin/api/cookie"),
+        &session,
+        r#"{"cookie":"sessionid=good; passport_csrf_token=<redacted>"}"#,
+    )
+    .send()
+    .await
+    .expect("save good cookie");
+    assert_eq!(response.status(), 200);
+
+    let response = json_body_request(&client(), h.url("/admin/api/cookie/probe"), &session, "{}")
+        .send()
+        .await
+        .expect("re-probe stored cookie");
+    assert_eq!(response.status(), 200);
+    let body = json_body(response).await;
+    assert_eq!(body["probe"]["state"], "ok", "body: {body}");
+    assert_eq!(body["probe"]["shelf_count"], 2);
+    assert_eq!(body["cookie"]["probe"]["state"], "ok");
+
+    // An expired stored cookie re-probes as failed, still stored.
+    let response = json_body_request(
+        &client(),
+        h.url("/admin/api/cookie"),
+        &session,
+        r#"{"cookie":"sessionid=bad; passport_csrf_token=<redacted>"}"#,
+    )
+    .send()
+    .await
+    .expect("save bad cookie");
+    assert_eq!(response.status(), 200);
+
+    let response = json_body_request(&client(), h.url("/admin/api/cookie/probe"), &session, "{}")
+        .send()
+        .await
+        .expect("re-probe expired cookie");
+    assert_eq!(response.status(), 200);
+    let body = json_body(response).await;
+    assert_eq!(body["probe"]["state"], "failed", "body: {body}");
+    assert_eq!(body["probe"]["upstream_code"], 103006);
+    assert_eq!(body["cookie"]["stored"], true);
 }

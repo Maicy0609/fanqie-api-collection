@@ -20,6 +20,13 @@ struct HistoryRequest {
 }
 
 fn failure(status: u16, message: &str) -> Response {
+    // Account routes bypass dispatch's error log; static local message
+    // only, never the cookie or any body.
+    if status >= 500 {
+        log::error!("account_history failed status={status} error={message}");
+    } else {
+        log::warn!("account_history failed status={status} error={message}");
+    }
     let mut response = Response::json(status, &json!({"success": false, "error": message}));
     response
         .headers
@@ -110,9 +117,16 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         .await
     {
         Ok(response) => response,
-        Err(_) => return failure(502, "无法连接番茄历史接口，请稍后重试"),
+        Err(_) => {
+            log::warn!("account_history upstream_status=0 kind=transport",);
+            return failure(502, "无法连接番茄历史接口，请稍后重试");
+        }
     };
     if upstream.status != 200 {
+        log::warn!(
+            "account_history upstream_status={} kind=http_status",
+            upstream.status
+        );
         return failure(502, "番茄未接受历史读取请求，网页登录态可能不兼容 App 接口");
     }
     if upstream.body.len() > 8 * 1024 * 1024 {
@@ -123,6 +137,11 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         _ => return failure(502, "番茄历史响应格式不受支持"),
     };
     if payload.get("code").and_then(Value::as_i64) != Some(0) {
+        if let Some((code, message)) = crate::core_log::envelope_rejection(&payload) {
+            log::warn!(
+                "account_history upstream_status=200 upstream_rejected code={code} message={message}"
+            );
+        }
         return failure(
             401,
             "读取历史未获授权，请重新登录；网页账号可能无法读取 App 历史",

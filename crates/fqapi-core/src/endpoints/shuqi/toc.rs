@@ -54,10 +54,18 @@ async fn toc_from_h5(ctx: &Ctx, bid: &str) -> ApiResult<Option<Vec<Value>>> {
     let url = proto::toc_h5_url(bid);
     let html = match get_text(ctx, &url, browser_headers()).await {
         Ok(t) => t,
-        // 这条路不可用时返回 None，交给递推腿，不把错误抛给调用方。
-        Err(_) => return Ok(None),
+        // 这条路不可用时返回 None，交给递推腿，不把错误抛给调用方；
+        // 但回退本身要留痕，主路整面坏掉不能靠递推撑着看不出来。
+        Err(error) => {
+            log::warn!(
+                "shuqi toc h5_failed status={} fallback=index",
+                error.status()
+            );
+            return Ok(None);
+        }
     };
     if !html.contains("cid=") {
+        log::warn!("shuqi toc h5_empty fallback=index");
         return Ok(None);
     }
 

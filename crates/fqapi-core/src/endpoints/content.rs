@@ -48,7 +48,13 @@ async fn handle_single(
     // 否则图文 DH novel），与段评 ugc 回退同型。
     let payload: Value = match serde_json::from_slice(&raw) {
         Ok(v) => v,
-        Err(_) => return fallback_single(ctx, item_id, book_id_hint).await,
+        Err(_) => {
+            log::warn!(
+                "content single primary_failed kind=non_json body_len={} fallback=full_dh",
+                raw.len()
+            );
+            return fallback_single(ctx, item_id, book_id_hint).await;
+        }
     };
     drop(raw);
     let mut payload = payload;
@@ -59,7 +65,15 @@ async fn handle_single(
         .unwrap_or("")
         .to_string();
     let code = payload.get("code").and_then(Value::as_i64).unwrap_or(0);
-    if content.is_empty() || code != 0 {
+    // 出版书主链回哨兵 content="Invalid" + crypt_status=2（code=0，
+    // 2026-12-20《活着》实测）：与空正文同路回退，哨兵永不进解密
+    // （否则 base64 Invalid padding 500 掩盖上游拒给）。batch 已同守卫。
+    if content.is_empty() || content == "Invalid" || code != 0 {
+        log::warn!(
+            "content single primary_rejected code={code} content_empty={} sentinel={} fallback=full_dh",
+            content.is_empty(),
+            content == "Invalid"
+        );
         let book_id = if book_id_hint.is_empty() {
             payload
                 .get("data")
@@ -73,10 +87,22 @@ async fn handle_single(
         };
         return match fallback_single(ctx, item_id, &book_id).await {
             Ok(v) => Ok(v),
+            Err(_) if content == "Invalid" => Err(ApiError::Internal(
+                "upstream content invalid (sentinel), fallbacks exhausted".to_string(),
+            )),
             Err(_) => Ok(payload),
         };
     }
     let content = content.as_str();
+    let crypt = payload
+        .get("data")
+        .and_then(|d| d.get("crypt_status"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if crypt == 2 {
+        // crypt_status=2 正文已是明文（batch 同守卫 crypt!=2 才解密）。
+        return Ok(payload);
+    }
 
     match crate::crypto::decrypt_upstream(content, &dev.secret_key) {
         Ok(plain) => {
@@ -97,7 +123,8 @@ async fn handle_single(
                     .unwrap_or("")
                     .to_string();
             }
-            match fallback_single_from_full(ctx, payload, item_id, &book_id).await {
+            log::warn!("content single decrypt_failed fallback=full_dh error={err}");
+            match fallback_single(ctx, item_id, &book_id).await {
                 Ok(v) => Ok(v),
                 Err(_) => Err(ApiError::Internal(format!("decrypt content: {err}"))),
             }
@@ -184,11 +211,18 @@ async fn handle_batch(ctx: &Ctx, item_ids: &str, book_id: &str) -> ApiResult<Val
     // 多章替代并映射回 batch 形状；无 book_id 透传原错误信封。
     let root: Value = match serde_json::from_slice(&raw) {
         Ok(v) => v,
-        Err(_) => return fallback_batch(ctx, item_ids, book_id).await,
+        Err(_) => {
+            log::warn!(
+                "content batch primary_failed kind=non_json body_len={} fallback=full",
+                raw.len()
+            );
+            return fallback_batch(ctx, item_ids, book_id).await;
+        }
     };
     let mut root = root;
     let code = root.get("code").and_then(Value::as_i64).unwrap_or(0);
     if code != 0 {
+        log::warn!("content batch primary_rejected code={code} fallback=full");
         return match fallback_batch(ctx, item_ids, book_id).await {
             Ok(v) => Ok(v),
             Err(_) => Ok(root),
@@ -215,6 +249,7 @@ async fn handle_batch(ctx: &Ctx, item_ids: &str, book_id: &str) -> ApiResult<Val
         })
         .unwrap_or(false);
     if has_invalid && !book_id.is_empty() {
+        log::warn!("content batch sentinel_or_empty fallback=full");
         if let Ok(v) = fallback_batch(ctx, item_ids, book_id).await {
             return Ok(v);
         }
@@ -288,6 +323,15 @@ async fn fallback_batch(ctx: &Ctx, item_ids: &str, book_id: &str) -> ApiResult<V
         return Err(ApiError::Internal(
             "batch full fallback content missing".to_string(),
         ));
+    }
+    if out.len() < ids.len() {
+        // Partial batch results ride out under code:0; say how much is
+        // missing instead of letting it look complete.
+        log::warn!(
+            "content batch fallback_partial got={} want={}",
+            out.len(),
+            ids.len()
+        );
     }
     Ok(json!({"code": 0, "data": out}))
 }

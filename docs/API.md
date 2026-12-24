@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 56 个 API，本文列出 78 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 56 个 API，本文列出 79 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -37,7 +37,7 @@ router 会去掉一个尾斜杠，部分 matcher 还会忽略额外尾段或回�
 | `/src`、`/src/*` | **永远**要凭证；额外接受 `?token=<token>`（`<img>`/`<video>` 发不了 header） |
 | `/api/v1/account/*` | 永远要 token；用 `--no-account-routes` / `FQ_ACCOUNT_ROUTES=0` 关闭后返回 `403` |
 | 账号写/个性化推荐（见账号节） | **默认关闭**（会改账号状态，须显式开启），关时 `403`；`--account-write` / `FQ_ACCOUNT_WRITE=1` 开启（旧名 `--experimental-account-write` / `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名）；`--anonymous-read` 绝不放行，`--no-account-routes` 一并关闭 |
-| 设备绑定写路由 | 永远要 token，且必须 POST |
+| 登录绑定写路由（剧评/弹幕/回复/digg） | 永远要 token、必须 POST，且须 `--account-write` + 已保存 Cookie |
 | 其余 dispatch 路径 | 默认要 token；`--anonymous-read` 时按路径放行，包括未知路径与核心 `/health`，不按方法判断只读 |
 
 `?token=` 只在 `/src/*` 生效，打 API 路由会被拒。若 `/src/*` 请求同时带了可解析
@@ -142,11 +142,11 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/videos/{video_id}` | — | `mode` `transcode` | 播放源。`mode=stream` 返回 `{video_url, key_hex, variants[]}`；`transcode=1` 表示调用方自带 bytevc2 转码器，服务端放宽编码门禁返回 bytevc2 源，不传则保持严格门禁（bytevc2 档位被拒） |
 | GET | `/api/v1/videos/{series_id}/detail` | — | `video_id_type`(1) `source`(5) `video_platform` | 剧集详情。**路径占位符实为 `series_id` 不是单集 vid**（传 vid 返回 code=101000）；与 `/series/{series_id}` 同一上游。响应透传上游：`data.video_data` 为剧集主体，另有 `video_relate_book`/`comment_cnt` 等字段（batch 列表级没有这两项）。`video_platform` 不传则不下发，勿写死 |
 | GET | `/api/v1/videos/{video_id}/danmaku` | `series_id` | `start_offset_time` `playlet_item_duration` `cursor` | 弹幕。`vid` 作 `group_id`，`series_id` 作 `book_id`；`playlet_item_duration` 单位是秒 |
-| POST | `/api/v1/videos/{video_id}/danmaku/add` | `text` `series_id` | — | 发弹幕（写，需令牌） |
+| POST | `/api/v1/videos/{video_id}/danmaku/add` | `text` `series_id` | `offset`(0) | 发弹幕（登录绑定写：须 `--account-write` + 已保存 Cookie，2026-12-20 真实验证 code=0；`offset` 毫秒 0..86400000，id 纯数字、text ≤500 字，超界本地 400；上游只尝试一次不自动重试） |
 | GET | `/api/v1/series/{series_id}` | — | — | 剧集详情（series 形式，与 `videos/{id}/detail` 同一上游） |
 | GET | `/api/v1/series/batch` | `series_ids` | `video_id_type`(1) `source`(5) `video_platform` | 批量剧集详情（列表级）。`series_ids` 逗号分隔、去重、最多 5 个数字 id，超过返回 400；转发官方 `POST /novel/player/multi_video_detail/v1/`（body 为 `series_id` 逗号字符串 + 同单条的 `biz_param`，2026-12-13 真实验证 code=0）。响应 `data.<series_id>.video_data` 与单条同构、每项只有 `video_data`，无 `video_relate_book`/`comment_cnt`，播放页/详情页仍走单条 |
 | GET | `/api/v1/series/{series_id}/comments` | — | `count`(10) `cursor` `sort`(1) `tag` `insert_comment_ids` `offset` | 剧评。comment/list 正常时分页靠 `cursor`；Code=110001 时自动回退 ugc novel_comment/book（series_id 作 book_id，2026-12-19 实测 code=0，`data.comment[]` 透传、offset 分页） |
-| POST | `/api/v1/series/{series_id}/comments/add` | `text` | — | 发剧评（写，需令牌） |
+| POST | `/api/v1/series/{series_id}/comments/add` | `text` | `score` `data_type`(2) `vid` | 发剧评（登录绑定写：须 `--account-write` + 已保存 Cookie；`score` 默认 5、只允许 1..10（不带/score=0 实测 103001，score=5 于 2026-12-20 真实验证 code=0），`data_type` 只允许 2/3） |
 | GET | `/api/v1/series/{series_id}/comments/{comment_id}/replies` | — | — | 回复列表 |
 | GET | `/api/v1/series/{series_id}/hot-comments` | — | `vid` | 热评与右栏计数 |
 | GET | `/api/v1/series/{series_id}/share` | — | `album_id` `current_chapter_id` `first_chapter_id` `share_timestamp` `entrance` `video_type` | 分享（share_type=7）。可选参数仅在传了非空值时下发上游；缺省不带剧集上下文 |
@@ -165,18 +165,20 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
 | GET | `/api/v1/comments/{comment_id}/replies` | `group_id` `book_id` | `count` `comment_source` `comment_type` `group_type` `server_channel` `item_id` `item_version` `para_index` | 回复列表。`group_id` / `book_id` 用于定位评论容器；上游按 `comment_source` / `comment_type` / `group_type`（可选 `server_channel`）四元组切分评论命名空间，默认 501 / 2 / 1，`server_channel` 未传或不是整数时不发送；四元组错一个不报错但 `reply_list` 为空；`count` 默认 20，范围 1–50 |
-| POST | `/api/v1/comments/{comment_id}/digg` | — | `liked` `target_type`(1) `book_id` | 点赞/取消（写，需令牌）。`liked=false` 为取消，其余（含不传）为点赞；`target_type`：1=评论、2=回复、5=短剧评论（短剧该用哪个未取证，调用方自定）；`book_id` 非空才下发。**`series_id` 不生效**（handler 不读，旧文档误记） |
-| POST | `/api/v1/comments/{comment_id}/reply` | `text` `series_id` `reply_to_comment_id` | `reply_to_reply_id` `reply_to_user_id` | 回复（写，需令牌） |
+| POST | `/api/v1/comments/{comment_id}/digg` | — | `liked` `target_type`(1) `book_id` `service_id`(1) | 点赞/取消（写，需令牌）。`liked=false` 为取消，`true`/不传为点赞（其余值本地 400）；`target_type` 只允许 1=评论、2=回复、5=短剧评论（短剧该用哪个未取证）；`book_id` 非空才下发且须数字 id；`service_id` 为评论自带字段、缺省 1（2026-12-20 补齐后实测仍空 body 未生效，host/参数袋待验证）。登录绑定写：须 `--account-write` + 已保存 Cookie。**`series_id` 不生效**（handler 不读，旧文档误记） |
+| POST | `/api/v1/comments/{comment_id}/reply` | `text` `series_id` `reply_to_comment_id` | `reply_to_reply_id` `reply_to_user_id` | 回复剧评（登录绑定写：须 `--account-write` + 已保存 Cookie；id 纯数字、text ≤500 字；未真实验证） |
 | GET | `/api/v1/comments/short-url` | `target` | — | 分享短链解析 |
 
-发弹幕、发剧评、点赞、回复这四条 POST 路由是**设备绑定写路由**：它们以本机的设备身份提交动作，所以即使开了
-`--anonymous-read` 也必须带令牌。
+发弹幕、发剧评、点赞、回复这四条 POST 路由是**登录绑定写路由**（2026-12-20 实测上游无登录态拒绝：
+digg 101030、剧评/弹幕 103006）：须 `--account-write` 显式开启并在管理页保存 Cookie（服务端自动注入，
+调用方不传 Cookie），即使开了 `--anonymous-read` 也必须带令牌；开关关回 403、无已保存 Cookie 本地 400，
+参数超界本地 400 绝不透传，上游只尝试一次（非幂等，不自动重试/换设备重发）。
 
 ## 漫画
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。通常返回 `images: ["/src/img_<sha256>.<ext>", ...]`，fallback 可为远程 URL |
+| GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。优先经 novel DH 路取 picInfos+encrypt_key 解密落地，返回 `images: ["/src/img_<sha256>.<ext>", ...]`；解密路失败才回退 materials 明文远程 URL（2026-12-20 实测主路正文已变 materials 形状、novel 路 picInfos 解密验证通过） |
 | GET | `/api/v1/manga/videos/{pseries_id}` | — | — | 漫剧的剧集目录。返回形状与 `/books/{id}/directory` 相同（`data.item_data_list[]`）；分页参数 `offset`/`count`/`total`/`pseries_type` 上游已不再读取 |
 
 `show_html=1` 时返回 `{content: "<img ...>"}`，不与 `images` 同时返回。
@@ -236,6 +238,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | POST | `/api/v1/account/fanqie/shelf/update` | `cookie` `book_id` `group_name` | **默认关闭、会改账号状态**：书架分组移动，`group_name` 必填（2026-12-19 实测：只带 `group_id` 返回 code=0 但落入未分组；`group_name` 可新建分组，`group_id` 可选同带），已真实验证移组并恢复 |
 | POST | `/api/v1/account/fanqie/progress/update` | `cookie` `book_id` `item_id` `index` | **默认关闭、会改账号状态**：同步阅读进度，时间戳服务端生成（2026-12-19 实测原样报回成功、位置未变）；可选 `read_progress`/`genre_type` 应透传进度行原值（实测 read_progress 为独立整数、genre_type 随书，观测到 0） |
 | POST | `/api/v1/account/fanqie/comments/add` | `cookie` `book_id` `text` `group_type` `data_type` `commit_source` | **默认关闭、会改账号状态**：发表评论。段评形状传 `para_index`+`para_content` 时默认四元组 15/1/0/2（2026-12-19 真实验证）；非段评四元组须调用方显式给出。可选 `item_id`、`comment_type` |
+| POST | `/api/v1/account/fanqie/comments/reply` | `cookie` `book_id` `item_id` `para_index` `para_content` `text` `reply_to_comment_id` `reply_to_user_id` | **默认关闭、会改账号状态**：段评回复，枚举服务端写死 group_type=15/data_type=1/commit_source=8、无 comment_type（配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）；可选 `reply_to_reply_id`（楼中楼）；带枚举字段本地 400 |
 | POST | `/api/v1/account/fanqie/recommend/channels` | `cookie` | **默认关闭、只读**：Cookie 个性化频道表（参数与 channel_tabs handler 一致，仅多 Cookie 头）；可选 `tab_type`；2026-12-19 实测跨条件 Jaccard 0.026 |
 | POST | `/api/v1/account/fanqie/recommend/series-feed` | `cookie` `cell_id` | **默认关闭、只读**：Cookie 个性化短剧 feed（参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 取首页/channels 的 cell）；可选 `tab_type`/`offset`；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
 | POST | `/api/v1/account/fanqie/recommend` | `cookie` | **默认关闭、只读**：Cookie 个性化首页推荐（参数与 homepage handler 一致，仅多 Cookie 头）；可选 `tab_type`/`tab_index`/`offset`（offset 仅 0 有效，session 分页未打通），超界本地拒绝；2026-12-19 多轮对照实测个性化成立（跨条件 id Jaccard 0.00–0.02） |
@@ -256,7 +259,7 @@ history 仍是实验性适配：`last_min_read_timestamp_ms` 虽为必填字段�
 这两个端点默认开启并转发用户自己的账号 Cookie；不需要时用
 `--no-account-routes` 或 `FQ_ACCOUNT_ROUTES=0` 关闭，关闭后返回 `403`。
 
-账号写八条（书架增删/分组、进度、评论、个性化推荐三面）**默认关闭**，须显式
+账号写九条（书架增删/分组、进度、评论/段评回复、个性化推荐三面）**默认关闭**，须显式
 `--account-write` 或 `FQ_ACCOUNT_WRITE=1`（旧名 `--experimental-account-write` /
 `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名）；关时返回 `403`，
 `--no-account-routes` 一并关闭，`--anonymous-read` 绝不放行。网站侧写要求 Cookie 含

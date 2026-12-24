@@ -237,7 +237,10 @@ impl DevicePool {
             .unwrap_or(0);
         let backup = PathBuf::from(format!("{}.corrupt-{stamp}", file.display()));
         match tokio::fs::rename(file, &backup).await {
-            Ok(()) => log::warn!("device pool {reason}, backed up to {}", backup.display()),
+            Ok(()) => log::warn!(
+                "device pool {reason}, backed up to {}",
+                backup.file_name().unwrap_or_default().to_string_lossy()
+            ),
             Err(rename_err) => {
                 log::warn!("device pool {reason}, backup failed: {rename_err}")
             }
@@ -888,7 +891,7 @@ impl DevicePool {
         } else {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
-                log::warn!("saving device pool unencrypted: no pool key provisioned");
+                log::error!("saving device pool unencrypted: no pool key provisioned");
             });
             (json, true)
         };

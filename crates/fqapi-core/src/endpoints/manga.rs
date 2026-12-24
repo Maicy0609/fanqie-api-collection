@@ -1,7 +1,11 @@
 //! The manga endpoint.
 //!
 //! Fetches a manga chapter through the same full/batch API as the content
-//! endpoint, and when the decrypted body carries picInfos + encrypt_key,
+//! endpoint. Since 2026-12-20 the primary body usually arrives as `materials`
+//! (plain web_uri links, no key); in that case the novel DH route is tried
+//! first for picInfos + encrypt_key so images still decrypt and land under
+//! `/src/img_`, and only its failure falls back to the remote web_uri links.
+//! When a decrypted body carries picInfos + encrypt_key,
 //! downloads each image, AES-256-GCM decrypts it, writes it under the runtime
 //! src dir and returns the served URLs (or an HTML page when show_html=1).
 //!
@@ -23,6 +27,7 @@ use crate::endpoints::base::{
     dragon_read_headers, Upstream, UpstreamMode, UpstreamRequestSpec, UA_WINDOWS_BROWSER,
 };
 use crate::endpoints::content::full_item_content;
+use crate::endpoints::dhcontent::fetch_novel_reader_content;
 use crate::endpoints::full;
 use crate::endpoints::util::{default_val, user_agent_headers};
 use crate::endpoints::{Ctx, Params, Server};
@@ -130,6 +135,9 @@ async fn fallback_from_full_chapter(
         }
     }
 
+    if let Some(v) = novel_decrypted_images(ctx, item_id, show_html).await {
+        return Ok(v);
+    }
     let images = extract_manga_material_image_urls(&content);
     if images.is_empty() {
         return Err(ApiError::Internal(
@@ -140,6 +148,44 @@ async fn fallback_from_full_chapter(
         return Ok(json!({ "content": manga_image_html(&images) }));
     }
     Ok(json!({ "images": images }))
+}
+
+/// Decrypted chapter text out of a novel DH response (`data.content`).
+fn novel_content_text(payload: &Value) -> Option<String> {
+    payload
+        .get("data")
+        .and_then(|d| d.get("content"))
+        .and_then(|c| c.as_str())
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+}
+
+/// Scheme ③ (2026-12-20, verified live): the novel DH body still carries
+/// picInfos + encrypt_key, so prefer decrypting and landing `/src/img_`
+/// images; any failure returns None and the caller falls back to the plain
+/// remote web_uri links from `materials`.
+async fn novel_decrypted_images(ctx: &Ctx, item_id: &str, show_html: bool) -> Option<Value> {
+    let payload = match fetch_novel_reader_content(ctx, item_id).await {
+        Ok(v) => v,
+        Err(err) => {
+            log::warn!("manga novel DH route failed, using remote links: {err}");
+            return None;
+        }
+    };
+    let content = novel_content_text(&payload)?;
+    if !content.contains("picInfos") {
+        return None;
+    }
+    let (imgs, html) = parse_and_download(ctx, &content, show_html).await;
+    if imgs.is_empty() {
+        log::warn!("manga novel DH images empty, using remote links");
+        return None;
+    }
+    if show_html {
+        Some(json!({ "content": html }))
+    } else {
+        Some(json!({ "images": imgs }))
+    }
 }
 
 /// Manga.fetchMangaBookID.
@@ -344,7 +390,14 @@ async fn parse_and_download(ctx: &Ctx, content: &str, show_html: bool) -> (Vec<S
         return (Vec::new(), String::new());
     }
 
+    let wanted = pic_infos.len();
     let downloaded = download::download_pictures(ctx, &key_bytes, &pic_infos).await;
+    let got = downloaded.iter().flatten().count();
+    if got < wanted {
+        // Per-image failures used to be skipped silently, down to an
+        // empty images list under a green 200.
+        log::warn!("manga image download partial got={got} want={wanted}");
+    }
 
     let mut urls: Vec<String> = Vec::new();
     let mut html = String::new();
@@ -2995,7 +3048,7 @@ fn handle<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value
         let content = match get_content(ctx, &item_id, params).await {
             Ok(c) => c,
             Err(err) => {
-                log::debug!("manga primary content failed: {err}");
+                log::warn!("manga primary content failed: {err}");
                 // Book-level materials cannot identify this chapter. A failed
                 // chapter fallback must stay an error, never another chapter.
                 return fallback_from_full_chapter(ctx, &item_id, params, show_html).await;
@@ -3005,6 +3058,9 @@ fn handle<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value
         if !content.contains("picInfos") {
             // Some upstream variants return the same `materials` JSON through
             // the primary content route instead of `picInfos`.
+            if let Some(v) = novel_decrypted_images(ctx, &item_id, show_html).await {
+                return Ok(v);
+            }
             let images = extract_manga_material_image_urls(&content);
             if !images.is_empty() {
                 if show_html {
@@ -3016,6 +3072,11 @@ fn handle<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value
         }
 
         let (imgs, html) = parse_and_download(ctx, &content, show_html).await;
+        if imgs.is_empty() {
+            if let Some(v) = novel_decrypted_images(ctx, &item_id, show_html).await {
+                return Ok(v);
+            }
+        }
         if show_html {
             return Ok(json!({ "content": html }));
         }
@@ -3096,6 +3157,18 @@ mod manga_image_fixture {
         let f = &fixture["manga_image"];
         let key = hex::decode(f["key_hex"].as_str().unwrap()).unwrap();
         assert!(decrypt_manga_image(&[0u8; 27], &key).is_err());
+    }
+
+    #[test]
+    fn novel_content_text_reads_data_content_only() {
+        let payload = json!({"data": {"content": "{\"picInfos\":[]}"}});
+        assert_eq!(
+            novel_content_text(&payload).as_deref(),
+            Some("{\"picInfos\":[]}")
+        );
+        assert_eq!(novel_content_text(&json!({"data": {}})), None);
+        assert_eq!(novel_content_text(&json!({"data": {"content": ""}})), None);
+        assert_eq!(novel_content_text(&json!({"content": "x"})), None);
     }
 
     #[test]

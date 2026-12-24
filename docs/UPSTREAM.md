@@ -269,7 +269,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 重新生成 baseline 需要维护者本地的 `11f463a9` 快照。日常验证只依赖仓库内的
 `scripts/upstream-baseline.json` 与 `scripts/check_upstream_blobs.py`，不需要上游检出。
 
-**当前判断标准**：完整门禁通过，81 个登记为 identical 的文件仍与基线一致，偏离、
+**当前判断标准**：完整门禁通过，70 个登记为 identical 的文件仍与基线一致，偏离、
 未搬运与本地独有文件均已分类。`tests/` 已包含本地独有的 gzip 签名输入测试，
 不能再要求整个 `tests/` 与上游逐字节一致。
 
@@ -316,7 +316,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 | 增量 | `src/endpoints/base.rs` | 删除三个常量：`HOST_FQNOVELB`（与 `HOST_FQNOVEL` 同值，唯一使用处改指后者）、`HOST_READING_SNSSDK` 与 `HOST_FANQIENOVEL`（全工作区零使用） | 无（`HOST_FQNOVELB` 的请求 URL 逐字节不变；另两个从未被引用） |
 | 增量 | `src/upstream/mod.rs` | `pub use playback_routes::{door_snapshot, DoorStatus};` —— 模块本身仍是 `pub(crate)`，只把这两项导出到 crate 外 | 无 |
 | 4 | `src/core_log.rs` | `log()` 写完文件后把同一行 `println!` 到 stdout（3 行） | **有**：容器只采集 stdout，否则 `docker logs` 里看不到任何核心诊断 |
-| 增量 | `src/core_log.rs` | stdout 镜像改为终端呈现层：级别颜色（E 红/W 黄/I 青/D 暗，`NO_COLOR`/`TERM=dumb`/非 TTY 自动关，Windows 启用 VT 处理）+ 连续重复行折叠 `[xN]`（10 秒强制汇总）；新增 `color_enabled`/`paint`/`print_terminal`/`flush_terminal` 供 server 横幅与 access 日志共用。`rust.log` 文件副本保持 plain 全量不变 | **有**：终端上重复行不再逐条刷屏、级别带颜色；文件与管道输出形状不变 |
+| 增量 | `src/core_log.rs` | stdout 镜像改为终端呈现层：级别颜色（E 红/W 黄/I 青/D 暗，`NO_COLOR`/`TERM=dumb`/非 TTY 自动关，Windows 启用 VT 处理）+ 连续重复行折叠 `[xN]`（10 秒强制汇总）；新增 `color_enabled`/`paint`/`print_terminal_tagged`/`log_access`/`flush_terminal` 供 server 横幅与 HTTP 日志共用同一终端 sink：core/HTTP 统一 term 风格行形 `[级别] <iso> core:|access: 消息`、来源着色、单锁串行打印防交错乱序；HTTP 另落盘 `access.log`（与 `rust.log` 分开、同轮换，plain 全量无 ANSI 不折叠）。`rust.log` 文件副本保持 plain 全量与 Dart 解析形状不变 | **有**：终端上重复行不再逐条刷屏、级别/来源带颜色、两流同窗交错；访问日志新增落盘文件 |
 | 0 | `Cargo.toml` | 删 `flutter_rust_bridge`、`android_logger`、`[build-dependencies] cc`、`crate-type` 改为 `["rlib"]`；第 8 批恢复 `reqwest` 的 `socks` feature 与 `[target.'cfg(any(windows, target_os = "linux"))'.dependencies] reqwest/blocking`（`network.rs` 需要） | 无 |
 | 0 | 根 `Cargo.toml` | 新增 workspace；`[profile.*]` 从成员清单移到根（Cargo 只认根 profile） | 无 |
 | 增量 | `src/config.rs` | 删掉 `the_shipped_config_json_still_parses`：上游读 APK 资产 `../assets/config/config.json`，而本项目没有随仓库发布的配置文件（`data/` 是运行时目录，被 `.gitignore` 忽略，CI 检出后不存在）。同一份默认配置的解析已由 `an_absent_upstream_section_falls_back_to_the_previous_constants` 覆盖；"首次启动写出的配置仍能解析"移到 `crates/fqapi-server/src/main.rs` 的 `the_seeded_config_parses`，直接解析 `prepare_data_dir` 写出的文件 | 无（守卫从"读一个不存在的文件"改为"解析真正写出的文件"） |
@@ -326,7 +326,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 | 独立维护 | `src/endpoints/comments.rs`、`src/endpoints/router.rs` | 新增段评正文 `paragraph_reviews` handler 与 `paragraphs/{para_id}/comments` 路由：直查 comment/list（group_type=15、comment_source=2、comment_type=1、server_channel=38、para_index=段落 ID，2026-12-13 真实验证 total 与 idea 计数一致）；旧 reviews/short-reviews 计数 map 不变；2026-12-19 comment/list 整面 110001 后新增 ugc idea/comment_list 自动回退（实测 code=0）；书评/剧评同日回退 ugc novel_comment/book（实测 code=0）。契约测试为本地独有 `tests/paragraph_reviews_contract.rs` | **有**：新增段评正文路由 |
 | 独立维护 | `src/endpoints/search.rs` | 新增 `search_predict` handler：上游 `GET /reading/bookapi/search/suggest/v?q=`（2026-12-13 候选试探命中，`predict/v` 均 500、`keyword` 参数名回 100103）；契约测试为本地独有 `tests/search_suggest_contract.rs` | **有**：`search/suggest` 由未实现变为可用 |
 | 独立维护 | `src/endpoints/router.rs` | `match_series` 新增保留段 `batch` → `series_batch`（批量剧集详情，转发官方 `multi_video_detail`）；此前 `series/batch` 被吞成 `series_id=batch` 落单条详情，上游回 100001。路由契约测试为本地独有 `tests/series_batch_contract.rs`（含 mock 上游钉住 POST 路径/body） | **有**：新增 `GET /api/v1/series/batch`；`series/{id}` 及子路由不变 |
-| 独立维护 | `src/dispatch.rs` | 账号写（2026-12-18）：dispatch 新增账号实验路径分发（`account_write::Action::from_path` 命中后转 `account_write::handle`），与既有 account library/history 特殊路径并列；开关关时 handler 回 403。handler 本体为本地独有 `src/endpoints/account_write.rs`，契约测试为本地独有 `tests/account_write_contract.rs` | **有**：新增默认关闭的账号路由（书架增删/分组、进度同步、评论发表、Cookie 个性化推荐三面，共 8 条） |
+| 独立维护 | `src/dispatch.rs` | 账号写（2026-12-18）：dispatch 新增账号实验路径分发（`account_write::Action::from_path` 命中后转 `account_write::handle`），与既有 account library/history 特殊路径并列；开关关时 handler 回 403。handler 本体为本地独有 `src/endpoints/account_write.rs`，契约测试为本地独有 `tests/account_write_contract.rs` | **有**：新增默认关闭的账号路由（书架增删/分组、进度同步、评论发表、Cookie 个性化推荐三面，共 9 条） |
 | 独立维护 | `src/endpoints/mod.rs` | 账号写：`Ctx` 新增 `account_write: AtomicBool` 与 `account_write_pacing_ms: u64` 字段，注册 `account_write` 模块 | 无（字段默认关/1000ms；开关由 fqapi-server 显式打开才生效） |
 | 独立维护 | `src/endpoints/shuqi/tests.rs` | 账号写连带：测试构造 `Ctx` 时补 `account_write` / `account_write_pacing_ms` 字段 | 无（仅测试构造补字段） |
 | 独立维护 | `src/endpoints/video/unsigned_get_cap.rs` | 账号写连带：测试构造 `Ctx` 时补 `account_write` / `account_write_pacing_ms` 字段 | 无（仅测试构造补字段） |
@@ -336,7 +336,13 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 | 独立维护 | `src/upstream/playback_routes.rs`、`src/upstream/mod.rs`、`tests/playback_recovery.rs` | 修负载敏感 flaky（2026-12-19）：播放门时钟新增测试专用确定性模式（每读一次前进 1ms，`use_deterministic_clock_for_tests`，生产永不启用），`reset_state_for_tests` 同步重定基；集成测试 `exclusive()` 显式启用。失败先后顺序保留（后失败时间戳更大），但冷却窗口不再随宿主机真实耗时过期 | 无（生产仍走真实单调时钟；仅测试进程内的门冷却判定改为确定性） |
 
 | 独立维护 | `src/sign/v5.rs`、`src/endpoints/video.rs`、`tests/playback_recovery.rs`、`tests/video_codec_gate.rs` | 短剧播放对齐 Novel Sound core +217（2026-12-19，预编译 core 字符串 diff + 反汇编逐字段实证）：V5 UA `com.phoenix.read/73932`→`74332`（与 query 版本 7.4.3.32/74332 对齐）；model 门 path `/novel/player/video_model/v1/`→`/novel/player/multi_video_model/v1/`，pooled 门 query `resolution`/`dpi` `1312*2848`/`480`→`1920*1080`/`280`（+217 中旧串消失、与 anon 门共用常量，强推断）；model 门请求体由单集形（`video_id`/`content_type: 1004`、`video_platform: 3`、`source: 9`、`from_video_id`）改为 mixed-map 形（`mixed_video_id_map: {"1004": [vid]}`、`video_platform: 1024`，保留 `device_level: 3`，无 `dr_scene`/`disable_video_relate_book`），mock/单测同步；第三轮续查：pooled 门签名全信封化（新增真 x-gorgon/x-argus/x-ladon，aid 8662、argus license、大写 stub、install_id 进 bean field 16），anon argus/ladon 假值换真值，pooled medusa 扩成 anon enhanced 形且 FLAGS 改零（anon 同步），model host 顺序对调 c 先 a 后（`src/upstream/playback_routes.rs` 同步） | **有**：model 两门改走 multi 路径与 mixed-map 请求体且尝试顺序对调，五门签名信封与 medusa 形态变化，V5 请求 UA 版本段变化 |
-| 独立维护 | `src/endpoints/content.rs`、`src/upstream/client.rs`、`src/endpoints/base.rs`、`src/sign/v5.rs` | 章节信封（2026-12-19 实测）：reader/full 与 batch_full 改 aid=8662/7.4.5.32 袋（channel vivo_8662_64）+ x-gorgon/x-helios/x-medusa 全信封（medusa field21=312 与 74532 配对，anonymous_medusa 版本名参数化）；多章 batch 上游 content="Invalid" 透传。画像事实引 superhuluwa/hongguoTV（GPL-3.0）与 POf-L 公开 Issue，代码自写 | **有**：章节正文/batch 上游请求画像与签名头变化 |
+| 独立维护 | `src/endpoints/content.rs`、`src/upstream/client.rs`、`src/endpoints/base.rs`、`src/sign/v5.rs` | 章节信封（2026-12-19 实测）：reader/full 与 batch_full 改 aid=8662/7.4.5.32 袋（channel vivo_8662_64）+ x-gorgon/x-helios/x-medusa 全信封（medusa field21=312 与 74532 配对，anonymous_medusa 版本名参数化）；多章 batch 上游 content="Invalid" 透传；2026-12-20 单章同守卫（出版书哨兵走 full→DH 回退、crypt_status=2 明文直通），digg 补 service_id 缺省 1（实测仍未生效）。画像事实引 superhuluwa/hongguoTV（GPL-3.0）与 POf-L 公开 Issue，代码自写 | **有**：章节正文/batch 上游请求画像与签名头变化 |
+
+| 独立维护 | `src/endpoints/comments.rs`、`src/dispatch.rs`、`src/endpoints/mod.rs`、`src/endpoints/base.rs`、`src/upstream/client.rs`、`tests/playlet_interaction_contract.rs`、`tests/upstream_retry.rs` | 登录绑定写（2026-12-20 实测上游无登录态拒绝剧评/弹幕/回复/digg）：四面随 `--account-write` 门控、注入已保存 Cookie（内部 param，调用方 query 剥离）、参数本地有界、非幂等写 `no_retry` 只尝试一次（瞬时重试与设备替换均跳过）；剧评 score 默认 5（不带/0 实测 103001，5 code=0）。段评回复走本地独有 account_write（15/1/8，2026-12-20 实测 code=0） | **有**：四面默认关、无 Cookie 本地拒绝、超界本地 400、失败不自动重发 |
+| 独立维护 | `src/endpoints/account_library.rs` | Cookie 探测可测性（2026-12-20）：书架采集 origin 对齐 account_write 的 `account_origin_override` 测试接缝（生产不设、仍走真实 origin），使管理页手动粘贴 Cookie 保存后的只读 shelf_list 探测可走 mock 全链测试 | 无（生产 origin 不变） |
+| 独立维护 | `src/endpoints/manga.rs` | 漫画解密优先（2026-12-20 实测：reader/full 主路正文变 materials 明文 web_uri、无 key，novel DH 正文仍带 picInfos+encrypt_key 且 AES-256-GCM 解密真实验证通过）：materials/空下载时先经 novel DH 解密落地 `/src/img_`，失败回退远程直链 | **有**：漫画通常返回本地 `/src/img_` 而非远程 URL，多一次 DH 请求 |
+
+| 独立维护 | `src/core_log.rs`、`src/dispatch.rs`、`src/endpoints/account_write.rs`（local_only）、`src/endpoints/account_library.rs`、`src/endpoints/account_history.rs`、`src/endpoints/comments.rs`、`src/endpoints/content.rs`、`src/endpoints/manga.rs`、`src/endpoints/audio.rs`、`src/endpoints/shuqi/toc.rs`、`src/endpoints/video.rs`、`src/upstream/client.rs`、`src/upstream/http.rs`、`src/upstream/cm.rs`、`src/upstream/playback_trace.rs`、`src/device/register.rs`、`src/device/mod.rs` | core 日志审计全修（2026-12-24，P1+P2）：dispatch 信封嗅探业务码（只打日志不改透传）、账号三路由补失败日志（code:0 包装不变）、400/500 分级与 error 档；http 错误串 `without_url` 去完整 URL/query、register 响应体改信封摘要、`{secret_key}` 占位告警；core_log 消息净化（ESC/CR/LF）、install 失败终端兜底、轮换失败截断兜底、文件/终端同锁同时间戳（Z）、折叠定时 flush、`RUST_LOG` 开 debug；重试/换设备/回退结构化 warn、漫画 debug 升 warn；取流 trace 降 debug 治理 info 量。新增 7 个 deviates（identical 77→70、deviates 30→37） | **有**：日志面变化（业务拒绝/回退/重试可见、trace 默认不再刷屏、错误串不再带 URL）；接口响应语义不变 |
 
 ### 3.4 与上游一致的源文件（逐字节一致）
 
@@ -354,13 +360,13 @@ for p in $(git -C /path/to/fqapp ls-tree -r --name-only 11f463a9 rust/src rust/t
 done
 ```
 
-当前本地 `src/` 有 86 个文件：60 个 identical、22 个 deviates、4 个 local_only。
-`tests/` 有 33 个文件：15 个 identical、4 个 deviates、14 个 local_only；`testdata/` 6 个文件全部
-identical。identical 合计 81 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
+当前本地 `src/` 有 86 个文件：51 个 identical、31 个 deviates、4 个 local_only。
+`tests/` 有 33 个文件：13 个 identical、6 个 deviates、14 个 local_only；`testdata/` 6 个文件全部
+identical。identical 合计 70 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
 not_ported 文件未进入本地 `src/`。
 
 **这份一致性由 CI 强制。** `scripts/upstream-baseline.json` 按 blob 哈希钉住
-`11f463a9` 的 81 个一致文件，并登记 26 个偏离、5 个不搬、18 个本地独有
+`11f463a9` 的 70 个一致文件，并登记 37 个偏离、5 个不搬、18 个本地独有
 （`src/runtime/mod.rs`、`src/endpoints/account_write.rs`、`tests/account_write_contract.rs`、`tests/gzip_signature_input.rs`、`tests/series_batch_contract.rs`、`tests/paragraph_reviews_contract.rs`、`tests/book_series_comments_fallback.rs`、`tests/search_suggest_contract.rs`、`tests/sign_vectors.rs`、`src/endpoints/video/{cache_sweep,cenc_sample_entry}.rs`）；
 `scripts/check_upstream_blobs.py` 只凭工作树复核（不需要网络，也不需要上游检出），
 在 CI 的 `api doc + client` job 里与文档契约检查并列运行。它会在四种情况下失败：
@@ -426,7 +432,7 @@ Phase 0 时 47 个源文件逐字节一致；Phase 2 之后 `server.rs` 与 `dev
 `server.rs` 的既有偏离，第 10 批重打了 `endpoints/video.rs` 的 `apply_cenc_index`。
 当时偏离文件仍是八个；随后 metrics 与技术债清理新增
 `upstream/mod.rs`、`upstream/playback_routes.rs`、`endpoints/base.rs` 三个 deviates，
-当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，当前 identical 81 / deviates 26 / local_only 18。
+当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，漫画解密优先（2026-12-20）新增 `endpoints/manga.rs` 1 个 deviates，Cookie 探测（2026-12-20）新增 `endpoints/account_library.rs` 1 个 deviates，core 日志审计全修（2026-12-24）新增 `device/register.rs`、`endpoints/account_history.rs`、`endpoints/audio.rs`、`endpoints/shuqi/toc.rs`、`upstream/cm.rs`、`upstream/http.rs`、`upstream/playback_trace.rs` 7 个 deviates，当前 identical 70 / deviates 37 / local_only 18。
 ---
 
 ## 4. Phase 0 验证记录
@@ -576,7 +582,7 @@ ok   ?token= does not open API routes
 info /readyz 200 (200 = the device pool registered upstream)
 ```
 
-`docker logs` 的实际输出，确认两条出口都通、且**没有记录 query string**：
+`docker logs` 的实际输出（当时输出，现访问日志另落盘 `access.log`），确认两条出口都通、且**没有记录 query string**：
 
 ```
 [I] 2026-10-25T03:21:43 core: fqapi_core::runtime: core init: port=0 mode=Disabled config=/data/config/config.json

@@ -106,6 +106,8 @@ pub struct UpstreamRequest {
     pub headers: Vec<(String, String)>,
     pub no_sign: bool,
     pub chapter_envelope: bool,
+    /// One attempt only (non-idempotent writes); see endpoint spec.
+    pub no_retry: bool,
     pub pin: Option<PinnedDevice>,
 }
 
@@ -247,7 +249,7 @@ impl UpstreamClient {
             let stub_matches = headers.iter().any(|(name, value)| {
                 name.eq_ignore_ascii_case("x-ss-stub") && value.eq_ignore_ascii_case(&stub)
             });
-            log::info!(
+            log::debug!(
                 "v5 trace request={} purpose={} attempt={} device={} in_flight={} event=send route={} envelope={envelope} body_bytes={} stub_matches={stub_matches}",
                 trace.request_id,
                 trace.purpose,
@@ -310,6 +312,7 @@ impl UpstreamClient {
         body_limit: Option<usize>,
         auth_is_device_failure: bool,
         retry_empty_body: bool,
+        allow_retry: bool,
     ) -> Result<(Vec<u8>, Vec<(String, String)>), ClientError> {
         let mut attempt = 0;
         let mut delay = TRANSIENT_BACKOFF;
@@ -319,7 +322,7 @@ impl UpstreamClient {
                 match self.do_resp(&req, body_limit, auth_is_device_failure).await {
                     Ok((body, _)) if retry_empty_body && body.is_empty() => {
                         if let Some(trace) = super::playback_trace::current() {
-                            log::info!(
+                            log::warn!(
                                 "v5 playback empty response request={} purpose={} attempt={} device={} in_flight={} retryable={}",
                                 trace.request_id,
                                 trace.purpose,
@@ -329,7 +332,7 @@ impl UpstreamClient {
                                 attempt < TRANSIENT_RETRIES,
                             );
                         } else {
-                            log::info!(
+                            log::warn!(
                                 "v5 playback empty response attempt={} retryable={}",
                                 attempt + 1,
                                 attempt < TRANSIENT_RETRIES,
@@ -350,8 +353,15 @@ impl UpstreamClient {
             };
             match result {
                 Err(err @ ClientError::Transient { retry_after, .. })
-                    if attempt < TRANSIENT_RETRIES =>
+                    if allow_retry && attempt < TRANSIENT_RETRIES =>
                 {
+                    // Same-device retry used to be silent on success: a
+                    // main chain held up only by retries was invisible.
+                    log::warn!(
+                        "upstream transient retry attempt={} error={}",
+                        attempt + 1,
+                        crate::core_log::sanitize_log_text(&err.to_string(), 200)
+                    );
                     if !super::budget::retry_pause(retry_after.unwrap_or(delay)).await {
                         return Err(err);
                     }
@@ -394,7 +404,8 @@ impl UpstreamClient {
         let mut last_err: Option<ClientError> = None;
         let mut pin = req.pin.clone();
 
-        for _attempt in 0..self.max_retries {
+        let attempts = if req.no_retry { 1 } else { self.max_retries };
+        for _attempt in 0..attempts {
             let mut next_pin = pin.clone();
             let dev = match &next_pin {
                 Some(p) => match self.pool.get_by_id(&p.device_id).await {
@@ -402,6 +413,7 @@ impl UpstreamClient {
                     Err(_) => {
                         // A pin miss (device rotated out) falls back to the
                         // pool rotation on the next attempt.
+                        log::warn!("upstream device pin miss, falling back to pool rotation");
                         next_pin = None;
                         self.pool
                             .get()
@@ -420,13 +432,23 @@ impl UpstreamClient {
             attempt.url = substitute_device(&req.url, &dev);
             attempt.pin = None;
             if attempt.chapter_envelope {
-                if let Ok((u, h)) = crate::sign::v5::chapter_envelope_url(
+                match crate::sign::v5::chapter_envelope_url(
                     &attempt.url.clone(),
                     attempt.body.as_deref().unwrap_or(&[]),
                     &dev.device_id,
                 ) {
-                    attempt.url = u;
-                    attempt.headers.extend(h);
+                    Ok((u, h)) => {
+                        attempt.url = u;
+                        attempt.headers.extend(h);
+                    }
+                    Err(error) => {
+                        // Downgrading to the legacy bag is a known cause
+                        // of chapter code=110; it must not be silent.
+                        log::warn!(
+                            "chapter envelope downgrade to legacy bag error={}",
+                            crate::core_log::sanitize_log_text(&error, 200)
+                        );
+                    }
                 }
             }
 
@@ -436,6 +458,7 @@ impl UpstreamClient {
                     body_limit,
                     !attempt.no_sign,
                     false,
+                    !attempt.no_retry,
                 )
                 .await
             {
@@ -443,10 +466,18 @@ impl UpstreamClient {
                 Err(err) => {
                     last_err = Some(err.clone());
                     if err.is_device_failed() {
+                        if req.no_retry {
+                            // One attempt only: no device replacement
+                            // (which would register) and no re-post.
+                            return Err(err);
+                        }
                         if super::budget::remaining().is_some_and(|left| left.is_zero()) {
                             return Err(err);
                         }
-                        let _ = self.pool.replace_failed(&dev.device_id).await;
+                        log::warn!("upstream device rejected, rotating device error={err}");
+                        if let Err(error) = self.pool.replace_failed(&dev.device_id).await {
+                            log::warn!("device replace_failed failed: {error}");
+                        }
                         pin = None;
                         if !super::budget::retry_pause(Duration::from_millis(100)).await {
                             return Err(err);
@@ -502,7 +533,7 @@ impl UpstreamClient {
             let request = self.do_resp_with_transient_retry(
                 || {
                     if let Some(trace) = super::playback_trace::current() {
-                        log::info!(
+                        log::debug!(
                             "v5 trace request={} purpose={} attempt={} device={} event=identity cdid_fallback_used={} registration_version_known={}",
                             trace.request_id,
                             trace.purpose,
@@ -521,6 +552,7 @@ impl UpstreamClient {
                         headers: signed.headers,
                         no_sign: true,
                         chapter_envelope: false,
+                        no_retry: false,
                         pin: None,
                     })
                 },
@@ -529,6 +561,7 @@ impl UpstreamClient {
                 // Empty bodies are the caller's business: repeating them on the
                 // same identity is exactly the loop that never recovers.
                 false,
+                true,
             );
             match super::playback_trace::with_device(&dev.device_id, request).await {
                 Ok((data, _)) if data.is_empty() => {
@@ -536,7 +569,7 @@ impl UpstreamClient {
                     // on the same identity is exactly the loop that never
                     // recovers, so the body is handed back with its identity.
                     if let Some(trace) = super::playback_trace::current() {
-                        log::info!(
+                        log::warn!(
                             "v5 playback empty response request={} purpose={} attempt={} device={} in_flight={}",
                             trace.request_id,
                             trace.purpose,
@@ -545,7 +578,7 @@ impl UpstreamClient {
                             trace.in_flight,
                         );
                     } else {
-                        log::info!("v5 playback empty response");
+                        log::warn!("v5 playback empty response");
                     }
                     return Ok((Vec::new(), dev));
                 }
@@ -559,7 +592,10 @@ impl UpstreamClient {
                         if super::budget::remaining().is_some_and(|left| left.is_zero()) {
                             return Err(err);
                         }
-                        let _ = self.pool.replace_failed(&dev.device_id).await;
+                        log::warn!("upstream device rejected, rotating device error={err}");
+                        if let Err(error) = self.pool.replace_failed(&dev.device_id).await {
+                            log::warn!("device replace_failed failed: {error}");
+                        }
                         if !super::budget::retry_pause(Duration::from_millis(100)).await {
                             return Err(err);
                         }
@@ -614,6 +650,7 @@ impl UpstreamClient {
                 headers: signed.headers,
                 no_sign: true,
                 chapter_envelope: false,
+                no_retry: false,
                 pin: None,
             };
             let send = self.do_resp_with_transient_retry(
@@ -621,6 +658,7 @@ impl UpstreamClient {
                 Some(crate::upstream::http::API_BODY_LIMIT_BYTES),
                 true,
                 false,
+                true,
             );
             match super::playback_trace::with_device(&dev.device_id, send).await {
                 Ok((data, _)) => return Ok((data, dev)),
@@ -633,7 +671,10 @@ impl UpstreamClient {
                         if super::budget::remaining().is_some_and(|left| left.is_zero()) {
                             return Err(err);
                         }
-                        let _ = self.pool.replace_failed(&dev.device_id).await;
+                        log::warn!("upstream device rejected, rotating device error={err}");
+                        if let Err(error) = self.pool.replace_failed(&dev.device_id).await {
+                            log::warn!("device replace_failed failed: {error}");
+                        }
                         if !super::budget::retry_pause(Duration::from_millis(100)).await {
                             return Err(err);
                         }
@@ -708,7 +749,7 @@ impl UpstreamClient {
         if !data.is_empty() {
             return Ok((data, device.device_id));
         }
-        log::info!("v5 playback empty response route=anon event=refresh");
+        log::warn!("v5 playback empty response route=anon event=refresh");
         match self
             .playback_identity
             .refresh_after_empty(&device.device_id)
@@ -748,12 +789,14 @@ impl UpstreamClient {
                     headers: signed.headers,
                     no_sign: true,
                     chapter_envelope: false,
+                    no_retry: false,
                     pin: None,
                 })
             },
             Some(crate::upstream::http::API_BODY_LIMIT_BYTES),
             true,
             false,
+            true,
         );
         let (data, _) = super::playback_trace::with_device(&device.device_id, send).await?;
         Ok(data)
@@ -784,6 +827,13 @@ impl UpstreamClient {
 }
 
 pub fn substitute_device(raw_url: &str, dev: &Device) -> String {
+    if raw_url.contains("{secret_key}") {
+        // No current template puts the device secret in a URL. If one
+        // ever does, the substituted value must never reach a log line
+        // or error string; transport errors are URL-stripped at the
+        // source, and this warning makes the new template visible.
+        log::error!("url template substitutes {{secret_key}}; value must stay out of logs");
+    }
     let openudid = match dev.openudid.as_str() {
         "" => dev.device_id.as_str(),
         value => value,

@@ -260,7 +260,7 @@ fn handle_play<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<
         // 网络错误、非 200 响应和截断的 JSON 都属于可能自愈的失败，重试到
         // AUDIO_PLAY_ATTEMPTS 用尽后返回最后一次错误。拿到响应体（哪怕被
         // 上游按设备拒绝）就不再算失败，沿用下面的 code:0 封套。
-        for _ in 0..AUDIO_PLAY_ATTEMPTS {
+        for attempt in 0..AUDIO_PLAY_ATTEMPTS {
             match upstream.raw(&spec).await.and_then(|raw| raw_json(&raw)) {
                 Ok(value) => {
                     v = value;
@@ -268,8 +268,20 @@ fn handle_play<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<
                     if !audio_play_device_rejected(&v) {
                         break;
                     }
+                    log::warn!(
+                        "audio_play attempt={} rejected_at_body_level retrying",
+                        attempt + 1
+                    );
                 }
-                Err(err) if err.is_retryable() => last_err = Some(err),
+                Err(err) if err.is_retryable() => {
+                    log::warn!(
+                        "audio_play attempt={} failed status={} error={} retrying",
+                        attempt + 1,
+                        err.status(),
+                        crate::core_log::sanitize_log_text(err.message(), 200)
+                    );
+                    last_err = Some(err);
+                }
                 Err(err) => return Err(err),
             }
         }

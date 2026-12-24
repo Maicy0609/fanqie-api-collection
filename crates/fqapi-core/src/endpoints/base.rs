@@ -37,6 +37,9 @@ pub struct UpstreamRequestSpec {
     pub headers: Vec<(String, String)>,
     pub pin_device: String,
     pub chapter_envelope: bool,
+    /// Non-idempotent writes: one upstream attempt only. A transient
+    /// retry or device rotation could post the same comment twice.
+    pub no_retry: bool,
 }
 
 impl Default for UpstreamRequestSpec {
@@ -52,6 +55,7 @@ impl Default for UpstreamRequestSpec {
             headers: Vec::new(),
             pin_device: String::new(),
             chapter_envelope: false,
+            no_retry: false,
         }
     }
 }
@@ -87,6 +91,7 @@ impl Upstream {
             headers: spec.headers.clone(),
             no_sign: spec.mode == UpstreamMode::NoSign,
             chapter_envelope: spec.chapter_envelope,
+            no_retry: spec.no_retry,
             pin: if spec.pin_device.is_empty() {
                 None
             } else {
