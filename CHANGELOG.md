@@ -23,6 +23,7 @@
 
 ### Changed
 
+- **管理页 UX 优化**（设计原则参考 nextlevelbuilder/ui-ux-pro-max-skill quick-reference 清单，MIT；实现自写，未引入其代码/脚本）：设计令牌（4/8 间距、统一动效、焦点环）、键盘焦点可见与跳过链接、表单标签/`aria-describedby`/错误 `role="alert"` 与 `aria-invalid`、导航 `aria-current`、状态 `aria-live`、触控目标 ≥44px、统一 SVG 图标（替代杂散 Unicode 字形）、异步按钮禁用 + `aria-busy` 转圈防重复提交、危险操作（删 Cookie/令牌）红色区分、请求耗时图加图例/最高值/读屏摘要（明细仍在表格）、次要文字对比度达 4.5:1、登录卡品牌头。未登录只展示登录卡、dashboard 分区、Cookie 大状态横幅、响应式/安全区保持不变；真服务三档截图冒烟。
 - **剧评/弹幕/剧评回复/digg 改登录绑定写**：2026-12-20 实测上游无登录态拒绝（digg 101030、剧评/弹幕 103006；弹幕带登录态 code=0）。四面统一随 `--account-write` 门控（默认关 403）、自动注入管理页已保存 Cookie（无 Cookie 本地 400）、参数本地有界（id 纯数字 ≤19、text ≤500、score 1..10、offset 有界、枚举白名单）、上游只尝试一次不自动重试/换设备（防重复发表）。剧评 `score` 必填为正、默认 5（不带/0 实测 103001，score=5 真实验证 code=0）；digg 只读核对未生效（user_digg=false），仍未验证成功。
 
 ## [0.6.0] - 2026-12-20

@@ -13,7 +13,7 @@
     --surface-2: #f4f6f9;
     --border: #dde3ea;
     --text: #161b21;
-    --muted: #66707d;
+    --muted: #5b6673;
     --accent: #2563eb;
     --accent-soft: rgba(37, 99, 235, .10);
     --ok: #0b7a5c;
@@ -24,6 +24,13 @@
     --warn-soft: rgba(181, 71, 8, .12);
     --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 4px 16px rgba(16, 24, 40, .05);
     --radius: 14px;
+    /* 设计令牌：4/8 间距节奏与统一动效（参考 ui-ux-pro-max-skill 的
+       quick-reference 清单，MIT，nextlevelbuilder/ui-ux-pro-max-skill；
+       仅取设计原则，实现自写） */
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
+    --motion-fast: 150ms; --motion: 250ms;
+    --ease-out: cubic-bezier(.22, .8, .32, 1);
+    --focus-ring: 0 0 0 3px var(--accent-soft), 0 0 0 1.5px var(--accent);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -45,6 +52,25 @@
     }
   }
   * { box-sizing: border-box; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .skip-link {
+    position: absolute; left: 12px; top: -60px; z-index: 50;
+    background: var(--accent); color: #fff; font-weight: 600;
+    padding: 10px 16px; border-radius: 0 0 10px 10px; text-decoration: none;
+    transition: top var(--motion-fast) var(--ease-out);
+  }
+  .skip-link:focus-visible { top: 0; outline: none; }
+  body.logged-out .skip-link { display: none; }
+  /* 键盘焦点必须可见：按钮/链接/折叠标题统一焦点环 */
+  button:focus-visible, a:focus-visible, summary:focus-visible {
+    outline: none; box-shadow: var(--focus-ring);
+  }
+  input[aria-invalid="true"], textarea[aria-invalid="true"] {
+    border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft);
+  }
   /* hidden 必须压过下面所有 display 布局规则（grid/flex），否则未登录时 dashboard 还露着 */
   [hidden] { display: none !important; }
   /* 未登录：只展示登录卡，侧边栏/顶栏/dashboard 全隐藏 */
@@ -99,6 +125,7 @@
   nav.tabs a {
     position: relative; flex: none; text-decoration: none; color: var(--muted);
     font-size: 14px; font-weight: 600; padding: 8px 14px 10px; border-radius: 8px 8px 0 0;
+    display: inline-flex; align-items: center; min-height: 44px;
     transition: color .2s, background .2s;
   }
   nav.tabs a::after {
@@ -187,7 +214,7 @@
   }
   /* ---------- 控件 ---------- */
   button {
-    font: inherit; font-weight: 600; min-height: 42px; padding: 7px 16px; border-radius: 9px; cursor: pointer;
+    font: inherit; font-weight: 600; min-height: 44px; padding: 7px 16px; border-radius: 9px; cursor: pointer;
     border: 1px solid var(--border); background: var(--surface); color: var(--text);
     white-space: nowrap;
     transition: border-color .18s, background .18s, transform .12s, box-shadow .18s, opacity .18s;
@@ -196,7 +223,18 @@
   button:active:not(:disabled) { transform: translateY(0) scale(.98); }
   button:disabled { opacity: .5; cursor: default; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.link { border: none; background: none; color: var(--accent); padding: 2px 6px; min-height: 0; box-shadow: none; }
+  button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+  button.danger:hover:not(:disabled) { border-color: var(--bad); background: var(--bad-soft); }
+  button.link.danger { border: none; }
+  button[aria-busy="true"] { cursor: progress; }
+  button[aria-busy="true"]::before {
+    content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 7px;
+    vertical-align: -2px; border-radius: 50%;
+    border: 2px solid currentColor; border-top-color: transparent;
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  button.link { border: none; background: none; color: var(--accent); padding: 2px 8px; min-height: 44px; box-shadow: none; }
   button.link:hover:not(:disabled) { transform: none; box-shadow: none; text-decoration: underline; }
   input, textarea {
     font: inherit; padding: 9px 12px; border-radius: 9px; min-width: 0;
@@ -204,7 +242,7 @@
     transition: border-color .18s, box-shadow .18s;
   }
   input:focus, textarea:focus {
-    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+    outline: none; border-color: var(--accent); box-shadow: var(--focus-ring);
   }
   .table-wrap {
     overflow-x: auto; -webkit-overflow-scrolling: touch;
@@ -224,7 +262,7 @@
   .error { color: var(--bad); overflow-wrap: anywhere; }
   .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   details { margin-top: 10px; }
-  details summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px 0; }
+  details summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px 0; min-height: 32px; border-radius: 6px; }
   details .hint { margin-top: 4px; }
   .steps { display: grid; gap: 12px; }
   @media (min-width: 860px) { .steps { grid-template-columns: 1fr 1fr; align-items: start; } }
@@ -238,6 +276,13 @@
   .step p:last-child { margin-bottom: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   #login { max-width: 420px; margin: 48px auto 0; }
+  .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .login-brand .logo { width: 42px; height: 42px; border-radius: 12px; flex: none;
+    background: linear-gradient(135deg, #e23b2e, #f2762e); display: grid; place-items: center;
+    color: #fff; font-size: 21px; font-weight: 700; }
+  .login-brand .name { font-size: 19px; font-weight: 700; line-height: 1.25; }
+  .login-brand .tag { color: var(--muted); font-size: 13px; }
+  #login-form button { flex: none; }
   #login-form { display: flex; gap: 8px; margin-top: 12px; }
   #login-form input { flex: 1; }
   #token-form { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -262,7 +307,7 @@
     nav.tabs a { padding: 8px 11px 10px; }
     h1 { font-size: 16px; }
     h1 .sub { display: none; }
-    .topbar-inner button { min-height: 36px; padding: 5px 12px; }
+    .topbar-inner button { min-height: 44px; padding: 5px 12px; }
   }
 
   /* ---------- Dashboard 布局：侧边栏 + 网格 ---------- */
@@ -271,7 +316,7 @@
   .content { min-width: 0; }
   .metric-icon {
     width: 34px; height: 34px; border-radius: 9px; flex: none;
-    display: grid; place-items: center; font-size: 17px;
+    display: grid; place-items: center;
     background: var(--accent-soft); color: var(--accent);
   }
   .card .row { display: flex; align-items: center; gap: 10px; }
@@ -289,6 +334,14 @@
   .chart .bar:hover { opacity: 1; }
   .chart .bar.warn { background: var(--warn); }
   .chart .bar.bad { background: var(--bad); }
+  .icon { width: 18px; height: 18px; flex: none; }
+  .metric-icon .icon { width: 19px; height: 19px; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 8px;
+    color: var(--muted); font-size: 12px; }
+  .chart-legend .swatch { display: inline-block; width: 10px; height: 10px;
+    border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--accent); }
+  .chart-legend .swatch.warn { background: var(--warn); }
+  .chart-legend .swatch.bad { background: var(--bad); }
   .chart-empty { color: var(--muted); font-size: 12px; align-self: center; margin: 0 auto; padding-bottom: 10px; }
   .usebar { display: inline-block; vertical-align: middle; width: 64px; height: 6px;
     border-radius: 3px; background: var(--border); margin-left: 8px; overflow: hidden; }
@@ -342,18 +395,19 @@
 </style>
 </head>
 <body class="logged-out">
+<a class="skip-link" href="#main">跳到主要内容</a>
 <div class="shell">
 <aside class="sidebar">
   <div class="brand">
     <span class="logo">番</span>
     <span><span class="name">fqapi-server</span><br><span class="tag">番茄 API 管理台</span></span>
   </div>
-  <nav class="tabs" id="side-tabs" hidden>
-    <a href="#sec-overview">▦ 概览</a>
-    <a href="#sec-devices">⬢ 设备池</a>
-    <a href="#sec-tokens">⚿ 令牌</a>
-    <a href="#sec-cookie">◎ 番茄 Cookie</a>
-    <a href="#sec-history">≣ 最近请求</a>
+  <nav class="tabs" id="side-tabs" aria-label="分区" hidden>
+    <a href="#sec-overview"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
+    <a href="#sec-devices"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>设备池</a>
+    <a href="#sec-tokens"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16 7l3 3M13.5 9.5l2.5 2.5"/></svg>令牌</a>
+    <a href="#sec-cookie"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h.01M14.5 8h.01M8.5 14.5h.01M15 15h.01M12 11.5h.01"/></svg>番茄 Cookie</a>
+    <a href="#sec-history"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>最近请求</a>
   </nav>
   <div class="foot">
     <span class="ver" id="side-version">-</span>
@@ -364,12 +418,12 @@
 <div class="topbar">
   <div class="topbar-inner">
     <h1>fqapi-server<span class="sub">管理</span></h1>
-    <span id="status" class="pill">未登录</span>
+    <span id="status" class="pill" role="status" aria-live="polite">未登录</span>
     <span class="spacer"></span>
     <button id="refresh" hidden>刷新</button>
     <button id="logout" hidden>退出</button>
   </div>
-  <nav class="tabs" id="tabs" hidden>
+  <nav class="tabs" id="tabs" aria-label="分区" hidden>
     <a href="#sec-overview">概览</a>
     <a href="#sec-devices">设备池</a>
     <a href="#sec-tokens">令牌</a>
@@ -378,15 +432,21 @@
   </nav>
 </div>
 
-<main>
+<main id="main" tabindex="-1">
   <section class="panel" id="login">
+    <div class="login-brand">
+      <span class="logo" aria-hidden="true">番</span>
+      <span><span class="name">fqapi-server</span><br><span class="tag">番茄 API 管理台</span></span>
+    </div>
     <div class="panel-head"><h2>登录</h2></div>
     <form id="login-form">
-      <input id="token-input" type="password" placeholder="API 令牌" autocomplete="current-password" required>
-      <button class="primary" type="submit">登录</button>
+      <label class="sr-only" for="token-input">API 令牌</label>
+      <input id="token-input" type="password" placeholder="API 令牌" autocomplete="current-password"
+             aria-describedby="login-hint login-error" required>
+      <button class="primary" id="login-submit" type="submit">登录</button>
     </form>
-    <p class="hint">用启动时的令牌登录。</p>
-    <p id="login-error" class="error" hidden></p>
+    <p class="hint" id="login-hint">用启动时的令牌登录。</p>
+    <p id="login-error" class="error" role="alert" hidden></p>
   </section>
 
   <div id="dashboard" hidden>
@@ -394,23 +454,23 @@
       <div class="panel-head"><h2>概览</h2><span class="desc">服务当前状态</span></div>
       <div class="grid">
         <div class="card">
-          <div class="row"><span class="metric-icon">⬢</span><span class="label">设备池</span></div>
+          <div class="row"><span class="metric-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span><span class="label">设备池</span></div>
           <strong id="device-count">-</strong>
           <div class="meter" id="pool-meter"><i></i></div>
           <span class="sub" id="pool-sub">注册设备 / 最少保有</span>
         </div>
         <div class="card">
-          <div class="row"><span class="metric-icon">●</span><span class="label">服务就绪</span></div>
+          <div class="row"><span class="metric-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5.5"/></svg></span><span class="label">服务就绪</span></div>
           <strong id="ready">-</strong>
           <span class="sub" id="ready-sub">/readyz 状态</span>
         </div>
         <div class="card">
-          <div class="row"><span class="metric-icon">▤</span><span class="label">媒体缓存</span></div>
+          <div class="row"><span class="metric-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span><span class="label">媒体缓存</span></div>
           <strong id="cache">-</strong>
           <span class="sub">本地 src 缓存</span>
         </div>
         <div class="card">
-          <div class="row"><span class="metric-icon">⚙</span><span class="label">版本</span></div>
+          <div class="row"><span class="metric-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-8 8-9-8Z"/><path d="M7.5 7.5h.01"/></svg></span><span class="label">版本</span></div>
           <strong id="version">-</strong>
           <span class="sub">fqapi-server</span>
         </div>
@@ -425,7 +485,7 @@
       </div>
       <div class="table-wrap">
         <table class="wide">
-          <thead><tr><th>device_id</th><th>install_id</th><th>最后使用</th><th class="num">次数</th><th>可用</th></tr></thead>
+          <thead><tr><th scope="col">device_id</th><th scope="col">install_id</th><th scope="col">最后使用</th><th scope="col" class="num">次数</th><th scope="col">可用</th></tr></thead>
           <tbody id="devices"></tbody>
         </table>
       </div>
@@ -434,18 +494,19 @@
     <section class="panel" id="sec-tokens">
       <div class="panel-head"><h2>令牌</h2><span class="desc">调用 API 用的 Bearer 令牌</span></div>
       <form id="token-form">
-        <input id="new-token" placeholder="新令牌（至少 8 个字符）" autocomplete="off">
+        <label class="sr-only" for="new-token">新令牌</label>
+        <input id="new-token" placeholder="新令牌（至少 8 个字符）" autocomplete="off" aria-describedby="token-hint">
         <button type="submit">添加</button>
       </form>
       <div class="table-wrap">
         <table class="narrow">
-          <thead><tr><th>令牌</th><th>来源</th><th></th></tr></thead>
+          <thead><tr><th scope="col">令牌</th><th scope="col">来源</th><th scope="col"></th></tr></thead>
           <tbody id="tokens"></tbody>
         </table>
       </div>
       <details>
         <summary>说明</summary>
-        <p class="hint">令牌明文显示（本页已登录）。启动参数的令牌不能删，是误删后的退路。</p>
+        <p class="hint" id="token-hint">令牌明文显示（本页已登录）。启动参数的令牌不能删，是误删后的退路。</p>
       </details>
     </section>
 
@@ -458,7 +519,7 @@
           <div class="small" id="cookie-sub">保存后账号请求自动带上，不用客户端持有。</div>
         </div>
       </div>
-      <p id="cookie-message" class="error" hidden></p>
+      <p id="cookie-message" class="error" role="alert" hidden></p>
       <p id="cookie-notice" class="cookie-notice" role="status" aria-live="polite" hidden></p>
       <div class="steps">
         <div class="step">
@@ -475,10 +536,11 @@
           <h3>方式二 · 手动粘贴</h3>
           <p>无桌面或找不到浏览器时用这个。保存后会只读探测书架，确认登录态是否有效。</p>
           <form id="cookie-form">
-            <textarea id="cookie-input" rows="3" placeholder="粘贴 Cookie 整串" autocomplete="off" spellcheck="false"></textarea>
+            <label class="sr-only" for="cookie-input">Cookie 整串</label>
+            <textarea id="cookie-input" rows="3" placeholder="粘贴 Cookie 整串" autocomplete="off" spellcheck="false" aria-describedby="cookie-error"></textarea>
             <div class="actions">
               <button class="primary" id="cookie-save" type="submit">保存并探测</button>
-              <button id="cookie-remove" type="button">删除已保存</button>
+              <button id="cookie-remove" class="danger" type="button">删除已保存</button>
             </div>
           </form>
           <details>
@@ -495,15 +557,21 @@
         <summary>Cookie 存哪？</summary>
         <p class="hint">只存本机，加密落盘（<code>cookie.enc</code>），页面不回显。账号请求没带 Cookie 时自动用已保存的。</p>
       </details>
-      <p id="cookie-error" class="error" hidden></p>
+      <p id="cookie-error" class="error" role="alert" hidden></p>
     </section>
 
     <section class="panel" id="sec-history">
       <div class="panel-head"><h2>最近请求</h2><span class="desc">只记路径，不记 query · 最多 200 条</span></div>
-      <div class="chart" id="chart" title="最近请求耗时"></div>
+      <p class="chart-legend" aria-hidden="true">
+        <span><span class="swatch"></span>正常</span>
+        <span><span class="swatch warn"></span>4xx</span>
+        <span><span class="swatch bad"></span>5xx</span>
+        <span id="chart-max"></span>
+      </p>
+      <div class="chart" id="chart" role="img" aria-label="最近请求耗时柱状图，明细见下方表格"></div>
       <div class="table-wrap">
         <table class="wide">
-          <thead><tr><th>时间</th><th>请求</th><th>状态</th><th class="num">耗时</th></tr></thead>
+          <thead><tr><th scope="col">时间</th><th scope="col">请求</th><th scope="col">状态</th><th scope="col" class="num">耗时</th></tr></thead>
           <tbody id="history"></tbody>
         </table>
       </div>
@@ -516,6 +584,18 @@
 <script>
   const $ = (id) => document.getElementById(id);
   let timer = null;
+
+  // 异步操作反馈：禁用 + aria-busy + 转圈，完成后恢复（防重复提交）
+  async function busy(button, action) {
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try { return await action(); }
+    finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
 
   function text(tag, value, className) {
     const node = document.createElement(tag);
@@ -578,7 +658,10 @@
     for (const entry of entries) {
       if (entry.isIntersecting) {
         for (const link of tabLinks) {
-          link.classList.toggle("active", link.getAttribute("href") === `#${entry.target.id}`);
+          const current = link.getAttribute("href") === `#${entry.target.id}`;
+          link.classList.toggle("active", current);
+          if (current) link.setAttribute("aria-current", "true");
+          else link.removeAttribute("aria-current");
         }
       }
     }
@@ -587,7 +670,11 @@
     const target = document.querySelector(link.getAttribute("href"));
     if (target) spy.observe(target);
     link.addEventListener("click", () => {
-      for (const other of tabLinks) other.classList.toggle("active", other === link);
+      for (const other of tabLinks) {
+        other.classList.toggle("active", other === link);
+        if (other === link) other.setAttribute("aria-current", "true");
+        else other.removeAttribute("aria-current");
+      }
     });
   }
 
@@ -661,9 +748,10 @@
       row.append(text("td", token.bootstrap ? "启动参数" : "页面添加", "muted"));
       const actions = document.createElement("td");
       if (!token.bootstrap) {
-        const remove = text("button", "删除", "link");
+        const remove = text("button", "删除", "link danger");
         remove.type = "button";
-        remove.addEventListener("click", () => removeToken(token.value));
+        remove.setAttribute("aria-label", "删除这个令牌");
+        remove.addEventListener("click", () => busy(remove, () => removeToken(token.value)));
         actions.append(remove);
       } else {
         actions.append(text("span", "—", "muted"));
@@ -733,8 +821,14 @@
     const recent = (state.history || []).slice(-48);
     if (!recent.length) {
       chart.append(text("span", "还没有请求，调用 API 后这里显示耗时柱状图", "chart-empty"));
+      $("chart-max").textContent = "";
+      chart.setAttribute("aria-label", "最近请求耗时柱状图：还没有请求");
     } else {
       const maxMs = Math.max(1, ...recent.map((e) => e.ms ?? 0));
+      const errors = recent.filter((e) => e.status >= 400).length;
+      $("chart-max").textContent = `最高 ${maxMs} ms`;
+      chart.setAttribute("aria-label",
+        `最近 ${recent.length} 条请求耗时柱状图，最高 ${maxMs} 毫秒，其中 ${errors} 条为 4xx/5xx，明细见下方表格`);
       for (const entry of recent) {
         const bar = document.createElement("div");
         bar.className = "bar" + (entry.status >= 500 ? " bad" : entry.status >= 400 ? " warn" : "");
@@ -790,6 +884,8 @@
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     $("login-error").hidden = true;
+    $("token-input").removeAttribute("aria-invalid");
+    await busy($("login-submit"), async () => {
     const body = new URLSearchParams({ token: $("token-input").value });
     const response = await fetch("/admin/login", {
       method: "POST",
@@ -802,10 +898,13 @@
       try { message = (await response.json()).error || message; } catch (_) {}
       $("login-error").textContent = message;
       $("login-error").hidden = false;
+      $("token-input").setAttribute("aria-invalid", "true");
+      $("token-input").focus();
       return;
     }
     $("token-input").value = "";
-    load();
+    await load();
+    });
   });
 
   $("logout").addEventListener("click", async () => {
@@ -813,20 +912,22 @@
     showLogin("");
   });
 
-  $("refresh").addEventListener("click", load);
+  $("refresh").addEventListener("click", (event) => busy(event.currentTarget, load));
 
-  $("refill").addEventListener("click", async () => {
-    if (await postJson("/admin/api/devices/refill", {})) load();
-  });
+  $("refill").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+    if (await postJson("/admin/api/devices/refill", {})) await load();
+  }));
 
   $("token-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const token = $("new-token").value.trim();
     if (!token) return;
-    if (await postJson("/admin/api/tokens", { token })) {
-      $("new-token").value = "";
-      load();
-    }
+    await busy(event.submitter, async () => {
+      if (await postJson("/admin/api/tokens", { token })) {
+        $("new-token").value = "";
+        await load();
+      }
+    });
   });
 
   $("cookie-form").addEventListener("submit", async (event) => {
@@ -837,6 +938,7 @@
     const notice = $("cookie-notice");
     $("cookie-error").hidden = true;
     saveBtn.disabled = true;
+    saveBtn.setAttribute("aria-busy", "true");
     saveBtn.textContent = "保存并探测中…";
     notice.dataset.busy = "1";
     notice.className = "cookie-notice warn";
@@ -874,25 +976,28 @@
     } finally {
       delete notice.dataset.busy;
       saveBtn.disabled = false;
+      saveBtn.removeAttribute("aria-busy");
       saveBtn.textContent = "保存并探测";
     }
   });
 
-  $("cookie-login").addEventListener("click", async () => {
-    if (await postJson("/admin/api/cookie/login", {})) load();
-  });
+  $("cookie-login").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+    if (await postJson("/admin/api/cookie/login", {})) await load();
+  }));
 
-  $("cookie-capture").addEventListener("click", async () => {
-    if (await postJson("/admin/api/cookie/capture", {})) load();
-  });
+  $("cookie-capture").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+    if (await postJson("/admin/api/cookie/capture", {})) await load();
+  }));
 
-  $("cookie-renew").addEventListener("click", async () => {
-    if (await postJson("/admin/api/cookie/login", { renew: true })) load();
-  });
+  $("cookie-renew").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+    if (await postJson("/admin/api/cookie/login", { renew: true })) await load();
+  }));
 
-  $("cookie-remove").addEventListener("click", async () => {
+  $("cookie-remove").addEventListener("click", (event) => {
     if (!confirm("删除已保存的 Cookie？账号路由将恢复为请求体自带。")) return;
-    if (await postJson("/admin/api/cookie/remove", {})) load();
+    busy(event.currentTarget, async () => {
+      if (await postJson("/admin/api/cookie/remove", {})) await load();
+    });
   });
 
   load();
