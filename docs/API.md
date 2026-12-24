@@ -108,7 +108,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/books/{book_id}/directory/novel` | — | — | 图文目录（另一上游） |
 | GET | `/api/v1/books/{book_id}/directory/fanqie` | — | — | `fanqienovel.com` 的目录 |
 | GET | `/api/v1/books/{book_id}/chapters/summary` | `item_ids` | — | 本章说。**章节 id 走 query 的 `item_ids`，不在路径里** |
-| GET | `/api/v1/books/{book_id}/reviews` | — | `count`(20) `cursor` `sort`(1) `fold_type`(1) `offset` | 书评。comment/list 正常时分页靠 `cursor`；Code=110001 时自动回退 ugc novel_comment/book（2026-12-19 实测 code=0，`data.comment[]` 透传、分页靠 `offset`/`next_offset`） |
+| GET | `/api/v1/books/{book_id}/reviews` | — | `count`(20) `cursor` `sort`(1) `fold_type`(1) `offset` | 书评。comment/list 正常时分页靠 `cursor`；Code=110001 时自动回退 ugc novel_comment/book（2026-12-19 实测 code=0，`data.comment[]` 透传、分页靠 `offset`/`next_offset`）；`group_type=15` 段评形状改走段评 ugc 回退并归一信封（见段评正文行），缺 `item_version` 时保留主错误 |
 | GET | `/api/v1/books/{book_id}/comments` | — | `count` `offset` | 段评聚合（legacy） |
 | GET | `/api/v1/books/{book_id}/related` | — | — | 相关推荐 |
 | GET | `/api/v1/books/{book_id}/tones` | — | — | 音色列表 |
@@ -129,7 +129,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/chapters/{item_id}/reviews` | — | `item_version` `comment_source`(3) | 段评计数 map（idea/list）：按段落 ID 索引的 count/bubble_data，**无正文**。`item_version` 取目录 `item_data_list[i].version` |
 | GET | `/api/v1/chapters/{item_id}/paragraphs/{n}/reviews` | — | `item_version` `comment_source`(3) | 同上计数 map；路径段 `{n}` **不生效**（历史兼容，勿依赖） |
 | GET | `/api/v1/chapters/{item_id}/paragraphs/{n}/short-reviews` | — | 同上 | 与上一行同义（历史兼容） |
-| GET | `/api/v1/chapters/{item_id}/paragraphs/{para_id}/comments` | `book_id` `item_version` | `count`(20) `cursor` `offset`(0) `sort`(1) | **段评正文**。`para_id` 是正文 HTML `<p idx="N">` 的段落 ID（非序号），先用计数 map 看哪段有评论；`item_version` 取目录 `item_data_list[i].version`。分页靠 `cursor`（响应 `common_list_info.cursor`），2026-12-13 真实验证。2026-12-19 起 comment/list 整面 Code=110001 时自动回退 `GET /reading/ugc/idea/comment_list/v/`（分页靠 `offset`，响应形状为 `data.comments[]` 透传，与 comment/list 的 `data.data_list[]` 不同，客户端需兼容两种形状） |
+| GET | `/api/v1/chapters/{item_id}/paragraphs/{para_id}/comments` | `book_id` `item_version` | `count`(20) `cursor` `offset`(0) `sort`(1) | **段评正文**。`para_id` 是正文 HTML `<p idx="N">` 的段落 ID（非序号），先用计数 map 看哪段有评论；`item_version` 取目录 `item_data_list[i].version`。分页靠 `cursor`（响应 `common_list_info.cursor`），2026-12-13 真实验证。2026-12-19 起 comment/list 整面 Code=110001 时自动回退 `GET /reading/ugc/idea/comment_list/v/`（请求配方不变、分页靠 `offset`）；回退响应归一为与主路由一致的信封 `data.data_list[].comment` + `data.common_list_info`（`cursor` 恒空、`offset`/`next_offset` 续页、`total` 仅 legacy 自带时透传、`has_more` 满页判定），评论对象原始字段不丢——**破坏性变更**：旧 `data.comments[]` 形状不再返回。回退也失败时保留主路由错误信封。通用入口 `/books/{book_id}/reviews?group_type=15`（须带 `group_id`=item_id、`para_index`、`item_version`）同样走段评回退，不落书评回退 |
 | GET | `/api/v1/chapters/{item_id}/timeline` | — | `genre`(4) `tone_id`(99) | 听书字幕时间轴。历史实测表明默认 `genre=4, tone_id=99` 可能稳定返回 `1301008 no available speech text`；调用方应显式传 `genre=1` 或 `0` 与有效 `tone_id`，并把 `1301008` 视为“无字幕”而非传输失败 |
 | GET | `/api/v1/chapters/{item_id}/timepoints` | `book_id` | `tone_id` `req_type`(3) | 听书与正文的同步映射：音频毫秒 → 段落/字符偏移。`req_type`：1=TTS、2=真人讲书、3=段落对齐音频（默认，唯一稳定带偏移）、4=段落对齐文本（偏移全零）、5=本地书 TTS；错误码 `101049` 表示该书无 TTS 产品、`101002` 表示无讲书数据，都不是传输失败。`tone_id` 缺省 `0`，真实音色 id 取 `/books/{book_id}/tones` |
 

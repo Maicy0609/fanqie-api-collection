@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **段评回退信封归一化（破坏性）**：comment/list 整面 110001 时段评 ugc 回退此前透传异形 `data.comments[]`、客户端须兼容两种形状；现归一为与主路由一致的 `data.data_list[].comment` + `data.common_list_info`（cursor 恒空、offset/next_offset 续页、total 仅 legacy 自带时透传、评论原始字段不丢），回退也失败时保留主错误信封，`/books/{id}/reviews?group_type=15` 走段评回退不再错落书评回退。行为规格参考 ui70/novel-core `a99b699`（GPL-3.0），独立实现；请求配方保持 2026-12-19 实测版。
+
 ### Fixed
 
 - **related 的 cdid 一直是假值**：`cdid={cdid}` 经参数袋编码后占位符未还原，`substitute_device` 匹配不到，上游一直收到百分号编码的 `%7Bcdid%7D`（签名自洽、不报错）；现 `restore_placeholders` 补齐 `{cdid}`/`{openudid}` 还原（缺口来源 ui70/novel-core `52254d9`，GPL-3.0；实现自写），related 改发池内设备真实 cdid，响应形状不变。新增 util 单测与 related mock 契约测试（identical 70→69、deviates 37→38、local_only 18→19，已登记 UPSTREAM §3.3）。

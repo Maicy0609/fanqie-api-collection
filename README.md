@@ -93,7 +93,7 @@ curl -s -H "Authorization: Bearer $T" \
 ```
 
 业务错误可能 HTTP 200 且 `code != 0`，客户端必须看 body 的 `code`，不能只看状态码；
-段评回退时响应是 `data.comments[]`，与正常 `data.data_list[]` 形状不同，需兼容两种。
+段评回退响应已归一为与正常一致的 `data.data_list[].comment` 信封（分页续页看 `data.common_list_info.next_offset`，回退也失败时保留主错误）。
 
 ### Cookie 获取与保管（账号功能）
 
