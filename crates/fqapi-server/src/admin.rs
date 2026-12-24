@@ -101,6 +101,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/api/cookie/remove", post(remove_cookie))
         .route("/admin/api/cookie/login", post(cookie_login))
         .route("/admin/api/cookie/capture", post(cookie_capture))
+        .route("/admin/api/cookie/probe", post(cookie_probe))
 }
 
 async fn page() -> Response {
@@ -233,7 +234,7 @@ fn cookie_status_json(state: &AppState) -> serde_json::Value {
         .cookie_probe
         .lock()
         .map_or(serde_json::Value::Null, |slot| {
-            slot.clone().unwrap_or(serde_json::Value::Null)
+            slot.result.clone().unwrap_or(serde_json::Value::Null)
         });
     json!({
         "stored": status.stored,
@@ -245,19 +246,71 @@ fn cookie_status_json(state: &AppState) -> serde_json::Value {
     })
 }
 
-fn set_cookie_probe(state: &AppState, probe: serde_json::Value) {
-    if let Ok(mut slot) = state.cookie_probe.lock() {
-        *slot = Some(probe);
+/// Last probe result plus the concurrency discipline around it: a
+/// probe takes up to 15s, and meanwhile the cookie can be replaced
+/// (paste / login capture) or deleted. Every such change bumps
+/// `generation`, so a stale in-flight result is discarded instead of
+/// overwriting the verdict for the cookie now stored (or resurrecting
+/// a result after deletion). `in_flight` is the generation currently
+/// probing, for single-flight on the re-probe endpoint.
+#[derive(Default)]
+pub struct CookieProbeState {
+    result: Option<serde_json::Value>,
+    generation: u64,
+    in_flight: Option<u64>,
+}
+
+impl CookieProbeState {
+    /// Claims the probe slot if free (re-probe endpoint); `None`
+    /// while another probe is running.
+    fn begin_exclusive(&mut self) -> Option<u64> {
+        if self.in_flight.is_some() {
+            return None;
+        }
+        self.in_flight = Some(self.generation);
+        Some(self.generation)
     }
+
+    /// Starts a probe for a just-replaced cookie, superseding any
+    /// in-flight probe of the previous cookie.
+    fn begin_supersede(&mut self) -> u64 {
+        self.generation += 1;
+        self.in_flight = Some(self.generation);
+        self.generation
+    }
+
+    /// Stores the result only if nothing superseded/cleared it while
+    /// probing. Returns whether it was applied.
+    fn finish(&mut self, generation: u64, probe: serde_json::Value) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.result = Some(probe);
+        self.in_flight = None;
+        true
+    }
+
+    fn clear(&mut self) {
+        self.result = None;
+        self.generation += 1;
+        self.in_flight = None;
+    }
+}
+
+fn probe_state(state: &AppState) -> std::sync::MutexGuard<'_, CookieProbeState> {
+    state
+        .cookie_probe
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn clear_cookie_probe(state: &AppState) {
-    if let Ok(mut slot) = state.cookie_probe.lock() {
-        *slot = None;
-    }
+    probe_state(state).clear();
 }
 
-/// Read-only validity probe for a just-saved manual cookie: one
+/// Read-only validity probe for a saved cookie (manual paste, web
+/// login capture/renew/manual capture, or the operator re-probing the
+/// stored cookie): one
 /// `shelf_list` capture through the existing account-library handler
 /// (official shape, pooled device, no retry, cookie only in the POST
 /// body). Saving used to clear the textarea silently, so the operator
@@ -272,7 +325,7 @@ async fn probe_saved_cookie(state: &AppState, cookie: &str) -> serde_json::Value
             "state": "skipped",
             "ok": false,
             "checked_at": checked_at,
-            "message": "Cookie 已保存。账号路由已关闭（--no-account-routes），未探测有效性。",
+            "message": "账号路由已关闭（--no-account-routes），未探测有效性。",
         });
     }
     let body = json!({ "cookie": cookie, "resource": "shelf_list" }).to_string();
@@ -309,7 +362,7 @@ fn probe_unknown(reason: &str) -> serde_json::Value {
     json!({
         "state": "unknown",
         "ok": false,
-        "message": format!("Cookie 已保存，但{reason}，有效性未确认；稍后账号请求失败时请重新粘贴。"),
+        "message": format!("Cookie 已保存，但{reason}，有效性未确认；可点「探测已保存 Cookie」重试。"),
     })
 }
 
@@ -338,7 +391,7 @@ fn interpret_probe(wrapper: &serde_json::Value) -> serde_json::Value {
             "ok": false,
             "upstream_code": code,
             "message": format!(
-                "Cookie 已保存，但探测失败：上游 code={code}{detail}，登录态可能已过期，请重新登录后复制整串再保存。"
+                "Cookie 已保存，但探测失败：上游 code={code}{detail}，登录态可能已过期，请重新网页登录或粘贴完整 Cookie。"
             ),
         });
     }
@@ -383,13 +436,7 @@ async fn cookie_login(State(state): State<AppState>, request: Request) -> Respon
         return json_error(StatusCode::CONFLICT, "已有登录捕获正在进行");
     }
     clear_cookie_probe(&state);
-    let opts = login_options(&state, renew);
-    let store = state.cookie_store.clone();
-    let job = state.cookie_login.clone();
-    tokio::task::spawn_blocking(move || {
-        let result = crate::cdp_login::run_login_job(&opts, Some(&store), Some(&job));
-        job.finish(&result);
-    });
+    spawn_login_with_probe(state.clone(), login_options(&state, renew), false);
     (
         StatusCode::ACCEPTED,
         axum::Json(json!({ "ok": true, "cookie": cookie_status_json(&state) })),
@@ -430,13 +477,7 @@ async fn cookie_capture(State(state): State<AppState>, request: Request) -> Resp
         return json_error(StatusCode::CONFLICT, "已有登录捕获正在进行");
     }
     clear_cookie_probe(&state);
-    let opts = login_options(&state, false);
-    let store = state.cookie_store.clone();
-    let job = state.cookie_login.clone();
-    tokio::task::spawn_blocking(move || {
-        let result = crate::cdp_login::capture_now(&opts, Some(&store), Some(&job));
-        job.finish(&result);
-    });
+    spawn_login_with_probe(state.clone(), login_options(&state, false), true);
     (
         StatusCode::ACCEPTED,
         axum::Json(json!({ "ok": true, "requested": false, "cookie": cookie_status_json(&state) })),
@@ -444,11 +485,107 @@ async fn cookie_capture(State(state): State<AppState>, request: Request) -> Resp
         .into_response()
 }
 
+/// Runs a login capture (web login, silent renew, or manual capture)
+/// and, once the cookie is saved, probes it read-only before marking
+/// the job done - the same explicit 有效/失败/未确认 feedback manual
+/// paste gets, instead of a bare "saved" the operator cannot trust.
+/// The job stays `running` with a probing progress message meanwhile,
+/// so the banner never flashes an unverified success.
+fn spawn_login_with_probe(
+    state: AppState,
+    opts: crate::cdp_login::LoginOptions,
+    capture_only: bool,
+) {
+    tokio::spawn(async move {
+        let store = state.cookie_store.clone();
+        let job = state.cookie_login.clone();
+        let job_for_capture = job.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if capture_only {
+                crate::cdp_login::capture_now(&opts, Some(&store), Some(&job_for_capture))
+            } else {
+                crate::cdp_login::run_login_job(&opts, Some(&store), Some(&job_for_capture))
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err("登录捕获任务异常终止".to_string()));
+        if result.is_ok() {
+            job.set_probing(true);
+            job.progress("已捕获并保存 Cookie，正在只读探测书架确认有效性…".to_string());
+            let generation = probe_state(&state).begin_supersede();
+            let probe = match state.cookie_store.cookie() {
+                Some(cookie) => {
+                    // Spawned so a probe panic cannot strand the job in
+                    // `running` forever; it degrades to `unknown`.
+                    let probe_state_clone = state.clone();
+                    tokio::spawn(
+                        async move { probe_saved_cookie(&probe_state_clone, &cookie).await },
+                    )
+                    .await
+                    .unwrap_or_else(|_| probe_unknown("探测任务异常终止"))
+                }
+                None => json!({
+                    "state": "unknown",
+                    "ok": false,
+                    "message": "捕获完成，但未读到已保存的 Cookie，有效性未确认；可点「探测已保存 Cookie」重试。",
+                }),
+            };
+            probe_state(&state).finish(generation, probe);
+            job.set_probing(false);
+        }
+        job.finish(&result);
+    });
+}
+
+/// Re-probes the already-saved cookie on demand, without re-login or
+/// re-pasting: the operator may just want to confirm the stored login
+/// state (e.g. `cookie.enc` from an earlier session) is still alive.
+async fn cookie_probe(State(state): State<AppState>, request: Request) -> Response {
+    if !session_valid(&state, &request) {
+        return json_error(StatusCode::UNAUTHORIZED, "需要先登录");
+    }
+    if axum::body::to_bytes(request.into_body(), MAX_LOGIN_BODY)
+        .await
+        .is_err()
+    {
+        return json_error(StatusCode::BAD_REQUEST, "请求体过大");
+    }
+    if state.cookie_login.snapshot().state == "running" {
+        return json_error(
+            StatusCode::CONFLICT,
+            "登录捕获/探测正在进行，完成后会显示结果",
+        );
+    }
+    let Some(cookie) = state.cookie_store.cookie() else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "未保存 Cookie，请先网页登录或手动粘贴保存",
+        );
+    };
+    let Some(generation) = probe_state(&state).begin_exclusive() else {
+        return json_error(StatusCode::CONFLICT, "已有 Cookie 探测正在进行");
+    };
+    let probe = probe_saved_cookie(&state, &cookie).await;
+    probe_state(&state).finish(generation, probe.clone());
+    axum::Json(json!({
+        "ok": true,
+        "cookie": cookie_status_json(&state),
+        "probe": probe,
+    }))
+    .into_response()
+}
+
 /// Stores the operator's Fanqie web cookie, encrypted at rest. The value
 /// is never returned; only presence/shape status is.
 async fn save_cookie(State(state): State<AppState>, request: Request) -> Response {
     if !session_valid(&state, &request) {
         return json_error(StatusCode::UNAUTHORIZED, "需要先登录");
+    }
+    if state.cookie_login.snapshot().state == "running" {
+        return json_error(
+            StatusCode::CONFLICT,
+            "登录捕获正在进行，请等它完成后再粘贴保存",
+        );
     }
     let Ok(body) = axum::body::to_bytes(request.into_body(), 16 * 1024).await else {
         return json_error(StatusCode::BAD_REQUEST, "请求体过大");
@@ -462,8 +599,9 @@ async fn save_cookie(State(state): State<AppState>, request: Request) -> Respons
             // Probe before answering: the page must show whether the
             // pasted login state actually works, not just clear the box.
             let stored = state.cookie_store.cookie().unwrap_or_default();
+            let generation = probe_state(&state).begin_supersede();
             let probe = probe_saved_cookie(&state, &stored).await;
-            set_cookie_probe(&state, probe.clone());
+            probe_state(&state).finish(generation, probe.clone());
             axum::Json(json!({
                 "ok": true,
                 "cookie": cookie_status_json(&state),
@@ -478,6 +616,9 @@ async fn save_cookie(State(state): State<AppState>, request: Request) -> Respons
 async fn remove_cookie(State(state): State<AppState>, request: Request) -> Response {
     if !session_valid(&state, &request) {
         return json_error(StatusCode::UNAUTHORIZED, "需要先登录");
+    }
+    if state.cookie_login.snapshot().state == "running" {
+        return json_error(StatusCode::CONFLICT, "登录捕获正在进行，请等它完成后再删除");
     }
     match state.cookie_store.clear() {
         Ok(()) => {
@@ -696,6 +837,24 @@ mod tests {
         }));
         assert_eq!(probe["state"], "unknown");
         assert_eq!(probe["ok"], false);
+    }
+
+    #[test]
+    fn stale_probe_result_is_discarded_after_supersede_or_clear() {
+        let mut slot = CookieProbeState::default();
+        let old = slot.begin_exclusive().expect("free slot");
+        assert!(slot.begin_exclusive().is_none(), "single-flight");
+        let new = slot.begin_supersede();
+        assert!(!slot.finish(old, json!({ "state": "failed" })));
+        assert!(slot.result.is_none());
+        assert!(slot.finish(new, json!({ "state": "ok" })));
+        assert_eq!(slot.result.as_ref().expect("result")["state"], "ok");
+
+        let gen = slot.begin_exclusive().expect("free again");
+        slot.clear();
+        assert!(!slot.finish(gen, json!({ "state": "ok" })));
+        assert!(slot.result.is_none(), "no resurrection after delete");
+        assert!(slot.begin_exclusive().is_some());
     }
 
     #[test]

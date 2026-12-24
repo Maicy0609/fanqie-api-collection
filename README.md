@@ -109,14 +109,17 @@ curl -s -H "Authorization: Bearer $T" \
   （`POST /admin/api/cookie/login`），后端用本机 Chrome/Edge 以独立 profile
   （`<data-dir>/browser-profile`）打开作家登录页
   `fanqienovel.com/main/writer/login`，你正常登录，后端经
-  CDP 检测到登录态后自动加密保存并关闭窗口；启动等待与登录等待分开计时，
+  CDP 检测到登录态后自动加密保存并关闭窗口，保存后立即只读探测书架
+  （`shelf_list`）确认登录态有效，管理页横幅明确显示有效/失败/未确认；启动等待与登录等待分开计时，
   超时不会关掉你正在用的窗口，再次点「网页登录」会复用该窗口继续检测，
   不用开 DevTools 复制；后端每 2 秒轮询登录窗口的 fanqienovel.com Cookie，
   登录后若没自动保存，点「已登录，获取 Cookie」
   （`POST /admin/api/cookie/capture`）让后端立即检查该窗口；若已关掉窗口，
   后端会无头重开同一 profile 恢复已持久化的登录 Cookie。进度在管理页状态与 `/admin/api/state` 的
   `cookie.login`。profile 会保留，Cookie 快过期时点「静默续期」无头重开
-  同一 profile 刷新；登录态失效则重新网页登录。找不到浏览器时用 `FQ_BROWSER`
+  同一 profile 刷新，续期与「已登录，获取 Cookie」保存后同样自动探测；
+  登录态失效则重新网页登录。已保存的 Cookie 也可随时点「探测已保存 Cookie」
+  （`POST /admin/api/cookie/probe`）复验，不用重新登录或粘贴。找不到浏览器时用 `FQ_BROWSER`
   指定路径。无管理页场景也保留子命令 `fqapi-server login [--renew]`。
 - **无桌面 Linux 兜底**：网页登录需要图形桌面（Windows/macOS 直接可用；
   Linux 需 `DISPLAY`/`WAYLAND_DISPLAY`，无桌面时接口干净报错并引导兜底，

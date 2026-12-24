@@ -521,16 +521,20 @@
       </div>
       <p id="cookie-message" class="error" role="alert" hidden></p>
       <p id="cookie-notice" class="cookie-notice" role="status" aria-live="polite" hidden></p>
+      <div class="actions">
+        <button id="cookie-probe-saved" type="button" disabled>探测已保存 Cookie</button>
+      </div>
+      <p class="hint">不用重新登录或粘贴，只读探测书架确认已保存的登录态是否还有效。</p>
       <div class="steps">
         <div class="step">
           <h3>方式一 · 网页登录（推荐）</h3>
-          <p>在本机浏览器打开番茄登录页，登录后自动保存。</p>
+          <p>在本机浏览器打开番茄登录页，登录后自动保存并只读探测书架确认有效性。</p>
           <div class="actions">
             <button class="primary" id="cookie-login" type="button">网页登录</button>
             <button id="cookie-capture" type="button">已登录，获取 Cookie</button>
             <button id="cookie-renew" type="button">静默续期</button>
           </div>
-          <p class="hint">登录后没自动保存时，点「已登录，获取 Cookie」让后端立即检查。</p>
+          <p class="hint">登录后没自动保存时，点「已登录，获取 Cookie」让后端立即检查；静默续期与手动获取保存后同样自动探测。</p>
         </div>
         <div class="step">
           <h3>方式二 · 手动粘贴</h3>
@@ -769,9 +773,14 @@
     const probe = cookie.probe || null;
     $("cookie-login").disabled = login.state === "running";
     $("cookie-renew").disabled = login.state === "running";
+    $("cookie-probe-saved").disabled =
+      !cookie.stored || login.state === "running" || !!$("cookie-probe-saved").dataset.probing;
     cookieMessage.hidden = true;
     const notice = $("cookie-notice");
-    if (probe && probe.message && login.state !== "running") {
+    if (notice.dataset.busy) {
+      // A probe/save is in flight: keep its progress text instead of
+      // letting the 5s poll repaint the previous result over it.
+    } else if (probe && probe.message && login.state !== "running") {
       notice.textContent = probe.message;
       notice.className = "cookie-notice " +
         (probe.state === "ok" ? "ok" : probe.state === "failed" ? "bad" : "warn");
@@ -793,7 +802,7 @@
     } else if (cookie.stored && probe && probe.state === "failed") {
       banner.className = "cookie-banner bad";
       cookieStatus.textContent = "已保存 · 探测失败";
-      cookieSub.textContent = "登录态可能已过期，请重新登录后复制整串再保存。";
+      cookieSub.textContent = "登录态可能已过期，请重新网页登录或粘贴完整 Cookie。";
     } else if (cookie.stored && probe && (probe.state === "unknown" || probe.state === "skipped")) {
       banner.className = "cookie-banner warn";
       cookieStatus.textContent = "已保存 · 有效性未确认";
@@ -981,17 +990,47 @@
     }
   });
 
-  $("cookie-login").addEventListener("click", (event) => busy(event.currentTarget, async () => {
-    if (await postJson("/admin/api/cookie/login", {})) await load();
-  }));
+  $("cookie-login").addEventListener("click", async (event) => {
+    await busy(event.currentTarget, async () => {
+      if (await postJson("/admin/api/cookie/login", {})) await load();
+    });
+    await load();
+  });
 
   $("cookie-capture").addEventListener("click", (event) => busy(event.currentTarget, async () => {
     if (await postJson("/admin/api/cookie/capture", {})) await load();
   }));
 
-  $("cookie-renew").addEventListener("click", (event) => busy(event.currentTarget, async () => {
-    if (await postJson("/admin/api/cookie/login", { renew: true })) await load();
-  }));
+  $("cookie-renew").addEventListener("click", async (event) => {
+    await busy(event.currentTarget, async () => {
+      if (await postJson("/admin/api/cookie/login", { renew: true })) await load();
+    });
+    await load();
+  });
+
+  $("cookie-probe-saved").addEventListener("click", async (event) => {
+    // Not busy(): its finally re-enables unconditionally, but this
+    // button must stay disabled when nothing is stored / a capture is
+    // running - load() re-renders the correct disabled state.
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const notice = $("cookie-notice");
+    button.disabled = true;
+    button.dataset.probing = "1";
+    button.setAttribute("aria-busy", "true");
+    notice.dataset.busy = "1";
+    notice.className = "cookie-notice warn";
+    notice.textContent = "正在只读探测书架，确认已保存 Cookie 是否有效…";
+    notice.hidden = false;
+    try {
+      await postJson("/admin/api/cookie/probe", {});
+    } finally {
+      delete notice.dataset.busy;
+      delete button.dataset.probing;
+      button.removeAttribute("aria-busy");
+      await load();
+    }
+  });
 
   $("cookie-remove").addEventListener("click", (event) => {
     if (!confirm("删除已保存的 Cookie？账号路由将恢复为请求体自带。")) return;

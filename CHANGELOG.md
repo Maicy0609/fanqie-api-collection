@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- **网页登录保存后也探测 Cookie**：网页登录捕获、静默续期、「已登录，获取 Cookie」保存后此前只显示已保存、有效性未知；现与手动粘贴一致，保存后立即只读探测书架（`shelf_list`，单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），探测完成前登录状态保持 running 并显示「正在只读探测」，管理页横幅 + 提示条显示有效（书架 N 本）/失败（上游 code）/未确认，结果经 `cookie.probe` 持久展示。另新增「探测已保存 Cookie」按钮（`POST /admin/api/cookie/probe`，需管理页登录、未保存 400、捕获进行中 409）：不用重新登录或粘贴即可复验已保存的 `cookie.enc` 登录态。
 - **手动粘贴 Cookie 保存后探测有效性**：此前保存只清空文本框、无任何提示，过期 Cookie 要等账号请求失败才发现。现保存后后端立即只读探测书架（`shelf_list`，官方形状、单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），管理页大横幅 + 提示条明确显示「Cookie 有效（书架 N 本）/ 探测失败（上游 code）/ 有效性未确认」，结果经 `/admin/api/state` 的 `cookie.probe` 持久展示、刷新不丢；探测失败/未确认保留文本框可修正重试，保存被拒（缺 session 等）就地显示原因。Cookie 无论探测结果都已加密保存，网络故障不丢粘贴。`account_library` origin 对齐 `account_origin_override` 测试接缝（identical 78→77、deviates 29→30，已登记 UPSTREAM §3.3）。
 
 - **出版书单章哨兵**：主链对出版书回 `content="Invalid"`+`crypt_status=2`（2026-12-20《活着》实测）此前直送解密报 `base64: Invalid padding` 500；现单章与 batch 同守卫走 full→DH 回退，`crypt_status=2` 明文直通，回退全失败报语义错误。出版书全文仍未验证（DH 只回预览）。

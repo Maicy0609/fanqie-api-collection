@@ -151,6 +151,10 @@ pub struct LoginJob {
     /// a capture is running: poll immediately and accept a session
     /// cookie even if the CSRF cookie has not appeared yet.
     capture_requested: AtomicBool,
+    /// Capture finished, post-save probe running: a manual capture
+    /// request now has nothing to poll and must not overwrite the
+    /// probing progress message.
+    probing: AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -185,6 +189,7 @@ impl LoginJob {
         }
         *phase = LoginPhase::Running(None);
         self.capture_requested.store(false, Ordering::SeqCst);
+        self.probing.store(false, Ordering::SeqCst);
         true
     }
 
@@ -199,7 +204,7 @@ impl LoginJob {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
             LoginPhase::Running(_)
         );
-        if running {
+        if running && !self.probing.load(Ordering::SeqCst) {
             self.capture_requested.store(true, Ordering::SeqCst);
             self.progress(
                 "收到手动获取请求，正在检查登录窗口的 fanqienovel.com Cookie…".to_string(),
@@ -210,6 +215,10 @@ impl LoginJob {
 
     fn take_capture_request(&self) -> bool {
         self.capture_requested.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn set_probing(&self, probing: bool) {
+        self.probing.store(probing, Ordering::SeqCst);
     }
 
     pub fn progress(&self, message: String) {

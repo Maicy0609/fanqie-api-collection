@@ -68,10 +68,11 @@ pub struct AppState {
     pub data_dir: std::path::PathBuf,
     /// Single-flight progress of that capture, shown in admin state.
     pub cookie_login: Arc<crate::cdp_login::LoginJob>,
-    /// Last manual-paste validity probe result (JSON), shown in admin
-    /// state so the operator sees success/failure instead of a silently
-    /// cleared textarea. Never carries the cookie value.
-    pub cookie_probe: Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    /// Last cookie validity probe result (manual paste, web login,
+    /// or re-probe of the stored cookie), shown in admin state so the
+    /// operator sees success/failure explicitly. Never carries the
+    /// cookie value.
+    pub cookie_probe: Arc<std::sync::Mutex<crate::admin::CookieProbeState>>,
 }
 
 impl AppState {
@@ -96,7 +97,9 @@ impl AppState {
             cookie_store: Arc::new(crate::cookie_store::CookieStore::load(&cfg.data_dir)),
             data_dir: cfg.data_dir.clone(),
             cookie_login: crate::cdp_login::LoginJob::new(),
-            cookie_probe: Arc::new(std::sync::Mutex::new(None)),
+            cookie_probe: Arc::new(std::sync::Mutex::new(
+                crate::admin::CookieProbeState::default(),
+            )),
         }
     }
 }

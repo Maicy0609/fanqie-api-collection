@@ -1230,3 +1230,74 @@ async fn manual_cookie_save_skips_probe_when_account_routes_off() {
     let body = json_body(response).await;
     assert_eq!(body["probe"]["state"], "skipped", "body: {body}");
 }
+
+#[tokio::test]
+async fn probe_saved_cookie_endpoint_reprobes_without_repasting() {
+    // The operator can re-probe the stored cookie (e.g. cookie.enc
+    // from an earlier session) without re-login or re-pasting.
+    let _ = fqapi_core::device::pool_crypto::provision_pool_key(vec![0x42; 32]);
+    let h = start("secret", false, 5).await;
+
+    // Unauthenticated: refused before anything is probed.
+    let response = client()
+        .post(h.url("/admin/api/cookie/probe"))
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await
+        .expect("probe unauthenticated");
+    assert_eq!(response.status(), 401);
+
+    let session = login(&h, "secret").await;
+
+    // Nothing stored yet: explicit 400, no upstream probe.
+    let response = json_body_request(&client(), h.url("/admin/api/cookie/probe"), &session, "{}")
+        .send()
+        .await
+        .expect("probe with nothing stored");
+    assert_eq!(response.status(), 400);
+
+    // Save a good cookie, then re-probe the stored one.
+    let response = json_body_request(
+        &client(),
+        h.url("/admin/api/cookie"),
+        &session,
+        r#"{"cookie":"sessionid=good; passport_csrf_token=<redacted>"}"#,
+    )
+    .send()
+    .await
+    .expect("save good cookie");
+    assert_eq!(response.status(), 200);
+
+    let response = json_body_request(&client(), h.url("/admin/api/cookie/probe"), &session, "{}")
+        .send()
+        .await
+        .expect("re-probe stored cookie");
+    assert_eq!(response.status(), 200);
+    let body = json_body(response).await;
+    assert_eq!(body["probe"]["state"], "ok", "body: {body}");
+    assert_eq!(body["probe"]["shelf_count"], 2);
+    assert_eq!(body["cookie"]["probe"]["state"], "ok");
+
+    // An expired stored cookie re-probes as failed, still stored.
+    let response = json_body_request(
+        &client(),
+        h.url("/admin/api/cookie"),
+        &session,
+        r#"{"cookie":"sessionid=bad; passport_csrf_token=<redacted>"}"#,
+    )
+    .send()
+    .await
+    .expect("save bad cookie");
+    assert_eq!(response.status(), 200);
+
+    let response = json_body_request(&client(), h.url("/admin/api/cookie/probe"), &session, "{}")
+        .send()
+        .await
+        .expect("re-probe expired cookie");
+    assert_eq!(response.status(), 200);
+    let body = json_body(response).await;
+    assert_eq!(body["probe"]["state"], "failed", "body: {body}");
+    assert_eq!(body["probe"]["upstream_code"], 103006);
+    assert_eq!(body["cookie"]["stored"], true);
+}
