@@ -152,6 +152,12 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/series/{series_id}/share` | — | `album_id` `current_chapter_id` `first_chapter_id` `share_timestamp` `entrance` `video_type` | 分享（share_type=7）。可选参数仅在传了非空值时下发上游；缺省不带剧集上下文 |
 
 `variants[]` 是服务端排序后的清晰度列表，空数组表示单流（客户端应隐藏清晰度入口）。
+每档固定字段为 `name` / `width` / `height` / `quality_height`（短边）/ `url` /
+`key_hex`；另有三个**可选**字段，上游没给或给的值不可用时整字段省略（不是 `null`），
+旧客户端忽略即可：`backup_urls[]` 是与 `url` 同档的备用直链（仅 https、无 userinfo、
+与 `url` 解析后不等价，原始签名串原样转发，CDN 故障时按序回退）、`bitrate_bps`
+是该档码率（bps）、`size_bytes` 是该档文件大小（字节），后两者只认完整正整数，
+`1.6Mbps` 这类人读串不解析、不下发。
 默认编码门会拒绝 `bytevc2`；只有调用方传 `transcode=1` 声明自带转码器时，列表和
 选中源才可能包含 `bytevc2`。除 `mode=stream` 外的 `mode` 值都按默认缓存路径处理。
 
