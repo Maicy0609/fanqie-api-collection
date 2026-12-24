@@ -197,18 +197,23 @@ async fn log_access(
     state
         .metrics
         .record(response.status().as_u16(), millis.saturating_mul(1000));
-    // Terminal presentation only: level by status class (5xx error, 4xx
-    // warning), status coloured, and consecutive identical requests folded
-    // into `[xN]` - the admin page polling its own state every few seconds
-    // otherwise buries real traffic. Identity excludes timestamp/duration.
+    // Both exits through the core log sink: `access.log` gets every
+    // request complete and plain, the terminal shares one window with
+    // core logs (`[level] <iso> access: ...`, level by status class -
+    // 5xx error, 4xx warning - status coloured, consecutive identical
+    // requests folded into `[xN]` so admin polling does not bury real
+    // traffic). Identity excludes timestamp/duration; the query string
+    // is never logged (media URLs carry the token).
     let status = response.status().as_u16();
-    let line = format!(
-        "[{}] {} access: {method} {path} {} {millis}ms",
+    fqapi_core::core_log::log_access(
         crate::term::access_level(status),
-        iso_utc_now(),
-        crate::term::paint_status(status)
+        &format!("access {method} {path} {status}"),
+        &format!("{method} {path} {status} {millis}ms"),
+        &format!(
+            "{method} {path} {} {millis}ms",
+            crate::term::paint_status(status)
+        ),
     );
-    fqapi_core::core_log::print_terminal(&format!("access {method} {path} {status}"), &line);
     if !path.starts_with("/admin") && path != "/favicon.ico" {
         state
             .history
@@ -243,10 +248,6 @@ fn inject_stored_cookie(state: &AppState, path: &str, body: Vec<u8>) -> Vec<u8> 
     }
     obj.insert("cookie".to_string(), serde_json::Value::String(stored));
     serde_json::to_vec(&value).unwrap_or(body)
-}
-
-fn iso_utc_now() -> String {
-    fqapi_core::timeutil::format_unix(fqapi_core::timeutil::now_secs()).replacen(' ', "T", 1)
 }
 
 /// The cached-media namespace, served by `fqapi_core::static_files`.

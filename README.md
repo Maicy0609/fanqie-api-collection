@@ -147,8 +147,8 @@ data/
 ├─ cookie.enc               # 保存的番茄 Cookie（pool key 加密；未保存时不存在）
 ├─ browser-profile/         # 网页登录的专用浏览器 profile（保留供 --renew 静默续期）
 ├─ src/                     # 媒体缓存及 .cachefmt-v2* 迁移标记
-├─ rust.log                 # 核心日志，1 MiB 轮转
-└─ rust.log.1               # 上一份核心日志（轮转后出现）
+├─ rust.log / rust.log.1    # 核心日志，1 MiB 轮转、1 份备份
+└─ access.log / access.log.1 # HTTP 访问日志，同轮转策略
 ```
 
 **`pool.key` 与加密的 `device_pool.json` 必须成对备份**。池已加密但完全没有可用密钥时，
@@ -323,23 +323,26 @@ scripts/smoke.sh fanqie-api-collection:local
 
 ## 日志
 
-两个出口，同一行格式：
+日志两个出口、同一 term 风格行形 `[级别] <iso> core:|access: 消息`：
 
 | 出口 | 内容 |
 |---|---|
-| stdout | 核心日志 + 访问日志，容器直接 `docker logs` 看 |
+| stdout | 核心日志 + 访问日志同一终端窗口交错，容器直接 `docker logs` 看 |
 | `<data-dir>/rust.log` | 只有核心日志，1 MiB 轮转、1 份备份 |
+| `<data-dir>/access.log` | 只有 HTTP 访问日志，同轮转策略 |
 
-访问日志通常一行一请求：`[I] <iso> access: GET /api/v1/search 200 42ms`（4xx 记
-`[W]`、5xx 记 `[E]`）；CORS preflight 等由外层中间件直接处理的请求可能不进入该日志。
-终端（TTY）上日志带级别颜色（错误红、警告黄、信息青、状态码按类着色），连续相同的
-行折叠为首行加 `[xN]` 汇总（管理页轮询不再刷屏）；`NO_COLOR` 或非 TTY（管道、
-`docker logs`）自动纯文本。终端/日志输出为英文（管理页中文保留），内嵌消息里的中文
-在终端副本转义为 `\u{XXXX}`，无 CJK 字体/旧代码页终端不乱码。`rust.log` 文件副本
-始终 plain、不折叠、保留完整 UTF-8。启动时打印产品化
-横幅（监听地址、管理页、数据目录与安全开关，风险项黄字提示）。耗时包含排队、读请求体、
-dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS 处理。它**故意不写文件**，
-也**不记录 query string**，因为媒体 URL 里带令牌。
+core 行如 `[W] <iso> core: fqapi_core::upstream: …`，访问日志通常一行一请求
+`[I] <iso> access: GET /api/v1/search 200 42ms`（4xx 记 `[W]`、5xx 记 `[E]`）；
+CORS preflight 等由外层中间件直接处理的请求可能不进入该日志。终端单锁串行交错
+（不撕行、不乱序），TTY 上带级别与来源颜色（错误红、警告黄、信息青、`core:` 青、
+`access:` 品红、状态码按类着色），连续相同的行折叠为首行加 `[xN]` 汇总（管理页
+轮询不再刷屏）；`NO_COLOR` 或非 TTY（管道、`docker logs`）自动纯文本。落盘副本
+（`rust.log`/`access.log`）始终 plain 全量：无 ANSI、不折叠、每条完整写、保留完整
+UTF-8。终端/日志输出为英文（管理页中文保留），内嵌消息里的中文在终端副本转义为
+`\u{XXXX}`，无 CJK 字体/旧代码页终端不乱码。启动时打印产品化横幅（监听地址、
+管理页、数据目录与安全开关，风险项黄字提示）。访问耗时包含排队、读请求体、
+dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS 处理。访问日志
+**不记录 query string**，因为媒体 URL 里带令牌。
 
 ## 目录
 

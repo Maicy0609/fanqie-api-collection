@@ -19,6 +19,7 @@
 | `<data-dir>/config/filter.json` | 首次启动种子化的过滤器配置 | 自定义过则建议是 |
 | `<data-dir>/src/` | 媒体缓存：CENC 密文、clear 视频、解密漫画图、sidecar 与迁移标记 | 否（可重新下载） |
 | `<data-dir>/rust.log` / `rust.log.1` | 核心日志及上一份轮转日志 | 否 |
+| `<data-dir>/access.log` / `access.log.1` | HTTP 访问日志及上一份轮转日志（不含 query string） | 否 |
 
 启动参数 token（`--token` / `FQ_API_TOKENS`）不在数据目录里，必须单独记录；
 管理页添加的运行时 token 在 `tokens.json`，该文件本身就是凭据存储（见 §5）。
@@ -145,7 +146,7 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
 
 当前可用：
 
-- **访问日志**：通常每个请求一行（4xx=`[W]`、5xx=`[E]`），含被拒的 401/413；CORS preflight 等外层请求可能不记录。TTY 上带颜色且连续相同行折叠为 `[xN]`，`NO_COLOR`/非 TTY 纯文本；`rust.log` 始终 plain 全量。
+- **日志（core + HTTP 同一终端窗口、分开落盘）**：统一 term 风格行形 `[级别] <iso> core:|access: 消息`，终端单锁串行交错（不撕行、不乱序），core 行带模块路径、HTTP 行通常每个请求一行（4xx=`[W]`、5xx=`[E]`，含被拒的 401/413；CORS preflight 等外层请求可能不记录，不记 query string）。TTY 上级别/来源带颜色且连续相同行折叠为 `[xN]`，`NO_COLOR`/`TERM=dumb`/非 TTY 纯文本；落盘 `rust.log`（core）与 `access.log`（HTTP）分开、同一轮换策略（1 MiB、1 份备份），始终 plain 全量、无 ANSI、不折叠。
   耗时包含排队、读请求体、dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS。
 - **`rust.log`**：核心侧日志，含注册、退役与播放门打点；上游错误分类是否出现取决于
   具体 handler/客户端日志路径，不能当成完整分类账。

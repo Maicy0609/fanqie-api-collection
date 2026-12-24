@@ -316,7 +316,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 | 增量 | `src/endpoints/base.rs` | 删除三个常量：`HOST_FQNOVELB`（与 `HOST_FQNOVEL` 同值，唯一使用处改指后者）、`HOST_READING_SNSSDK` 与 `HOST_FANQIENOVEL`（全工作区零使用） | 无（`HOST_FQNOVELB` 的请求 URL 逐字节不变；另两个从未被引用） |
 | 增量 | `src/upstream/mod.rs` | `pub use playback_routes::{door_snapshot, DoorStatus};` —— 模块本身仍是 `pub(crate)`，只把这两项导出到 crate 外 | 无 |
 | 4 | `src/core_log.rs` | `log()` 写完文件后把同一行 `println!` 到 stdout（3 行） | **有**：容器只采集 stdout，否则 `docker logs` 里看不到任何核心诊断 |
-| 增量 | `src/core_log.rs` | stdout 镜像改为终端呈现层：级别颜色（E 红/W 黄/I 青/D 暗，`NO_COLOR`/`TERM=dumb`/非 TTY 自动关，Windows 启用 VT 处理）+ 连续重复行折叠 `[xN]`（10 秒强制汇总）；新增 `color_enabled`/`paint`/`print_terminal`/`flush_terminal` 供 server 横幅与 access 日志共用。`rust.log` 文件副本保持 plain 全量不变 | **有**：终端上重复行不再逐条刷屏、级别带颜色；文件与管道输出形状不变 |
+| 增量 | `src/core_log.rs` | stdout 镜像改为终端呈现层：级别颜色（E 红/W 黄/I 青/D 暗，`NO_COLOR`/`TERM=dumb`/非 TTY 自动关，Windows 启用 VT 处理）+ 连续重复行折叠 `[xN]`（10 秒强制汇总）；新增 `color_enabled`/`paint`/`print_terminal_tagged`/`log_access`/`flush_terminal` 供 server 横幅与 HTTP 日志共用同一终端 sink：core/HTTP 统一 term 风格行形 `[级别] <iso> core:|access: 消息`、来源着色、单锁串行打印防交错乱序；HTTP 另落盘 `access.log`（与 `rust.log` 分开、同轮换，plain 全量无 ANSI 不折叠）。`rust.log` 文件副本保持 plain 全量与 Dart 解析形状不变 | **有**：终端上重复行不再逐条刷屏、级别/来源带颜色、两流同窗交错；访问日志新增落盘文件 |
 | 0 | `Cargo.toml` | 删 `flutter_rust_bridge`、`android_logger`、`[build-dependencies] cc`、`crate-type` 改为 `["rlib"]`；第 8 批恢复 `reqwest` 的 `socks` feature 与 `[target.'cfg(any(windows, target_os = "linux"))'.dependencies] reqwest/blocking`（`network.rs` 需要） | 无 |
 | 0 | 根 `Cargo.toml` | 新增 workspace；`[profile.*]` 从成员清单移到根（Cargo 只认根 profile） | 无 |
 | 增量 | `src/config.rs` | 删掉 `the_shipped_config_json_still_parses`：上游读 APK 资产 `../assets/config/config.json`，而本项目没有随仓库发布的配置文件（`data/` 是运行时目录，被 `.gitignore` 忽略，CI 检出后不存在）。同一份默认配置的解析已由 `an_absent_upstream_section_falls_back_to_the_previous_constants` 覆盖；"首次启动写出的配置仍能解析"移到 `crates/fqapi-server/src/main.rs` 的 `the_seeded_config_parses`，直接解析 `prepare_data_dir` 写出的文件 | 无（守卫从"读一个不存在的文件"改为"解析真正写出的文件"） |
@@ -580,7 +580,7 @@ ok   ?token= does not open API routes
 info /readyz 200 (200 = the device pool registered upstream)
 ```
 
-`docker logs` 的实际输出，确认两条出口都通、且**没有记录 query string**：
+`docker logs` 的实际输出（当时输出，现访问日志另落盘 `access.log`），确认两条出口都通、且**没有记录 query string**：
 
 ```
 [I] 2026-10-25T03:21:43 core: fqapi_core::runtime: core init: port=0 mode=Disabled config=/data/config/config.json
