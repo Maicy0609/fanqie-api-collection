@@ -146,7 +146,7 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
 
 当前可用：
 
-- **日志（core + HTTP 同一终端窗口、分开落盘）**：统一 term 风格行形 `[级别] <iso> core:|access: 消息`，终端单锁串行交错（不撕行、不乱序），core 行带模块路径、HTTP 行通常每个请求一行（4xx=`[W]`、5xx=`[E]`，含被拒的 401/413；CORS preflight 等外层请求可能不记录，不记 query string）。TTY 上级别/来源带颜色且连续相同行折叠为 `[xN]`，`NO_COLOR`/`TERM=dumb`/非 TTY 纯文本；落盘 `rust.log`（core）与 `access.log`（HTTP）分开、同一轮换策略（1 MiB、1 份备份），始终 plain 全量、无 ANSI、不折叠。
+- **日志（core + HTTP 同一终端窗口、分开落盘）**：统一 term 风格行形 `[级别] <iso> core:|access: 消息`，终端单锁串行交错（不撕行、不乱序），core 行带模块路径、HTTP 行通常每个请求一行（4xx=`[W]`、5xx=`[E]`，含被拒的 401/413；CORS preflight 等外层请求可能不记录，不记 query string）。TTY 上级别/来源带颜色且连续相同行折叠为 `[xN]`，`NO_COLOR`/`TERM=dumb`/非 TTY 纯文本；落盘 `rust.log`（core）与 `access.log`（HTTP）分开、同一轮换策略（1 MiB、1 份备份），始终 plain 全量、无 ANSI、不折叠（healthz/readyz/favicon/admin 状态轮询的成功行只上终端、不进 `access.log`，失败仍落盘）。上游业务码拒绝（HTTP 200 信封内 code 非零）、账号路由失败、重试/换设备/回退都会在 core 日志留 warn（`upstream_rejected`/`fallback=` 等结构化字段）；默认 Info，`RUST_LOG=debug` 可打开取流 trace 明细。
   耗时包含排队、读请求体、dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS。
 - **`rust.log`**：核心侧日志，含注册、退役与播放门打点；上游错误分类是否出现取决于
   具体 handler/客户端日志路径，不能当成完整分类账。
