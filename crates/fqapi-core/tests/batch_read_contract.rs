@@ -11,8 +11,9 @@
 //! books/batch 发送；chapters/infos 已实机证明可省、不发送。
 //!
 //! 2026-12-24/25 Maicy 实机：chapters/infos code=0；books/batch
-//! 改单数 `book_id`+c 机+五固定参数、params 三配方后仍空响应，
-//! 现补 klink 待复测。本文件只用 mock 上游钉住
+//! 改单数 `book_id`+c 机+五固定参数、params 三配方、补 klink
+//! 后仍空响应（沙箱自测一致），现试注入已保存 Cookie 的
+//! 登录态读法（无 Cookie 时保持匿名配方）。本文件只用 mock 上游钉住
 //! 本实现的路由、请求形状、上限与合并语义，不证明上游接受。
 
 use fqapi_core::endpoints::router::match_rest_path;
@@ -319,5 +320,97 @@ async fn books_batch_empty_response_falls_back_to_next_recipe() {
     let requests = business_requests(&upstream);
     assert_eq!(requests.len(), 2, "empty first recipe, then fallback");
     assert!(requests[0].query.contains("book_id=111%2C222"));
+    upstream.shutdown();
+}
+
+async fn get_with_headers(
+    server: &std::sync::Arc<fqapi_core::endpoints::Server>,
+    path: &str,
+    query: String,
+    headers: Vec<(String, String)>,
+) -> (u16, Value) {
+    let resp = dispatch(
+        server,
+        &Request {
+            method: "GET".to_string(),
+            path: path.to_string(),
+            query,
+            body: Vec::new(),
+            headers,
+        },
+    )
+    .await;
+    let status = resp.status;
+    let bytes = resp.into_bytes().await.expect("body");
+    let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, value)
+}
+
+#[tokio::test]
+async fn books_batch_injects_stored_cookie_header_only() {
+    let upstream =
+        MockUpstream::start(|_| MockReply::json(json!({"code": 0, "data": [{"book_id": "111"}]})))
+            .await;
+    let dir = TempDir::new("books-batch-cookie");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+
+    // Shell-injected stored cookie reaches upstream as Cookie header.
+    let (status, value) = get_with_headers(
+        &server,
+        "/api/v1/books/batch",
+        "ids=111".into(),
+        vec![(
+            fqapi_core::endpoints::INTERNAL_COOKIE_HEADER.to_string(),
+            "sessionid=fake-session; passport_csrf_token=fake-csrf".to_string(),
+        )],
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(value["code"], json!(0));
+    let requests = business_requests(&upstream);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].header("cookie"),
+        Some("sessionid=fake-session; passport_csrf_token=fake-csrf")
+    );
+    // Cookie never travels in the query string.
+    assert!(
+        !requests[0].query.contains("fake-session"),
+        "{}",
+        requests[0].query
+    );
+
+    // Caller query spoofing of the internal key is stripped: no
+    // Cookie header reaches upstream without the shell header.
+    let (status, _) = get(
+        &server,
+        "/api/v1/books/batch",
+        "ids=111&_stored_cookie=sessionid%3Dspoofed".into(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let requests = business_requests(&upstream);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].header("cookie"), None);
+    upstream.shutdown();
+}
+
+#[tokio::test]
+async fn books_batch_rejects_malformed_stored_cookie_locally() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0, "data": []}))).await;
+    let dir = TempDir::new("books-batch-bad-cookie");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+    let (status, _) = get_with_headers(
+        &server,
+        "/api/v1/books/batch",
+        "ids=111".into(),
+        vec![(
+            fqapi_core::endpoints::INTERNAL_COOKIE_HEADER.to_string(),
+            "no-session-here=1".to_string(),
+        )],
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert!(business_requests(&upstream).is_empty());
     upstream.shutdown();
 }

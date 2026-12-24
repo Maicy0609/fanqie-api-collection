@@ -17,7 +17,7 @@ use crate::endpoints::base::{
     HOST_FQNOVEL, HOST_FQNOVELA, HOST_FQNOVELC, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
 };
 use crate::endpoints::util::{clean_item_ids, default_val, go_query_escape, user_agent_headers};
-use crate::endpoints::{Ctx, Params, Server};
+use crate::endpoints::{Ctx, Params, Server, INTERNAL_COOKIE_KEY};
 use crate::error::{ApiError, ApiResult};
 use crate::sign::abogus::generate_a_bogus;
 
@@ -829,7 +829,43 @@ fn merge_batch_slices(slices: Vec<ApiResult<Value>>) -> ApiResult<Value> {
 // 配方 1 与上游构造逐项对齐（params 路径、排序、`%2C`、c 机、
 // klink）；配方 2/3 换 b/a 机判别 host 因素。仅空响应/解析
 // 失败时才回退，间隔 1 秒，日志标明哪种配方成功。
-async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
+/// Stored-cookie headers for books/batch: the cookie arrives only via
+/// the internal param dispatch fills from the server shell (caller
+/// query values are stripped there). Absent cookie keeps the anonymous
+/// recipe; a present one is shape-checked locally (bounded length,
+/// printable ASCII, session field) before it can reach the
+/// account-bound upstream, and its value never enters logs.
+fn books_batch_headers(params: &Params) -> ApiResult<(Vec<(String, String)>, bool)> {
+    let cookie = params.get_str(INTERNAL_COOKIE_KEY);
+    let cookie = cookie.trim();
+    let mut headers = novel_detail_headers();
+    if cookie.is_empty() {
+        return Ok((headers, false));
+    }
+    let has_session = cookie.split(';').any(|part| {
+        part.trim().split_once('=').is_some_and(|(k, v)| {
+            matches!(k, "sessionid" | "sessionid_ss" | "sid_tt") && !v.is_empty()
+        })
+    });
+    if cookie.len() > 12 * 1024
+        || !cookie.bytes().all(|b| (0x20..=0x7e).contains(&b))
+        || !has_session
+    {
+        return Err(ApiError::BadRequest(
+            "登录 Cookie 格式无效：请重新在管理页网页登录或粘贴 Cookie".to_string(),
+        ));
+    }
+    headers.push(("Cookie".to_string(), cookie.to_string()));
+    Ok((headers, true))
+}
+
+async fn books_batch_slice(
+    ctx: &Ctx,
+    chunk: &[String],
+    headers: &[(String, String)],
+    cookie_present: bool,
+) -> ApiResult<Value> {
+    let cookie_state = if cookie_present { "present" } else { "absent" };
     let business: Vec<(String, String)> = vec![
         ("book_id".to_string(), chunk.join(",")),
         ("book_type".to_string(), "0".to_string()),
@@ -851,7 +887,8 @@ async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
                 host: HOST_FQNOVELC.to_string(),
                 path: BOOKS_BATCH_PATH.to_string(),
                 params: params.clone(),
-                headers: novel_detail_headers(),
+                headers: headers.to_vec(),
+                no_retry: true,
                 ..Default::default()
             },
         ),
@@ -862,7 +899,8 @@ async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
                 host: HOST_FQNOVEL.to_string(),
                 path: BOOKS_BATCH_PATH.to_string(),
                 params: params.clone(),
-                headers: novel_detail_headers(),
+                headers: headers.to_vec(),
+                no_retry: true,
                 ..Default::default()
             },
         ),
@@ -873,7 +911,8 @@ async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
                 host: HOST_FQNOVELA.to_string(),
                 path: BOOKS_BATCH_PATH.to_string(),
                 params,
-                headers: novel_detail_headers(),
+                headers: headers.to_vec(),
+                no_retry: true,
                 ..Default::default()
             },
         ),
@@ -887,7 +926,7 @@ async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
         match Upstream::new(ctx.up.clone()).json(&spec).await {
             Ok(value) => {
                 log::info!(
-                    "books_batch recipe={name} result=ok code={}",
+                    "books_batch recipe={name} cookie={cookie_state} result=ok code={}",
                     envelope_code(&value)
                 );
                 return Ok(value);
@@ -897,7 +936,7 @@ async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
                 let empty = message.contains("parse upstream json")
                     || message.contains("EOF while parsing");
                 log::warn!(
-                    "books_batch recipe={name} result=failed empty_response={empty} error={message}"
+                    "books_batch recipe={name} cookie={cookie_state} result=failed empty_response={empty} error={message}"
                 );
                 last_err = Some(e);
                 if !empty {
@@ -912,10 +951,16 @@ async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
 fn books_batch<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let ids = parse_batch_ids(&params.get_str("ids"), "ids", BOOKS_BATCH_MAX)?;
+        let (headers, cookie_present) = books_batch_headers(params)?;
+        log::info!(
+            "books_batch cookie={} ids={}",
+            if cookie_present { "present" } else { "absent" },
+            ids.len()
+        );
         let mut slices = Vec::new();
         // 顺序请求：总上限已封顶 2 片，不并行放大上游压力。
         for chunk in ids.chunks(BOOKS_BATCH_SLICE) {
-            slices.push(books_batch_slice(ctx, chunk).await);
+            slices.push(books_batch_slice(ctx, chunk, &headers, cookie_present).await);
         }
         merge_batch_slices(slices)
     })

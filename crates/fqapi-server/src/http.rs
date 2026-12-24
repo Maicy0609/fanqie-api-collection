@@ -59,6 +59,10 @@ pub struct AppState {
     /// Serve `/api/v1/account/*` (forwards a user's upstream cookie).
     pub account_routes: bool,
     pub account_write: bool,
+    /// `--upstream-origin` offline-test redirect is active: ordinary
+    /// upstream calls go to an operator-chosen origin, so the stored
+    /// cookie must not be injected into them.
+    pub upstream_redirected: bool,
     /// Brute-force guard for the admin login endpoint.
     pub login_guard: Arc<crate::admin::LoginGuard>,
     /// Operator's locally stored Fanqie cookie (encrypted at rest);
@@ -93,6 +97,7 @@ impl AppState {
             metrics: Arc::new(crate::metrics::Metrics::new()),
             account_routes: cfg.account_routes,
             account_write: cfg.account_write,
+            upstream_redirected: !cfg.upstream_origin.trim().is_empty(),
             login_guard: Arc::new(crate::admin::LoginGuard::default()),
             cookie_store: Arc::new(crate::cookie_store::CookieStore::load(&cfg.data_dir)),
             data_dir: cfg.data_dir.clone(),
@@ -288,9 +293,12 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
 
     let body = inject_stored_cookie(&state, parts.uri.path(), body);
     // Login-bound comment writes (剧评/弹幕/回复/digg) need the stored
-    // cookie upstream (2026-12-20 live finding). Hand it to core via an
-    // internal header only for those routes; the client's own header of
-    // the same name is always dropped so it cannot spoof the injection.
+    // cookie upstream (2026-12-20 live finding), and books/batch tries
+    // it as a login-gated read after every anonymous recipe returned
+    // empty (2026-12-25). Hand it to core via an internal header only
+    // for those routes and only while account routes are enabled; the
+    // client's own header of the same name is always dropped so it
+    // cannot spoof the injection.
     let mut headers: Vec<(String, String)> = parts
         .headers
         .iter()
@@ -306,8 +314,9 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
             )
         })
         .collect();
-    if dispatch::requires_capability(parts.uri.path())
-        && !parts.uri.path().starts_with("/api/v1/account/")
+    if dispatch::accepts_stored_cookie(parts.uri.path())
+        && state.account_routes
+        && !state.upstream_redirected
     {
         if let Some(stored) = state.cookie_store.cookie() {
             headers.push((

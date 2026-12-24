@@ -43,7 +43,8 @@ use crate::upstream::UpstreamClient;
 
 pub const INTERNAL_DEVICE_PIN_KEY: &str = "_pinned_device";
 /// Stored account cookie injected by the server shell (never accepted from
-/// caller query/body) for the login-bound comment write routes. Dispatch
+/// caller query/body) for the login-bound comment write routes and the
+/// `books_batch` login-gated read trial. Dispatch
 /// strips any caller-supplied value and fills it only from the internal
 /// header the shell sets after removing the client's own.
 pub const INTERNAL_COOKIE_KEY: &str = "_stored_cookie";

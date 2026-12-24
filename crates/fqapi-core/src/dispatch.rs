@@ -183,6 +183,32 @@ const DEVICE_BOUND_WRITE_APIS: &[&str] = &[
     "playlet_comment_reply",
 ];
 
+/// APIs that may receive the operator's stored account cookie via the
+/// shell's internal header: the device-bound writes (login-gated
+/// upstream) plus `books_batch`, whose anonymous upstream recipe
+/// returns empty responses on every host (2026-12-25 live + sandbox
+/// tests, klink included), so the stored cookie is tried as a
+/// login-gated read. Unlike the writes, `books_batch` stays usable
+/// without a cookie (anonymous recipe) and without `--account-write`;
+/// the shell only injects when account routes are enabled.
+const STORED_COOKIE_APIS: &[&str] = &[
+    "playlet_comment_add",
+    "playlet_comment_digg",
+    "playlet_comment_reply",
+    "books_batch",
+];
+
+/// Whether `path` may be handed the stored cookie by the shell.
+/// Such routes can spend the operator's account upstream, so the
+/// public shell keeps them token-gated even under `--anonymous-read`.
+pub fn accepts_stored_cookie(path: &str) -> bool {
+    let params = Params::parse("");
+    match router::match_rest_path(path, &params) {
+        Some(m) => STORED_COOKIE_APIS.contains(&m.api),
+        None => false,
+    }
+}
+
 /// Whether `path` addresses a device-bound write route.
 ///
 /// Read routes answer any local client without the capability, so that external
@@ -264,7 +290,7 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
     // values, then fill the stored cookie only from the shell's internal
     // header (the shell removes the client's own header first).
     params.set(crate::endpoints::INTERNAL_COOKIE_KEY, "");
-    if DEVICE_BOUND_WRITE_APIS.contains(&m.api) {
+    if STORED_COOKIE_APIS.contains(&m.api) {
         if let Some(cookie) = req.header(crate::endpoints::INTERNAL_COOKIE_HEADER) {
             params.set(crate::endpoints::INTERNAL_COOKIE_KEY, cookie.to_string());
         }

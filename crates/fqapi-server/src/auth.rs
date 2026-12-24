@@ -32,7 +32,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
-use fqapi_core::dispatch::requires_capability;
+use fqapi_core::dispatch::{accepts_stored_cookie, requires_capability};
 use fqapi_core::endpoints::Params;
 
 use crate::http::{is_media_path, json_error, AppState};
@@ -115,6 +115,11 @@ fn needs_token(path: &str, anonymous_read: bool) -> bool {
     if requires_capability(path) {
         return true;
     }
+    // books/batch may spend the stored cookie upstream; keep it
+    // token-gated under --anonymous-read like the account family.
+    if accepts_stored_cookie(path) {
+        return true;
+    }
     !anonymous_read
 }
 
@@ -172,6 +177,8 @@ mod tests {
         assert!(needs_token("/api/v1/account/fanqie/history", true));
         assert!(needs_token("/api/v1/account/fanqie/shelf/add", true));
         assert!(needs_token("/api/v1/account/fanqie/recommend", true));
+        // books/batch may spend the stored cookie upstream.
+        assert!(needs_token("/api/v1/books/batch", true));
     }
 
     #[test]
