@@ -572,17 +572,19 @@ fn book_share<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<V
 // 代码，且与上游有三处有意不同：
 //   1. 总上限：books 最多 200 个 id、chapters 最多 100 个 id
 //      （各最多 2 片，顺序请求不并行放大）；上游无总上限。
-//   2. 不发送硬编码 `klink_egdi`：上游四处共用同一长效标识值，
-//      全安装共享，本实现直接省略，不抄值、也不接受调用方传入。
-//      它是否可省未经真实探测确认（待 Maicy 批准有界对照探测），
-//      在此之前这两条路由的真实可用性未验证，见 docs/API.md。
+//   2. 硬编码 `klink_egdi` 只加 books/batch：上游四处共用同一
+//      长效标识值、全安装共享。chapters/infos 已实机 code=0
+//      证明可省、继续省略；books/batch 三配方（见下）仍空响应
+//      后，Maicy 于 2026-12-25 批准抄值，只加入 books/batch
+//      请求（见 BOOKS_BATCH_KLINK_EGDI 来源注释），不接受
+//      调用方传入。带 klink 的版本待实机复测，见 docs/API.md。
 //   3. 参数白名单 + 本地校验（纯数字 id、去重保序、超限 400），
 //      不透传调用方任意参数；部分片失败保留已成功片并显式标记
 //      `partial`/`failed_slices`，不静默丢弃。
 // 2026-12-24/25 Maicy 实机：chapters/infos code=0；books/batch
-// 改单数 `book_id`+c 机+五固定参数后仍空响应。剩余 wire 差异
-// 只有 query 顺序/逗号编码/缺 klink，故 books_batch_slice 做
-// 有界三配方回退（params 构造 c/b/a 机）判别，见该函数注释。
+// 改单数 `book_id`+c 机+五固定参数、再对齐 params 构造三配方
+// 后仍空响应，剩余 wire 差异只剩缺 klink，故按上述批准补齐；
+// 三配方回退与 recipe 日志保留，见 books_batch_slice 注释。
 // -------------------------------------------------------------------------
 
 const BOOKS_BATCH_PATH: &str = "/reading/bookapi/multi-detail/v";
@@ -592,6 +594,13 @@ const BOOKS_BATCH_SLICE: usize = 100;
 const BOOKS_BATCH_MAX: usize = 200;
 const CHAPTER_INFOS_SLICE: usize = 50;
 const CHAPTER_INFOS_MAX: usize = 100;
+
+/// books/batch 专用 `klink_egdi` 值：抄自 ui70/novel-core 提交
+/// `8828951` 的 `KLINK_EGDI` 常量（GPL-3.0），Maicy 于
+/// 2026-12-25 批准抄值。这是本文件唯一抄入的上游字面值，
+/// 只随 books/batch 上游请求发送；chapters/infos 已实机证明
+/// 可省、不发送，调用方也不能传入或覆盖。
+const BOOKS_BATCH_KLINK_EGDI: &str = "AALICSHyibT6nso6vVhSmUYe_M0JfTI3jPPJpWMYHGCMGTCBcTviDZNx";
 
 /// 逗号分隔的数字 id 列表：去空白、去重保序、非空、单 id ≤19 位、
 /// 总数（去重后）不超过 `max`。超限与格式错误一律本地 400，
@@ -642,7 +651,8 @@ fn optional_numeric_id(raw: &str, param: &str) -> ApiResult<Option<String>> {
 /// 编码后无法被 `substitute_device` 替换（现行 related 同款问题，
 /// 修复另行处理）；raw 模板里的字面占位符可正常替换。业务值均为
 /// 已校验的数字 id 与逗号，参数袋为固定常量，逐值转义后拼接安全。
-/// 有意不带 `klink_egdi`（见本节头注释）。
+/// 现仅 chapters/infos 走此路径，有意不带 `klink_egdi`
+/// （已实机 code=0 证明可省，见本节头注释）。
 fn batch_read_url(path: &str, business: &[(&str, String)]) -> String {
     let mut pairs: Vec<(String, String)> = business
         .iter()
@@ -813,11 +823,12 @@ fn merge_batch_slices(slices: Vec<ApiResult<Value>>) -> ApiResult<Value> {
 // + c 机仍上游空响应，而同形状的 chapters/infos code=0。逐字段
 // 对照 ui70/novel-core `8828951` 后剩余 wire 差异只有三项：
 // query 顺序（上游 encode_query 字典序）、逗号 `%2C`（上游编码、
-// 我们字面）、缺硬编码 `klink_egdi`（不抄值，见节头注释）。
-// 配方 1 与上游构造逐项对齐（params 路径、排序、`%2C`、c 机），
-// 只差 klink；配方 2/3 换 b/a 机判别 host 因素。仅空响应/解析
-// 失败时才回退，间隔 1 秒，日志标明哪种配方成功——若三种全空，
-// 剩余唯一差异就是 klink，届时再由维护者决定。
+// 我们字面）、缺硬编码 `klink_egdi`。前两项已由 params 构造
+// 对齐，三配方复测仍空响应后 Maicy 于 2026-12-25 批准抄
+// klink 值（来源见 BOOKS_BATCH_KLINK_EGDI），三配方现均携带。
+// 配方 1 与上游构造逐项对齐（params 路径、排序、`%2C`、c 机、
+// klink）；配方 2/3 换 b/a 机判别 host 因素。仅空响应/解析
+// 失败时才回退，间隔 1 秒，日志标明哪种配方成功。
 async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
     let business: Vec<(String, String)> = vec![
         ("book_id".to_string(), chunk.join(",")),
@@ -826,6 +837,7 @@ async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
         ("from".to_string(), "2".to_string()),
         ("get_related_audio_infos".to_string(), "1".to_string()),
         ("need_special_url".to_string(), "false".to_string()),
+        ("klink_egdi".to_string(), BOOKS_BATCH_KLINK_EGDI.to_string()),
     ];
     let mut params = crate::endpoints::base::reading724_params();
     params.extend(business.iter().cloned());
@@ -978,9 +990,10 @@ mod batch_read_tests {
 
     #[test]
     fn batch_read_url_carries_bag_and_cdid_without_klink() {
-        let url = batch_read_url(BOOKS_BATCH_PATH, &[("book_id", "111,222".to_string())]);
-        assert!(url.starts_with(&format!("{HOST_FQNOVELC}{BOOKS_BATCH_PATH}?")));
-        assert!(url.contains("book_id=111,222"));
+        // batch_read_url 现仅供 chapters/infos：不带 klink。
+        let url = batch_read_url(CHAPTER_INFOS_PATH, &[("item_ids", "111,222".to_string())]);
+        assert!(url.starts_with(&format!("{HOST_FQNOVELC}{CHAPTER_INFOS_PATH}?")));
+        assert!(url.contains("item_ids=111,222"));
         assert!(url.contains("cdid={cdid}"));
         assert!(url.contains("device_id={device_id}"));
         assert!(url.contains("iid={install_id}"));

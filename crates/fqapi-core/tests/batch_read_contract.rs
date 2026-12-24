@@ -5,12 +5,14 @@
 //! `bookapi/multi-detail/v` 100 本/片、`directory/all_infos/v`
 //! 50 章/片，DeviceSigned + reading724 参数袋 + Cronet 头 + cdid。
 //! 本实现独立重写：总上限 books 200 / chapters 100（各 ≤2 片、
-//! 顺序请求）、不发送上游硬编码的 `klink_egdi`、参数本地校验、
-//! 部分片失败保留成功片并标记 `partial`。
+//! 顺序请求）、参数本地校验、部分片失败保留成功片并标记
+//! `partial`。硬编码 `klink_egdi`（值抄自 ui70/novel-core
+//! `8828951`，GPL-3.0，Maicy 2026-12-25 批准）只随
+//! books/batch 发送；chapters/infos 已实机证明可省、不发送。
 //!
-//! 2026-12-24 Maicy 实机：chapters/infos code=0；books/batch
-//! 发 `book_ids` 空响应后按 8828951 改单数 `book_id`+c 机+
-//! 五固定参数，待复测。本文件只用 mock 上游钉住
+//! 2026-12-24/25 Maicy 实机：chapters/infos code=0；books/batch
+//! 改单数 `book_id`+c 机+五固定参数、params 三配方后仍空响应，
+//! 现补 klink 待复测。本文件只用 mock 上游钉住
 //! 本实现的路由、请求形状、上限与合并语义，不证明上游接受。
 
 use fqapi_core::endpoints::router::match_rest_path;
@@ -101,7 +103,7 @@ fn business_requests(upstream: &MockUpstream) -> Vec<common::Recorded> {
 }
 
 #[tokio::test]
-async fn books_batch_dedupes_and_sends_no_klink() {
+async fn books_batch_dedupes_and_sends_klink() {
     let upstream = MockUpstream::start(|_| {
         MockReply::json(json!({
             "code": 0,
@@ -141,8 +143,14 @@ async fn books_batch_dedupes_and_sends_no_klink() {
     // cdid 必须被设备身份替换，而不是百分号编码的假占位符。
     assert!(req.query.contains("cdid=cdid-"), "query: {}", req.query);
     assert!(!req.query.contains("%7Bcdid%7D"), "query: {}", req.query);
-    // 上游硬编码 klink_egdi 不抄值、不发送。
-    assert!(!req.query.contains("klink_egdi"), "query: {}", req.query);
+    // books/batch 携带批准抄入的 klink_egdi（值本身不在测试里
+    // 复述，只钉住参数存在且非空）。
+    let klink = req
+        .query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("klink_egdi="))
+        .expect("books/batch must carry klink_egdi");
+    assert!(!klink.is_empty(), "klink_egdi must be non-empty");
     upstream.shutdown();
 }
 
@@ -178,6 +186,7 @@ async fn chapter_infos_forwards_item_ids_and_optional_book_id() {
         req.query
     );
     assert!(req.query.contains("book_id=999"), "query: {}", req.query);
+    // chapters/infos 已实机证明 klink 可省，继续不发送。
     assert!(!req.query.contains("klink_egdi"), "query: {}", req.query);
     upstream.shutdown();
 }

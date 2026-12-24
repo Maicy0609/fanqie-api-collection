@@ -103,7 +103,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 |---|---|---|---|---|
 | GET | `/api/v1/books/{book_id}` | — | — | 详情（legacy） |
 | GET | `/api/v1/books/{book_id}/detail` | — | — | 同上 |
-| GET | `/api/v1/books/batch` | `ids` | — | 批量书籍详情。`ids` 逗号分隔、去重保序、纯数字 id、**总上限 200 个**（去重后计，超过/非数字返回 400 且不打上游）；服务端按 100 本/片顺序请求官方 `GET /reading/bookapi/multi-detail/v` 并合并 `data`（数组拼接/对象按键合并）。多片时部分片失败保留已成功片并加 `partial: true` + `failed_slices[]`（含片序号与业务码/错误），全部失败返回首片上游信封或 500；单片原样透传信封。协议事实引 ui70/novel-core `8828951`：上游 id 键为单数 `book_id` 逗号拼串 + c 机 host + 五个固定业务参数（book_type/use_shelf_book_type/from/get_related_audio_infos/need_special_url，写死官方默认值）；省略硬编码 `klink_egdi`（不抄值、不发送）。2026-12-24/25 实机两版均上游空响应；现主配方与上游构造对齐（params 排序编码、逗号 `%2C`、c 机），空响应时有界回退 b/a 机共 3 种配方、日志 `books_batch recipe=` 标明成功配方，待复测；若三配方全空，剩余差异仅省略的 `klink_egdi` |
+| GET | `/api/v1/books/batch` | `ids` | — | 批量书籍详情。`ids` 逗号分隔、去重保序、纯数字 id、**总上限 200 个**（去重后计，超过/非数字返回 400 且不打上游）；服务端按 100 本/片顺序请求官方 `GET /reading/bookapi/multi-detail/v` 并合并 `data`（数组拼接/对象按键合并）。多片时部分片失败保留已成功片并加 `partial: true` + `failed_slices[]`（含片序号与业务码/错误），全部失败返回首片上游信封或 500；单片原样透传信封。协议事实引 ui70/novel-core `8828951`：上游 id 键为单数 `book_id` 逗号拼串 + c 机 host + 五个固定业务参数（book_type/use_shelf_book_type/from/get_related_audio_infos/need_special_url，写死官方默认值）；携带硬编码 `klink_egdi`（值抄自 ui70/novel-core `8828951` 的 `KLINK_EGDI`，GPL-3.0，Maicy 2026-12-25 批准；只加本路由、调用方不可传入）。2026-12-24/25 实机多版均上游空响应（无 klink 的 params 三配方亦空）；现主配方与上游构造对齐（params 排序编码、逗号 `%2C`、c 机、klink），空响应时有界回退 b/a 机共 3 种配方（三配方均带 klink）、日志 `books_batch recipe=` 标明成功配方，带 klink 版待实机复测 |
 | GET | `/api/v1/books/{book_id}/directory` | — | `api_type` | 目录，`data.item_data_list[]` |
 | GET | `/api/v1/books/{book_id}/directory/novel` | — | — | 图文目录（另一上游） |
 | GET | `/api/v1/books/{book_id}/directory/fanqie` | — | — | `fanqienovel.com` 的目录 |
@@ -121,7 +121,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
 | GET | `/api/v1/chapters/{item_id}` | — | `api_type` `book_id` | 单章正文。默认走 full 形状并解密；`api_type=batch` 走 batch，`api_type=novel` 走图文 DH。2026-12-19 起默认正文面空 body/非零 code 时自动回退：带 `book_id` 走 chapters/full，否则走图文 DH |
-| GET | `/api/v1/chapters/infos` | `item_ids` | `book_id` | 批量章节信息（标题/卷名/字数/md5/有声时长等上游字段，不含正文）。`item_ids` 逗号分隔、去重保序、纯数字 id、**总上限 100 个**（去重后计，超过/非数字返回 400 且不打上游）；可选 `book_id` 须纯数字、给了才下发。服务端按 50 章/片顺序请求官方 `GET /reading/bookapi/directory/all_infos/v` 并合并 `data`，部分失败语义与 `books/batch` 相同（`partial`/`failed_slices`）。2026-12-24 实机 code=0 已验证（无 klink_egdi 可用）；host 已随 `books/batch` 统一为 c 机配方 |
+| GET | `/api/v1/chapters/infos` | `item_ids` | `book_id` | 批量章节信息（标题/卷名/字数/md5/有声时长等上游字段，不含正文）。`item_ids` 逗号分隔、去重保序、纯数字 id、**总上限 100 个**（去重后计，超过/非数字返回 400 且不打上游）；可选 `book_id` 须纯数字、给了才下发。服务端按 50 章/片顺序请求官方 `GET /reading/bookapi/directory/all_infos/v` 并合并 `data`，部分失败语义与 `books/batch` 相同（`partial`/`failed_slices`）。2026-12-24 实机 code=0 已验证（无 `klink_egdi` 可用，故本路由不发送、与 `books/batch` 不同）；host 已随 `books/batch` 统一为 c 机配方 |
 | GET | `/api/v1/chapters/batch` | `item_ids` | `book_id` | 批量正文，逗号分隔。2026-12-19 起 batch_full code=110 时，带 `book_id` 自动用 chapters/full 多章替代（形状映射回 batch），无 book_id 透传错误信封 |
 | GET | `/api/v1/chapters/full` | `book_id` `item_ids` | — | CM/DH 握手解密，单次最多 3000 章 |
 | GET | `/api/v1/chapters/{item_id}/novel` | — | — | 图文正文，另一组 DH |
