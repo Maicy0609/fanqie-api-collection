@@ -103,7 +103,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 |---|---|---|---|---|
 | GET | `/api/v1/books/{book_id}` | — | — | 详情（legacy） |
 | GET | `/api/v1/books/{book_id}/detail` | — | — | 同上 |
-| GET | `/api/v1/books/batch` | `ids` | — | 批量书籍详情。`ids` 逗号分隔、去重保序、纯数字 id、**总上限 200 个**（去重后计，超过/非数字返回 400 且不打上游）；服务端按 100 本/片顺序请求官方 `GET /reading/bookapi/multi-detail/v` 并合并 `data`（数组拼接/对象按键合并）。多片时部分片失败保留已成功片并加 `partial: true` + `failed_slices[]`（含片序号与业务码/错误），全部失败返回首片上游信封或 500；单片原样透传信封。协议事实引 ui70/novel-core `8828951`：上游 id 键为单数 `book_id` 逗号拼串 + c 机 host + 五个固定业务参数（book_type/use_shelf_book_type/from/get_related_audio_infos/need_special_url，写死官方默认值）；省略硬编码 `klink_egdi`（不抄值、不发送）。2026-12-24 实机首版发 `book_ids`+b 机上游空响应，已按配方修正待复测 |
+| GET | `/api/v1/books/batch` | `ids` | — | 批量书籍详情。`ids` 逗号分隔、去重保序、纯数字 id、**总上限 200 个**（去重后计，超过/非数字返回 400 且不打上游）；服务端按 100 本/片顺序请求官方 `GET /reading/bookapi/multi-detail/v` 并合并 `data`（数组拼接/对象按键合并）。多片时部分片失败保留已成功片并加 `partial: true` + `failed_slices[]`（含片序号与业务码/错误），全部失败返回首片上游信封或 500；单片原样透传信封。协议事实引 ui70/novel-core `8828951`：上游 id 键为单数 `book_id` 逗号拼串 + c 机 host + 五个固定业务参数（book_type/use_shelf_book_type/from/get_related_audio_infos/need_special_url，写死官方默认值）；省略硬编码 `klink_egdi`（不抄值、不发送）。2026-12-24/25 实机两版均上游空响应；现主配方与上游构造对齐（params 排序编码、逗号 `%2C`、c 机），空响应时有界回退 b/a 机共 3 种配方、日志 `books_batch recipe=` 标明成功配方，待复测；若三配方全空，剩余差异仅省略的 `klink_egdi` |
 | GET | `/api/v1/books/{book_id}/directory` | — | `api_type` | 目录，`data.item_data_list[]` |
 | GET | `/api/v1/books/{book_id}/directory/novel` | — | — | 图文目录（另一上游） |
 | GET | `/api/v1/books/{book_id}/directory/fanqie` | — | — | `fanqienovel.com` 的目录 |

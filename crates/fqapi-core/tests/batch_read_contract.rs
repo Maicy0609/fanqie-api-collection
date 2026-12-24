@@ -123,7 +123,7 @@ async fn books_batch_dedupes_and_sends_no_klink() {
     assert_eq!(req.method, "GET");
     assert_eq!(req.path, "/reading/bookapi/multi-detail/v");
     assert!(
-        req.query.contains("book_id=111,222"),
+        req.query.contains("book_id=111%2C222"),
         "query: {}",
         req.query
     );
@@ -233,7 +233,7 @@ async fn books_batch_slices_at_100_and_merges() {
             .query
             .split('&')
             .find_map(|pair| pair.strip_prefix("book_id="))
-            .and_then(|ids| ids.split(',').next())
+            .and_then(|ids| ids.split("%2C").next())
             .unwrap_or("")
             .to_string();
         MockReply::json(json!({"code": 0, "data": [{"book_id": first}]}))
@@ -285,5 +285,30 @@ async fn chapter_infos_partial_slice_failure_keeps_success() {
     assert_eq!(value["failed_slices"][0]["slice"], json!(1));
     assert_eq!(value["failed_slices"][0]["code"], json!(123));
     assert_eq!(business_requests(&upstream).len(), 2);
+    upstream.shutdown();
+}
+
+#[tokio::test]
+async fn books_batch_empty_response_falls_back_to_next_recipe() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let upstream = MockUpstream::start(move |req| {
+        if req.path.contains("multi-detail") && counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            // 首配方上游空响应（实机 EOF 形状）。
+            return MockReply::status(200);
+        }
+        MockReply::json(json!({"code": 0, "data": [{"book_id": "111"}]}))
+    })
+    .await;
+    let dir = TempDir::new("books-batch-fallback");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+
+    let (status, value) = get(&server, "/api/v1/books/batch", "ids=111,222".into()).await;
+    assert_eq!(status, 200);
+    assert_eq!(value["code"], json!(0));
+    let requests = business_requests(&upstream);
+    assert_eq!(requests.len(), 2, "empty first recipe, then fallback");
+    assert!(requests[0].query.contains("book_id=111%2C222"));
     upstream.shutdown();
 }

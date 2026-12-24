@@ -15,7 +15,7 @@
 
 ### Fixed
 
-- **books/batch 上游空响应**：首版把 id 列表发成 `book_ids` 且走 b 机 host，2026-12-24 实机上游空响应（chapters/infos 同批 code=0，证明省略 `klink_egdi` 不是病因）；按 ui70/novel-core `8828951` 配方改单数 `book_id` 逗号拼串、c 机 host，并补五个固定业务参数（book_type/use_shelf_book_type/from/get_related_audio_infos/need_special_url 写死官方默认值、不透传调用方）。待实机复测。
+- **books/batch 上游空响应**：2026-12-24/25 实机两版（`book_ids`+b 机、单数 `book_id`+c 机+五固定参数）均上游空响应，chapters/infos 同批 code=0。逐字段对照 ui70/novel-core `8828951` 后剩余 wire 差异只有 query 顺序、逗号字面 vs `%2C`、缺硬编码 `klink_egdi`（不抄值）；主配方改走 params 构造与上游对齐（排序编码、c 机），空响应时有界顺序回退 b/a 机共 3 种配方（间隔 1 秒、日志 `books_batch recipe=` 标明成功配方）。待实机复测；三配方全空则剩余差异仅 klink。
 
 - **related 的 cdid 一直是假值**：`cdid={cdid}` 经参数袋编码后占位符未还原，`substitute_device` 匹配不到，上游一直收到百分号编码的 `%7Bcdid%7D`（签名自洽、不报错）；现 `restore_placeholders` 补齐 `{cdid}`/`{openudid}` 还原（缺口来源 ui70/novel-core `52254d9`，GPL-3.0；实现自写），related 改发池内设备真实 cdid，响应形状不变。新增 util 单测与 related mock 契约测试（identical 70→69、deviates 37→38、local_only 18→19，已登记 UPSTREAM §3.3）。
 

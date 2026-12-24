@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::endpoints::base::{
     dragon_read_headers, dragon_read_json_headers, Upstream, UpstreamMode, UpstreamRequestSpec,
-    HOST_FQNOVEL, HOST_FQNOVELC, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
+    HOST_FQNOVEL, HOST_FQNOVELA, HOST_FQNOVELC, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
 };
 use crate::endpoints::util::{clean_item_ids, default_val, go_query_escape, user_agent_headers};
 use crate::endpoints::{Ctx, Params, Server};
@@ -579,9 +579,10 @@ fn book_share<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<V
 //   3. 参数白名单 + 本地校验（纯数字 id、去重保序、超限 400），
 //      不透传调用方任意参数；部分片失败保留已成功片并显式标记
 //      `partial`/`failed_slices`，不静默丢弃。
-// 2026-12-24 Maicy 实机：chapters/infos code=0（klink 可省、
-// item_ids 正确）；books/batch 发 `book_ids`+b 机上游空响应，
-// 已按 8828951 配方改单数 `book_id`+c 机+五固定参数，待复测。
+// 2026-12-24/25 Maicy 实机：chapters/infos code=0；books/batch
+// 改单数 `book_id`+c 机+五固定参数后仍空响应。剩余 wire 差异
+// 只有 query 顺序/逗号编码/缺 klink，故 books_batch_slice 做
+// 有界三配方回退（params 构造 c/b/a 机）判别，见该函数注释。
 // -------------------------------------------------------------------------
 
 const BOOKS_BATCH_PATH: &str = "/reading/bookapi/multi-detail/v";
@@ -806,28 +807,103 @@ fn merge_batch_slices(slices: Vec<ApiResult<Value>>) -> ApiResult<Value> {
     Ok(base)
 }
 
+// books/batch 一片的候选配方（有界顺序回退，最多 3 种）。
+//
+// 2026-12-25 Maicy 复测：raw_url 手工拼（业务参数在前、逗号字面）
+// + c 机仍上游空响应，而同形状的 chapters/infos code=0。逐字段
+// 对照 ui70/novel-core `8828951` 后剩余 wire 差异只有三项：
+// query 顺序（上游 encode_query 字典序）、逗号 `%2C`（上游编码、
+// 我们字面）、缺硬编码 `klink_egdi`（不抄值，见节头注释）。
+// 配方 1 与上游构造逐项对齐（params 路径、排序、`%2C`、c 机），
+// 只差 klink；配方 2/3 换 b/a 机判别 host 因素。仅空响应/解析
+// 失败时才回退，间隔 1 秒，日志标明哪种配方成功——若三种全空，
+// 剩余唯一差异就是 klink，届时再由维护者决定。
+async fn books_batch_slice(ctx: &Ctx, chunk: &[String]) -> ApiResult<Value> {
+    let business: Vec<(String, String)> = vec![
+        ("book_id".to_string(), chunk.join(",")),
+        ("book_type".to_string(), "0".to_string()),
+        ("use_shelf_book_type".to_string(), "0".to_string()),
+        ("from".to_string(), "2".to_string()),
+        ("get_related_audio_infos".to_string(), "1".to_string()),
+        ("need_special_url".to_string(), "false".to_string()),
+    ];
+    let mut params = crate::endpoints::base::reading724_params();
+    params.extend(business.iter().cloned());
+    params.push(("cdid".to_string(), "{cdid}".to_string()));
+
+    let recipes: [(&str, UpstreamRequestSpec); 3] = [
+        (
+            "params-c",
+            UpstreamRequestSpec {
+                mode: UpstreamMode::DeviceSigned,
+                host: HOST_FQNOVELC.to_string(),
+                path: BOOKS_BATCH_PATH.to_string(),
+                params: params.clone(),
+                headers: novel_detail_headers(),
+                ..Default::default()
+            },
+        ),
+        (
+            "params-b",
+            UpstreamRequestSpec {
+                mode: UpstreamMode::DeviceSigned,
+                host: HOST_FQNOVEL.to_string(),
+                path: BOOKS_BATCH_PATH.to_string(),
+                params: params.clone(),
+                headers: novel_detail_headers(),
+                ..Default::default()
+            },
+        ),
+        (
+            "params-a",
+            UpstreamRequestSpec {
+                mode: UpstreamMode::DeviceSigned,
+                host: HOST_FQNOVELA.to_string(),
+                path: BOOKS_BATCH_PATH.to_string(),
+                params,
+                headers: novel_detail_headers(),
+                ..Default::default()
+            },
+        ),
+    ];
+
+    let mut last_err: Option<ApiError> = None;
+    for (index, (name, spec)) in recipes.into_iter().enumerate() {
+        if index > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        match Upstream::new(ctx.up.clone()).json(&spec).await {
+            Ok(value) => {
+                log::info!(
+                    "books_batch recipe={name} result=ok code={}",
+                    envelope_code(&value)
+                );
+                return Ok(value);
+            }
+            Err(e) => {
+                let message = e.message();
+                let empty = message.contains("parse upstream json")
+                    || message.contains("EOF while parsing");
+                log::warn!(
+                    "books_batch recipe={name} result=failed empty_response={empty} error={message}"
+                );
+                last_err = Some(e);
+                if !empty {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_err.expect("at least one recipe attempted"))
+}
+
 fn books_batch<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let ids = parse_batch_ids(&params.get_str("ids"), "ids", BOOKS_BATCH_MAX)?;
         let mut slices = Vec::new();
         // 顺序请求：总上限已封顶 2 片，不并行放大上游压力。
         for chunk in ids.chunks(BOOKS_BATCH_SLICE) {
-            // 8828951 配方：id 列表键是单数 `book_id`（逗号拼串），
-            // 不是 `book_ids`——2026-12-24 Maicy 实机发 book_ids 上游
-            // 空响应。另带五个固定业务参数（写死官方默认值，不透传
-            // 调用方）；host 为 c 机（batch_read_url）。
-            let url = batch_read_url(
-                BOOKS_BATCH_PATH,
-                &[
-                    ("book_id", chunk.join(",")),
-                    ("book_type", "0".to_string()),
-                    ("use_shelf_book_type", "0".to_string()),
-                    ("from", "2".to_string()),
-                    ("get_related_audio_infos", "1".to_string()),
-                    ("need_special_url", "false".to_string()),
-                ],
-            );
-            slices.push(batch_read_slice(ctx, url).await);
+            slices.push(books_batch_slice(ctx, chunk).await);
         }
         merge_batch_slices(slices)
     })
