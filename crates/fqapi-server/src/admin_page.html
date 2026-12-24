@@ -174,10 +174,11 @@
   .card .label { color: var(--muted); font-size: 12px; font-weight: 600; }
   .card strong { font-size: 22px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   /* ---------- Cookie 大状态 ---------- */
+  /* 单个状态横幅：有效性结论 + 探测细节都在这一块里，不再叠第二个提示框 */
   .cookie-banner {
-    display: flex; align-items: center; gap: 14px;
+    display: flex; align-items: center; gap: 16px;
     border: 1.5px solid var(--border); background: var(--surface-2);
-    border-radius: 12px; padding: 16px 18px; margin-bottom: 14px;
+    border-radius: 12px; padding: 18px 20px; margin-bottom: 18px;
     transition: border-color .3s, background .3s;
   }
   .cookie-banner .dot {
@@ -185,7 +186,7 @@
     background: var(--muted); transition: background .3s;
   }
   .cookie-banner .big { font-size: 21px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
-  .cookie-banner .small { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .cookie-banner .small { color: var(--muted); font-size: 13px; line-height: 1.6; margin-top: 4px; overflow-wrap: anywhere; }
   .cookie-banner.ok { border-color: var(--ok); background: var(--ok-soft); }
   .cookie-banner.ok .dot { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
   .cookie-banner.ok .big { color: var(--ok); }
@@ -198,16 +199,12 @@
   .cookie-banner.warn { border-color: var(--warn); background: var(--warn-soft); }
   .cookie-banner.warn .dot { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
   .cookie-banner.warn .big { color: var(--warn); }
-  /* 保存/探测结果提示：显式成功或失败，不再静默清空文本框 */
-  .cookie-notice {
-    border: 1.5px solid var(--border); border-radius: 12px;
-    padding: 12px 16px; margin: 0 0 14px; font-size: 15px; font-weight: 600;
-    overflow-wrap: anywhere; animation: notice-in .25s ease-out;
+  /* 复验按钮与说明同一行，说明不再单独占一行贴着下方卡片 */
+  .cookie-probe-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    margin-bottom: 18px;
   }
-  .cookie-notice.ok { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
-  .cookie-notice.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
-  .cookie-notice.warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
-  @keyframes notice-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  .cookie-probe-row .hint { margin: 0; flex: 1 1 240px; }
   @keyframes pulse {
     0%, 100% { box-shadow: 0 0 0 0 var(--warn-soft); transform: scale(1); }
     50% { box-shadow: 0 0 0 8px transparent; transform: scale(1.15); }
@@ -260,21 +257,21 @@
   td.mono, code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
   .muted { color: var(--muted); }
   .error { color: var(--bad); overflow-wrap: anywhere; }
-  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
-  details { margin-top: 10px; }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.65; margin: 10px 0 0; }
+  details { margin-top: 14px; }
   details summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px 0; min-height: 32px; border-radius: 6px; }
   details .hint { margin-top: 4px; }
-  .steps { display: grid; gap: 12px; }
+  .steps { display: grid; gap: 16px; }
   @media (min-width: 860px) { .steps { grid-template-columns: 1fr 1fr; align-items: start; } }
   .step {
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
-    padding: 16px; transition: border-color .2s;
+    padding: 18px; transition: border-color .2s;
   }
   .step:hover { border-color: var(--accent); }
-  .step h3 { font-size: 15px; margin: 0 0 6px; }
-  .step p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  .step h3 { font-size: 15px; margin: 0 0 8px; }
+  .step p { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.65; }
   .step p:last-child { margin-bottom: 0; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
   #login { max-width: 420px; margin: 48px auto 0; }
   .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
   .login-brand .logo { width: 42px; height: 42px; border-radius: 12px; flex: none;
@@ -299,7 +296,8 @@
     .grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
     .card { padding: 10px 12px; }
     .card strong { font-size: 18px; }
-    .cookie-banner { padding: 14px; gap: 11px; }
+    .cookie-banner { padding: 16px; gap: 12px; margin-bottom: 16px; }
+    .step { padding: 16px; }
     .cookie-banner .big { font-size: 19px; }
     input, textarea { font-size: 16px; } /* 防止 iOS 聚焦自动缩放 */
     #cookie-form textarea { font-size: 16px; }
@@ -512,19 +510,17 @@
 
     <section class="panel" id="sec-cookie">
       <div class="panel-head"><h2>番茄 Cookie</h2><span class="desc">账号功能（书架 / 进度 / 推荐 / 评论）</span></div>
-      <div class="cookie-banner" id="cookie-banner">
+      <div class="cookie-banner" id="cookie-banner" role="status" aria-live="polite">
         <span class="dot"></span>
         <div>
           <div class="big" id="cookie-status">未保存</div>
           <div class="small" id="cookie-sub">保存后账号请求自动带上，不用客户端持有。</div>
         </div>
       </div>
-      <p id="cookie-message" class="error" role="alert" hidden></p>
-      <p id="cookie-notice" class="cookie-notice" role="status" aria-live="polite" hidden></p>
-      <div class="actions">
+      <div class="cookie-probe-row">
         <button id="cookie-probe-saved" type="button" disabled>探测已保存 Cookie</button>
+        <p class="hint">不用重新登录或粘贴，只读探测书架确认已保存的登录态是否还有效。</p>
       </div>
-      <p class="hint">不用重新登录或粘贴，只读探测书架确认已保存的登录态是否还有效。</p>
       <div class="steps">
         <div class="step">
           <h3>方式一 · 网页登录（推荐）</h3>
@@ -561,7 +557,7 @@
         <summary>Cookie 存哪？</summary>
         <p class="hint">只存本机，加密落盘（<code>cookie.enc</code>），页面不回显。账号请求没带 Cookie 时自动用已保存的。</p>
       </details>
-      <p id="cookie-error" class="error" role="alert" hidden></p>
+      <p id="cookie-error" class="sr-only" role="alert"></p>
     </section>
 
     <section class="panel" id="sec-history">
@@ -700,6 +696,37 @@
     render(await response.json());
   }
 
+  // Cookie 状态只画这一块横幅：结论（big）+ 探测细节（small）一行内说完。
+  // busy=保存/探测进行中，5 秒轮询不许把进度文案刷掉；hold=保存被拒等
+  // 瞬时结果，留到下一次用户操作为止，同样不被轮询刷掉。
+  function setCookieBanner(kind, big, small) {
+    const banner = $("cookie-banner");
+    const cls = "cookie-banner" + (kind ? " " + kind : "");
+    // 5 秒轮询反复渲染同一状态时不改 DOM，免得读屏重复播报。
+    if (banner.className === cls && $("cookie-status").textContent === big &&
+        $("cookie-sub").textContent === small) return;
+    banner.className = cls;
+    $("cookie-status").textContent = big;
+    $("cookie-sub").textContent = small;
+    // 视觉上只有一块横幅，失败另走 assertive 播报（视觉隐藏）。
+    $("cookie-error").textContent = kind === "bad" ? `${big}。${small}` : "";
+  }
+  // busy 带操作令牌：只有启动它的操作能清除，互不干扰。
+  function claimCookieBusy() {
+    const token = String(Date.now()) + Math.random();
+    $("cookie-banner").dataset.busy = token;
+    return token;
+  }
+  function releaseCookieBusy(token) {
+    const banner = $("cookie-banner");
+    if (banner.dataset.busy === token) delete banner.dataset.busy;
+  }
+  function holdCookieBanner(kind, big, small) {
+    $("cookie-banner").dataset.hold = JSON.stringify({ kind, big, small });
+    setCookieBanner(kind, big, small);
+  }
+  function clearCookieHold() { delete $("cookie-banner").dataset.hold; }
+
   function render(state) {
     showDashboard();
     const devices = state.devices || [];
@@ -766,63 +793,54 @@
 
     const cookie = state.cookie || {};
     const banner = $("cookie-banner");
-    const cookieStatus = $("cookie-status");
-    const cookieSub = $("cookie-sub");
-    const cookieMessage = $("cookie-message");
     const login = cookie.login || {};
     const probe = cookie.probe || null;
-    $("cookie-login").disabled = login.state === "running";
-    $("cookie-renew").disabled = login.state === "running";
+    const cookieBusy = !!banner.dataset.busy;
+    const loginRunning = login.state === "running";
+    // 观察到登录进行中就清掉旧 hold，免得登录成功后旧失败文案复活遮住新结果。
+    if (loginRunning) clearCookieHold();
+    $("cookie-login").disabled = loginRunning || cookieBusy;
+    $("cookie-renew").disabled = loginRunning || cookieBusy;
+    $("cookie-capture").disabled = cookieBusy;
+    $("cookie-save").disabled = loginRunning || cookieBusy;
+    $("cookie-remove").disabled = loginRunning || cookieBusy || !cookie.stored;
     $("cookie-probe-saved").disabled =
-      !cookie.stored || login.state === "running" || !!$("cookie-probe-saved").dataset.probing;
-    cookieMessage.hidden = true;
-    const notice = $("cookie-notice");
-    if (notice.dataset.busy) {
-      // A probe/save is in flight: keep its progress text instead of
+      !cookie.stored || loginRunning || cookieBusy || !!$("cookie-probe-saved").dataset.probing;
+    if (banner.dataset.busy) {
+      // A save/probe is in flight: keep its progress text instead of
       // letting the 5s poll repaint the previous result over it.
-    } else if (probe && probe.message && login.state !== "running") {
-      notice.textContent = probe.message;
-      notice.className = "cookie-notice " +
-        (probe.state === "ok" ? "ok" : probe.state === "failed" ? "bad" : "warn");
-      notice.hidden = false;
-    } else if (!notice.dataset.busy) {
-      notice.hidden = true;
-    }
-    if (login.state === "running") {
-      banner.className = "cookie-banner running";
-      cookieStatus.textContent = "正在捕获 Cookie…";
-      cookieSub.textContent = login.message || "请在打开的浏览器窗口完成登录。";
+    } else if (banner.dataset.hold) {
+      const hold = JSON.parse(banner.dataset.hold);
+      setCookieBanner(hold.kind, hold.big, hold.small);
+    } else if (login.state === "running") {
+      setCookieBanner("running", "正在捕获 Cookie…",
+        login.message || "请在打开的浏览器窗口完成登录。");
     } else if (login.state === "failed") {
-      banner.className = "cookie-banner bad";
-      cookieStatus.textContent = "捕获失败";
-      cookieSub.textContent = "看下方原因，或改用手动粘贴。";
-      cookieMessage.textContent = login.message || "";
-      cookieMessage.className = "error";
-      cookieMessage.hidden = !login.message;
+      setCookieBanner("bad", "捕获失败",
+        (login.message ? login.message + " " : "") + "可改用手动粘贴。" +
+        (cookie.stored ? "此前已保存的 Cookie 还在。" : ""));
     } else if (cookie.stored && probe && probe.state === "failed") {
-      banner.className = "cookie-banner bad";
-      cookieStatus.textContent = "已保存 · 探测失败";
-      cookieSub.textContent = "登录态可能已过期，请重新网页登录或粘贴完整 Cookie。";
+      setCookieBanner("bad", "已保存 · 探测失败",
+        (probe.message || "登录态可能已过期，请重新网页登录或粘贴完整 Cookie。")
+          .replace(/^Cookie 已保存，但探测失败：/, ""));
     } else if (cookie.stored && probe && (probe.state === "unknown" || probe.state === "skipped")) {
-      banner.className = "cookie-banner warn";
-      cookieStatus.textContent = "已保存 · 有效性未确认";
-      cookieSub.textContent = cookie.saved_at
-        ? `保存于 ${formatDateTime(cookie.saved_at)} · 探测未完成，看上方提示。`
-        : "探测未完成，看上方提示。";
+      setCookieBanner("warn", "已保存 · 有效性未确认",
+        (probe.message || "探测未完成，可点「探测已保存 Cookie」重试。") +
+        (cookie.has_csrf ? "" : "另外还缺 CSRF，书架写入等需要它。") +
+        (cookie.saved_at ? `保存于 ${formatDateTime(cookie.saved_at)}。` : ""));
     } else if (cookie.stored && cookie.has_csrf) {
-      banner.className = "cookie-banner ok";
-      cookieStatus.textContent = probe && probe.state === "ok" ? "已保存 · Cookie 有效" : "已保存 · 含 CSRF";
-      cookieSub.textContent = cookie.saved_at
-        ? `账号功能可用 · 保存于 ${formatDateTime(cookie.saved_at)}`
-        : "账号功能可用。";
+      const detail = probe && probe.state === "ok"
+        ? `书架探测成功${probe.shelf_count != null ? `，书架 ${probe.shelf_count} 本` : ""} · 账号功能可用`
+        : "账号功能可用";
+      setCookieBanner("ok",
+        probe && probe.state === "ok" ? "已保存 · Cookie 有效" : "已保存 · 含 CSRF",
+        detail + (cookie.saved_at ? ` · 保存于 ${formatDateTime(cookie.saved_at)}` : ""));
     } else if (cookie.stored) {
-      banner.className = "cookie-banner bad";
-      cookieStatus.textContent = "已保存 · 缺 CSRF";
-      cookieSub.textContent = "书架写入等需要 CSRF，请重新网页登录或粘贴完整 Cookie。";
+      setCookieBanner("bad", "已保存 · 缺 CSRF",
+        (probe && probe.state === "ok" ? "书架探测成功，但" : "") +
+        "书架写入等需要 CSRF，请重新网页登录或粘贴完整 Cookie。");
     } else {
-      banner.className = "cookie-banner";
-      cookieStatus.textContent = "未保存";
-      cookieSub.textContent = "保存后账号请求自动带上，不用客户端持有。";
+      setCookieBanner("", "未保存", "保存后账号请求自动带上，不用客户端持有。");
     }
 
     const chart = $("chart");
@@ -921,7 +939,7 @@
     showLogin("");
   });
 
-  $("refresh").addEventListener("click", (event) => busy(event.currentTarget, load));
+  $("refresh").addEventListener("click", (event) => { clearCookieHold(); return busy(event.currentTarget, load); });
 
   $("refill").addEventListener("click", (event) => busy(event.currentTarget, async () => {
     if (await postJson("/admin/api/devices/refill", {})) await load();
@@ -943,16 +961,17 @@
     event.preventDefault();
     const raw = $("cookie-input").value.trim();
     if (!raw) return;
+    if ($("cookie-banner").dataset.busy || $("cookie-save").disabled) return;
     const saveBtn = $("cookie-save");
-    const notice = $("cookie-notice");
-    $("cookie-error").hidden = true;
+    const banner = $("cookie-banner");
+    $("cookie-input").removeAttribute("aria-invalid");
     saveBtn.disabled = true;
     saveBtn.setAttribute("aria-busy", "true");
     saveBtn.textContent = "保存并探测中…";
-    notice.dataset.busy = "1";
-    notice.className = "cookie-notice warn";
-    notice.textContent = "正在保存，并只读探测书架确认 Cookie 是否有效…";
-    notice.hidden = false;
+    clearCookieHold();
+    const busyToken = claimCookieBusy();
+    setCookieBanner("running", "正在保存并探测…",
+      "只读探测书架确认 Cookie 是否有效，稍等一下。");
     try {
       const response = await fetch("/admin/api/cookie", {
         method: "POST",
@@ -964,8 +983,9 @@
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         // 保存本身被拒（缺 session 等）：文本框保留，原因就地显示。
-        notice.className = "cookie-notice bad";
-        notice.textContent = `保存失败：${data.error || `HTTP ${response.status}`}（文本框已保留，可修正后重试）`;
+        $("cookie-input").setAttribute("aria-invalid", "true");
+        holdCookieBanner("bad", "保存失败",
+          `${data.error || `HTTP ${response.status}`}（文本框已保留，可修正后重试）`);
         return;
       }
       const probe = data.probe || {};
@@ -974,34 +994,38 @@
       }
       // 探测失败/未确认时保留文本框，方便核对后重试；结果由
       // state 里的 probe 渲染，刷新页面也不会丢。
+      releaseCookieBusy(busyToken);
       await load();
       if (probe.state === "failed" || probe.state === "unknown") {
-        notice.textContent = `${probe.message || "探测未通过。"}（文本框已保留，可修正后重试）`;
-        notice.hidden = false;
+        holdCookieBanner(probe.state === "failed" ? "bad" : "warn",
+          probe.state === "failed" ? "已保存 · 探测失败" : "已保存 · 有效性未确认",
+          `${(probe.message || "探测未通过。").replace(/^Cookie 已保存，但探测失败：/, "")}（文本框已保留，可修正后重试）`);
       }
     } catch (_) {
-      notice.className = "cookie-notice bad";
-      notice.textContent = "保存请求失败：无法连接后端（文本框已保留，可重试）";
+      holdCookieBanner("bad", "保存请求失败", "无法连接后端（文本框已保留，可重试）");
     } finally {
-      delete notice.dataset.busy;
+      releaseCookieBusy(busyToken);
       saveBtn.disabled = false;
       saveBtn.removeAttribute("aria-busy");
       saveBtn.textContent = "保存并探测";
+      load();
     }
   });
 
   $("cookie-login").addEventListener("click", async (event) => {
+    clearCookieHold();
     await busy(event.currentTarget, async () => {
       if (await postJson("/admin/api/cookie/login", {})) await load();
     });
     await load();
   });
 
-  $("cookie-capture").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+  $("cookie-capture").addEventListener("click", (event) => { clearCookieHold(); return busy(event.currentTarget, async () => {
     if (await postJson("/admin/api/cookie/capture", {})) await load();
-  }));
+  }); });
 
   $("cookie-renew").addEventListener("click", async (event) => {
+    clearCookieHold();
     await busy(event.currentTarget, async () => {
       if (await postJson("/admin/api/cookie/login", { renew: true })) await load();
     });
@@ -1014,18 +1038,19 @@
     // running - load() re-renders the correct disabled state.
     const button = event.currentTarget;
     if (button.disabled) return;
-    const notice = $("cookie-notice");
+    if ($("cookie-banner").dataset.busy) return;
+    const banner = $("cookie-banner");
     button.disabled = true;
     button.dataset.probing = "1";
     button.setAttribute("aria-busy", "true");
-    notice.dataset.busy = "1";
-    notice.className = "cookie-notice warn";
-    notice.textContent = "正在只读探测书架，确认已保存 Cookie 是否有效…";
-    notice.hidden = false;
+    clearCookieHold();
+    const busyToken = claimCookieBusy();
+    setCookieBanner("running", "正在探测已保存 Cookie…",
+      "只读探测书架确认登录态是否还有效，稍等一下。");
     try {
       await postJson("/admin/api/cookie/probe", {});
     } finally {
-      delete notice.dataset.busy;
+      releaseCookieBusy(busyToken);
       delete button.dataset.probing;
       button.removeAttribute("aria-busy");
       await load();
@@ -1034,6 +1059,7 @@
 
   $("cookie-remove").addEventListener("click", (event) => {
     if (!confirm("删除已保存的 Cookie？账号路由将恢复为请求体自带。")) return;
+    clearCookieHold();
     busy(event.currentTarget, async () => {
       if (await postJson("/admin/api/cookie/remove", {})) await load();
     });
