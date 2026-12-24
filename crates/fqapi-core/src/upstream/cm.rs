@@ -176,7 +176,7 @@ impl CM {
             let result = process(&cm);
             let work_ms = started.elapsed().as_millis();
             if wait_ms + work_ms >= 100 {
-                log::info!("cm slow: queue_ms={wait_ms} work_ms={work_ms}");
+                log::debug!("cm slow: queue_ms={wait_ms} work_ms={work_ms}");
             }
             result
         })

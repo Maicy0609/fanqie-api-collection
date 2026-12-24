@@ -168,7 +168,7 @@ async fn novel_decrypted_images(ctx: &Ctx, item_id: &str, show_html: bool) -> Op
     let payload = match fetch_novel_reader_content(ctx, item_id).await {
         Ok(v) => v,
         Err(err) => {
-            log::debug!("manga novel DH route failed, using remote links: {err}");
+            log::warn!("manga novel DH route failed, using remote links: {err}");
             return None;
         }
     };
@@ -178,7 +178,7 @@ async fn novel_decrypted_images(ctx: &Ctx, item_id: &str, show_html: bool) -> Op
     }
     let (imgs, html) = parse_and_download(ctx, &content, show_html).await;
     if imgs.is_empty() {
-        log::debug!("manga novel DH images empty, using remote links");
+        log::warn!("manga novel DH images empty, using remote links");
         return None;
     }
     if show_html {
@@ -390,7 +390,14 @@ async fn parse_and_download(ctx: &Ctx, content: &str, show_html: bool) -> (Vec<S
         return (Vec::new(), String::new());
     }
 
+    let wanted = pic_infos.len();
     let downloaded = download::download_pictures(ctx, &key_bytes, &pic_infos).await;
+    let got = downloaded.iter().flatten().count();
+    if got < wanted {
+        // Per-image failures used to be skipped silently, down to an
+        // empty images list under a green 200.
+        log::warn!("manga image download partial got={got} want={wanted}");
+    }
 
     let mut urls: Vec<String> = Vec::new();
     let mut html = String::new();
@@ -3041,7 +3048,7 @@ fn handle<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value
         let content = match get_content(ctx, &item_id, params).await {
             Ok(c) => c,
             Err(err) => {
-                log::debug!("manga primary content failed: {err}");
+                log::warn!("manga primary content failed: {err}");
                 // Book-level materials cannot identify this chapter. A failed
                 // chapter fallback must stay an error, never another chapter.
                 return fallback_from_full_chapter(ctx, &item_id, params, show_html).await;

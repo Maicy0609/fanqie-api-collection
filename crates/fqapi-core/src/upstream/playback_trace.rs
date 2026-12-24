@@ -106,7 +106,9 @@ pub(crate) async fn within<F: Future>(
         route: "-",
         exchange: Arc::new(Mutex::new(PlaybackExchange::default())),
     };
-    log::info!("v5 trace request={request_id} purpose={purpose} event=start in_flight={in_flight}");
+    log::debug!(
+        "v5 trace request={request_id} purpose={purpose} event=start in_flight={in_flight}"
+    );
     TRACE.scope(trace, work).await
 }
 

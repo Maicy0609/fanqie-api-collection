@@ -38,6 +38,28 @@ fn comment_list_failed(primary: &ApiResult<Value>) -> bool {
     }
 }
 
+/// Fallback trace: which primary failure sent us to the ugc route, so a
+/// comment/list surface that is down for good is visible instead of
+/// being silently propped up by the fallback.
+fn log_comment_fallback(route: &str, primary: &ApiResult<Value>) {
+    match primary {
+        Ok(v) => {
+            let (code, message) =
+                crate::core_log::envelope_rejection(v).unwrap_or((0, String::new()));
+            log::warn!(
+                "comments route={route} primary_rejected code={code} message={message} fallback=ugc"
+            );
+        }
+        Err(error) => {
+            log::warn!(
+                "comments route={route} primary_failed status={} error={} fallback=ugc",
+                error.status(),
+                crate::core_log::sanitize_log_text(error.message(), 200)
+            );
+        }
+    }
+}
+
 /// 书评/剧评回退（2026-12-19 实测）：comment/list 整面 110001 时
 /// 回退 ugc novel_comment/book（series_id 作 book_id 同样通），
 /// 返回 data.comment[]，分页靠 offset。
@@ -325,6 +347,7 @@ fn handle_book_reviews<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, Ap
         if !comment_list_failed(&primary) {
             return primary;
         }
+        log_comment_fallback("book_reviews", &primary);
         legacy_book_comments(
             ctx,
             &group_id,
@@ -382,6 +405,7 @@ fn handle_playlet_comments<'a>(
         if !comment_list_failed(&primary) {
             return primary;
         }
+        log_comment_fallback("book_reviews", &primary);
         legacy_book_comments(
             ctx,
             &series_id,
@@ -1194,6 +1218,7 @@ fn handle_paragraph_reviews<'a>(
         if !failed {
             return primary;
         }
+        log_comment_fallback("paragraph_reviews", &primary);
         let mut qparams = reading724_params();
         for (k, v) in [
             ("book_id", book_id.clone()),

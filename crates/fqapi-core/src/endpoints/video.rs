@@ -261,7 +261,7 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
         if matches!(resolved, VideoSourceResolution::NotFound)
             && legacy_raw_response_has_playable_url(&parsed)
         {
-            log::info!(
+            log::debug!(
                 "stream trace request={source_trace_id} purpose={purpose} event=final mode={} selected_source={} bodies=1 quality_count=0 result=legacy_raw",
                 if stream_mode { "stream" } else { "single" },
                 answered.route.tag(),
@@ -747,7 +747,7 @@ async fn rotate_playback_identity(
         .map_or((0, "other"), |trace| (trace.request_id, trace.purpose));
     match tokio::time::timeout_at(deadline, ctx.up.rotate_playback_identity(failed)).await {
         Ok(Ok(device)) => {
-            log::info!("v5 trace request={request_id} purpose={purpose} event=rotate result=ok");
+            log::debug!("v5 trace request={request_id} purpose={purpose} event=rotate result=ok");
             Some(device.device_id)
         }
         Ok(Err(_)) => {
@@ -832,7 +832,7 @@ async fn fetch_playback_model(
                 .exchange
                 .body_len
                 .map_or_else(|| "-".to_string(), |length| length.to_string());
-            log::info!(
+            log::debug!(
                 "v5 trace request={request_id} purpose={purpose} event=door route={} http_status={status} body_len={body_len} elapsed_ms={} result={result} envelope={} reprobe={reprobe}",
                 route.tag(),
                 started.elapsed().as_millis(),
@@ -1134,7 +1134,7 @@ async fn fetch_parsed_playback_model(
             raw.len(),
         );
     }
-    log::info!(
+    log::debug!(
         "v5 trace request={request_id} purpose={purpose} source={source} event=fetch body_len={} model_count={}",
         raw.len(),
         parsed.models.len(),
@@ -1868,12 +1868,12 @@ async fn extract_stream_variants(
             }));
         }
     }
-    log::info!(
+    log::debug!(
         "stream trace request={source_trace_id} source={source} event=variants_body elapsed_ms={} playable_tiers={local_tiers} fallback_models={fallback_models}",
         trace_started.elapsed().as_millis(),
     );
     for (model_id, from_cache, batch) in futures::future::join_all(fallback_requests).await {
-        log::info!(
+        log::debug!(
             "stream trace request={source_trace_id} source={source} model={model_id} event=variants_fallback elapsed_ms={} from_cache={from_cache} playable_tiers={}",
             trace_started.elapsed().as_millis(),
             playable_variant_tier_count(&batch.rows),
@@ -2165,7 +2165,7 @@ fn merge_variant_rows_counted(scored: Vec<(i64, Value)>) -> (Vec<Value>, usize) 
 fn body_envelope(resp: &Value) -> String {
     let keys = resp
         .as_object()
-        .map(|map| map.keys().cloned().collect::<Vec<_>>())
+        .map(|map| map.keys().take(12).cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     let mut line = format!(
         "keys={keys:?} data={} code={} message={}",
@@ -2183,7 +2183,9 @@ fn body_envelope(resp: &Value) -> String {
 fn envelope_scalar(resp: &Value, names: &[&str]) -> String {
     for name in names {
         match resp.get(*name) {
-            Some(Value::String(text)) => return text.chars().take(120).collect(),
+            Some(Value::String(text)) => {
+                return crate::core_log::sanitize_log_text(text, 120);
+            }
             Some(Value::Null) | None => continue,
             Some(other) => return other.to_string(),
         }
@@ -2281,7 +2283,9 @@ fn variant_rows_from_entries(
         let Some((url, key)) = decrypt_variant_entry(info, key_seed.as_deref()) else {
             // 地址解不出来是静默丢**整档**的一类——`4e85437` 修过同款缺陷,且
             // 实测夹具的 `main_url` 形态一向比线上少,缺陷容易被盖住,所以留告警。
-            log::warn!("variant {slot} dropped, url undecodable ({w}x{h} {name})");
+            // Aggregated below: one line per dropped tier let a bad
+            // upstream response flood the log.
+            let _ = (slot, w, h, &name);
             counts.dropped.no_url += 1;
             continue;
         };
@@ -2302,6 +2306,12 @@ fn variant_rows_from_entries(
                 "key_hex": hex::encode(&key),
             }),
         ));
+    }
+    if counts.dropped.no_url > 0 {
+        log::warn!(
+            "variant tiers dropped url_undecodable count={}",
+            counts.dropped.no_url
+        );
     }
     rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     counts.kept = rows.len();

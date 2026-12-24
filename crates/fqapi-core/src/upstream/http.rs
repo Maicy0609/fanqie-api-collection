@@ -95,7 +95,7 @@ async fn inflate_response(
         let result = inflate_body(body, limit);
         let work_ms = started.elapsed().as_millis();
         if wait_ms + work_ms >= 100 {
-            log::info!(
+            log::debug!(
                 "gunzip slow: queue_ms={wait_ms} work_ms={work_ms} input_bytes={input_bytes}"
             );
         }
@@ -561,7 +561,7 @@ fn log_http_trace(
     let head_ms = opt_ms(metrics.head);
     let body_ms = opt_ms(metrics.body);
     let inflate_ms = opt_ms(metrics.inflate);
-    log::info!(
+    log::debug!(
         "v5 http request={request} purpose={purpose} attempt={attempt} device={device} in_flight={in_flight} route={route} envelope={envelope} result={result} status={status} http_status={status} http={http} redirected={redirected} hops={hops} final_method={final_method} content_len={content_len} encoding={encoding} raw_bytes={raw_bytes} raw_chunks={raw_chunks} gzip={gzip} gzip_outcome={gzip_outcome} body_len={body_len} req_body_len={req_body_len} head_ms={head_ms} body_ms={body_ms} inflate_ms={inflate_ms}"
     );
 }

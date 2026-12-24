@@ -249,7 +249,7 @@ impl UpstreamClient {
             let stub_matches = headers.iter().any(|(name, value)| {
                 name.eq_ignore_ascii_case("x-ss-stub") && value.eq_ignore_ascii_case(&stub)
             });
-            log::info!(
+            log::debug!(
                 "v5 trace request={} purpose={} attempt={} device={} in_flight={} event=send route={} envelope={envelope} body_bytes={} stub_matches={stub_matches}",
                 trace.request_id,
                 trace.purpose,
@@ -322,7 +322,7 @@ impl UpstreamClient {
                 match self.do_resp(&req, body_limit, auth_is_device_failure).await {
                     Ok((body, _)) if retry_empty_body && body.is_empty() => {
                         if let Some(trace) = super::playback_trace::current() {
-                            log::info!(
+                            log::warn!(
                                 "v5 playback empty response request={} purpose={} attempt={} device={} in_flight={} retryable={}",
                                 trace.request_id,
                                 trace.purpose,
@@ -332,7 +332,7 @@ impl UpstreamClient {
                                 attempt < TRANSIENT_RETRIES,
                             );
                         } else {
-                            log::info!(
+                            log::warn!(
                                 "v5 playback empty response attempt={} retryable={}",
                                 attempt + 1,
                                 attempt < TRANSIENT_RETRIES,
@@ -355,6 +355,13 @@ impl UpstreamClient {
                 Err(err @ ClientError::Transient { retry_after, .. })
                     if allow_retry && attempt < TRANSIENT_RETRIES =>
                 {
+                    // Same-device retry used to be silent on success: a
+                    // main chain held up only by retries was invisible.
+                    log::warn!(
+                        "upstream transient retry attempt={} error={}",
+                        attempt + 1,
+                        crate::core_log::sanitize_log_text(&err.to_string(), 200)
+                    );
                     if !super::budget::retry_pause(retry_after.unwrap_or(delay)).await {
                         return Err(err);
                     }
@@ -406,6 +413,7 @@ impl UpstreamClient {
                     Err(_) => {
                         // A pin miss (device rotated out) falls back to the
                         // pool rotation on the next attempt.
+                        log::warn!("upstream device pin miss, falling back to pool rotation");
                         next_pin = None;
                         self.pool
                             .get()
@@ -424,13 +432,23 @@ impl UpstreamClient {
             attempt.url = substitute_device(&req.url, &dev);
             attempt.pin = None;
             if attempt.chapter_envelope {
-                if let Ok((u, h)) = crate::sign::v5::chapter_envelope_url(
+                match crate::sign::v5::chapter_envelope_url(
                     &attempt.url.clone(),
                     attempt.body.as_deref().unwrap_or(&[]),
                     &dev.device_id,
                 ) {
-                    attempt.url = u;
-                    attempt.headers.extend(h);
+                    Ok((u, h)) => {
+                        attempt.url = u;
+                        attempt.headers.extend(h);
+                    }
+                    Err(error) => {
+                        // Downgrading to the legacy bag is a known cause
+                        // of chapter code=110; it must not be silent.
+                        log::warn!(
+                            "chapter envelope downgrade to legacy bag error={}",
+                            crate::core_log::sanitize_log_text(&error, 200)
+                        );
+                    }
                 }
             }
 
@@ -456,7 +474,10 @@ impl UpstreamClient {
                         if super::budget::remaining().is_some_and(|left| left.is_zero()) {
                             return Err(err);
                         }
-                        let _ = self.pool.replace_failed(&dev.device_id).await;
+                        log::warn!("upstream device rejected, rotating device error={err}");
+                        if let Err(error) = self.pool.replace_failed(&dev.device_id).await {
+                            log::warn!("device replace_failed failed: {error}");
+                        }
                         pin = None;
                         if !super::budget::retry_pause(Duration::from_millis(100)).await {
                             return Err(err);
@@ -512,7 +533,7 @@ impl UpstreamClient {
             let request = self.do_resp_with_transient_retry(
                 || {
                     if let Some(trace) = super::playback_trace::current() {
-                        log::info!(
+                        log::debug!(
                             "v5 trace request={} purpose={} attempt={} device={} event=identity cdid_fallback_used={} registration_version_known={}",
                             trace.request_id,
                             trace.purpose,
@@ -548,7 +569,7 @@ impl UpstreamClient {
                     // on the same identity is exactly the loop that never
                     // recovers, so the body is handed back with its identity.
                     if let Some(trace) = super::playback_trace::current() {
-                        log::info!(
+                        log::warn!(
                             "v5 playback empty response request={} purpose={} attempt={} device={} in_flight={}",
                             trace.request_id,
                             trace.purpose,
@@ -557,7 +578,7 @@ impl UpstreamClient {
                             trace.in_flight,
                         );
                     } else {
-                        log::info!("v5 playback empty response");
+                        log::warn!("v5 playback empty response");
                     }
                     return Ok((Vec::new(), dev));
                 }
@@ -571,7 +592,10 @@ impl UpstreamClient {
                         if super::budget::remaining().is_some_and(|left| left.is_zero()) {
                             return Err(err);
                         }
-                        let _ = self.pool.replace_failed(&dev.device_id).await;
+                        log::warn!("upstream device rejected, rotating device error={err}");
+                        if let Err(error) = self.pool.replace_failed(&dev.device_id).await {
+                            log::warn!("device replace_failed failed: {error}");
+                        }
                         if !super::budget::retry_pause(Duration::from_millis(100)).await {
                             return Err(err);
                         }
@@ -647,7 +671,10 @@ impl UpstreamClient {
                         if super::budget::remaining().is_some_and(|left| left.is_zero()) {
                             return Err(err);
                         }
-                        let _ = self.pool.replace_failed(&dev.device_id).await;
+                        log::warn!("upstream device rejected, rotating device error={err}");
+                        if let Err(error) = self.pool.replace_failed(&dev.device_id).await {
+                            log::warn!("device replace_failed failed: {error}");
+                        }
                         if !super::budget::retry_pause(Duration::from_millis(100)).await {
                             return Err(err);
                         }
@@ -722,7 +749,7 @@ impl UpstreamClient {
         if !data.is_empty() {
             return Ok((data, device.device_id));
         }
-        log::info!("v5 playback empty response route=anon event=refresh");
+        log::warn!("v5 playback empty response route=anon event=refresh");
         match self
             .playback_identity
             .refresh_after_empty(&device.device_id)
