@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- **books/batch 上游空响应**：首版把 id 列表发成 `book_ids` 且走 b 机 host，2026-12-24 实机上游空响应（chapters/infos 同批 code=0，证明省略 `klink_egdi` 不是病因）；按 ui70/novel-core `8828951` 配方改单数 `book_id` 逗号拼串、c 机 host，并补五个固定业务参数（book_type/use_shelf_book_type/from/get_related_audio_infos/need_special_url 写死官方默认值、不透传调用方）。待实机复测。
+
 - **related 的 cdid 一直是假值**：`cdid={cdid}` 经参数袋编码后占位符未还原，`substitute_device` 匹配不到，上游一直收到百分号编码的 `%7Bcdid%7D`（签名自洽、不报错）；现 `restore_placeholders` 补齐 `{cdid}`/`{openudid}` 还原（缺口来源 ui70/novel-core `52254d9`，GPL-3.0；实现自写），related 改发池内设备真实 cdid，响应形状不变。新增 util 单测与 related mock 契约测试（identical 70→69、deviates 37→38、local_only 18→19，已登记 UPSTREAM §3.3）。
 
 - **core 日志审计全修（P1+P2）**：上游业务码拒绝（110001/110/101144 等）此前透传无痕、账号三路由失败包成 `code:0` 且零日志、写面业务拒绝显示成功，现 dispatch 信封嗅探 + 账号路由补 warn（响应语义与 `code:0` 包装不变，只补观测）；错误串源头去 URL（reqwest `without_url`，device_id/iid/搜索词不再进日志与错误响应）、注册响应体改信封摘要、`{secret_key}` 占位代换告警；日志出口加固：消息 ESC/CR/LF 净化防注入、install 失败终端兜底不再全哑、轮换失败截断兜底防无界增长、文件/终端同时间戳、折叠摘要定时 flush；重试/换设备/评论·正文·漫画·听书·书旗回退全部留痕，取流 trace 降 debug（`RUST_LOG=debug` 可开，正常取流只剩 final 一行 info），400 warn/500 error 分级，healthz/favicon/admin 轮询成功行不进 `access.log`。新增 7 个上游偏离文件（identical 77→70、deviates 30→37，已登记 UPSTREAM §3.3）。

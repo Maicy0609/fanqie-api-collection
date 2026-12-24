@@ -8,8 +8,9 @@
 //! 顺序请求）、不发送上游硬编码的 `klink_egdi`、参数本地校验、
 //! 部分片失败保留成功片并标记 `partial`。
 //!
-//! 未经真实探测：上游参数名与 `klink_egdi` 可省性均未验证
-//! （待 Maicy 批准有界对照探测）。本文件只用 mock 上游钉住
+//! 2026-12-24 Maicy 实机：chapters/infos code=0；books/batch
+//! 发 `book_ids` 空响应后按 8828951 改单数 `book_id`+c 机+
+//! 五固定参数，待复测。本文件只用 mock 上游钉住
 //! 本实现的路由、请求形状、上限与合并语义，不证明上游接受。
 
 use fqapi_core::endpoints::router::match_rest_path;
@@ -122,11 +123,21 @@ async fn books_batch_dedupes_and_sends_no_klink() {
     assert_eq!(req.method, "GET");
     assert_eq!(req.path, "/reading/bookapi/multi-detail/v");
     assert!(
-        req.query.contains("book_ids=111,222"),
+        req.query.contains("book_id=111,222"),
         "query: {}",
         req.query
     );
     assert!(req.query.contains("aid=1967"), "query: {}", req.query);
+    for extra in [
+        "book_type=0",
+        "use_shelf_book_type=0",
+        "from=2",
+        "get_related_audio_infos=1",
+        "need_special_url=false",
+    ] {
+        assert!(req.query.contains(extra), "missing {extra}: {}", req.query);
+    }
+    assert!(!req.query.contains("book_ids="), "query: {}", req.query);
     // cdid 必须被设备身份替换，而不是百分号编码的假占位符。
     assert!(req.query.contains("cdid=cdid-"), "query: {}", req.query);
     assert!(!req.query.contains("%7Bcdid%7D"), "query: {}", req.query);
@@ -221,7 +232,7 @@ async fn books_batch_slices_at_100_and_merges() {
         let first = req
             .query
             .split('&')
-            .find_map(|pair| pair.strip_prefix("book_ids="))
+            .find_map(|pair| pair.strip_prefix("book_id="))
             .and_then(|ids| ids.split(',').next())
             .unwrap_or("")
             .to_string();

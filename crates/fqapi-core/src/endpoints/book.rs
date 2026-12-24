@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::endpoints::base::{
     dragon_read_headers, dragon_read_json_headers, Upstream, UpstreamMode, UpstreamRequestSpec,
-    HOST_FQNOVEL, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
+    HOST_FQNOVEL, HOST_FQNOVELC, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
 };
 use crate::endpoints::util::{clean_item_ids, default_val, go_query_escape, user_agent_headers};
 use crate::endpoints::{Ctx, Params, Server};
@@ -579,8 +579,9 @@ fn book_share<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<V
 //   3. 参数白名单 + 本地校验（纯数字 id、去重保序、超限 400），
 //      不透传调用方任意参数；部分片失败保留已成功片并显式标记
 //      `partial`/`failed_slices`，不静默丢弃。
-// 上游参数名（`book_ids` / `item_ids` / 可选 `book_id`）同样未经
-// 真实探测确认，mock 测试只钉住本实现的请求形状。
+// 2026-12-24 Maicy 实机：chapters/infos code=0（klink 可省、
+// item_ids 正确）；books/batch 发 `book_ids`+b 机上游空响应，
+// 已按 8828951 配方改单数 `book_id`+c 机+五固定参数，待复测。
 // -------------------------------------------------------------------------
 
 const BOOKS_BATCH_PATH: &str = "/reading/bookapi/multi-detail/v";
@@ -659,7 +660,7 @@ fn batch_read_url(path: &str, business: &[(&str, String)]) -> String {
         })
         .collect::<Vec<_>>()
         .join("&");
-    format!("{HOST_FQNOVEL}{path}?{query}")
+    format!("{HOST_FQNOVELC}{path}?{query}")
 }
 
 async fn batch_read_slice(ctx: &Ctx, url: String) -> ApiResult<Value> {
@@ -811,7 +812,21 @@ fn books_batch<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<
         let mut slices = Vec::new();
         // 顺序请求：总上限已封顶 2 片，不并行放大上游压力。
         for chunk in ids.chunks(BOOKS_BATCH_SLICE) {
-            let url = batch_read_url(BOOKS_BATCH_PATH, &[("book_ids", chunk.join(","))]);
+            // 8828951 配方：id 列表键是单数 `book_id`（逗号拼串），
+            // 不是 `book_ids`——2026-12-24 Maicy 实机发 book_ids 上游
+            // 空响应。另带五个固定业务参数（写死官方默认值，不透传
+            // 调用方）；host 为 c 机（batch_read_url）。
+            let url = batch_read_url(
+                BOOKS_BATCH_PATH,
+                &[
+                    ("book_id", chunk.join(",")),
+                    ("book_type", "0".to_string()),
+                    ("use_shelf_book_type", "0".to_string()),
+                    ("from", "2".to_string()),
+                    ("get_related_audio_infos", "1".to_string()),
+                    ("need_special_url", "false".to_string()),
+                ],
+            );
             slices.push(batch_read_slice(ctx, url).await);
         }
         merge_batch_slices(slices)
@@ -887,9 +902,9 @@ mod batch_read_tests {
 
     #[test]
     fn batch_read_url_carries_bag_and_cdid_without_klink() {
-        let url = batch_read_url(BOOKS_BATCH_PATH, &[("book_ids", "111,222".to_string())]);
-        assert!(url.starts_with(&format!("{HOST_FQNOVEL}{BOOKS_BATCH_PATH}?")));
-        assert!(url.contains("book_ids=111,222"));
+        let url = batch_read_url(BOOKS_BATCH_PATH, &[("book_id", "111,222".to_string())]);
+        assert!(url.starts_with(&format!("{HOST_FQNOVELC}{BOOKS_BATCH_PATH}?")));
+        assert!(url.contains("book_id=111,222"));
         assert!(url.contains("cdid={cdid}"));
         assert!(url.contains("device_id={device_id}"));
         assert!(url.contains("iid={install_id}"));
