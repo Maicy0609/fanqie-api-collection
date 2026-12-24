@@ -4,15 +4,15 @@
 [![Release](https://img.shields.io/github/v/release/Maicy0609/fanqie-api-collection)](https://github.com/Maicy0609/fanqie-api-collection/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 81 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
+**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 80 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
 
 它移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，改成独立服务后前端可以多平台复用、前后端分离、并接入第三方工具。当前发布版本 **v0.6.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 现在支持什么功能
 
-> 本段随版本及时更新，反映当前 master 的实际能力（81 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
+> 本段随版本及时更新，反映当前 master 的实际能力（80 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
 
-- **小说**：搜索（含联想词 suggest）、详情与批量详情 `books/batch`（≤200 本，未真实验证）、目录、批量章节信息 `chapters/infos`（≤100 章，未真实验证）、正文（aid=8662 全信封签名主路径，空 body/110 时自动回退 full/novel）、批量章节 batch、章节摘要、本章说
+- **小说**：搜索（含联想词 suggest）、详情、目录、批量章节信息 `chapters/infos`（≤100 章，2026-12-24 实机 code=0）、正文（aid=8662 全信封签名主路径，空 body/110 时自动回退 full/novel）、批量章节 batch、章节摘要、本章说
 - **短剧**：剧集详情与批量详情、取流（CDN 地址 + `key_hex`，或服务端下载解密缓存；清晰度列表每档可选带备用直链 `backup_urls`、码率与文件大小）、剧评
 - **漫画 / 听书**：漫画图片解密缓存；音频播放、音色列表与时间点；另有书旗（Shuqi）独立源
 - **评论**：段评正文与发表（已真实验证）、段评回复（已真实验证）、书评、剧评、弹幕发表（已真实验证）、回复列表、点赞；剧评/弹幕/回复/digg 为登录绑定写，须 `--account-write` + 已保存 Cookie；上游 comment/list 故障（Code=110001）时段评/书评/剧评自动回退 ugc 接口
@@ -350,7 +350,7 @@ dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS 处
 crates/fqapi-core/     # 从 fqapp/rust 移植的核心（偏离见 docs/UPSTREAM.md §3）
   src/runtime/         # 进程级状态：init / shutdown / 取消 / 超时
   src/dispatch.rs      # 唯一分发器（Request -> Response，HTTP 形状）
-  src/endpoints/       # 58 个已注册 API / 81 条文档路径（含书旗 4 条、1 条未实现路径）
+  src/endpoints/       # 57 个已注册 API / 80 条文档路径（含书旗 4 条、1 条未实现路径）
   src/sign/            # x-argus / x-ladon / x-gorgon / simon / sm3 / 短剧 V5
   src/device/          # 设备池 + 四步注册 + 池文件加密
   src/upstream/        # 带签名的 HTTP、设备轮换、CM/DH 握手、播放门与预算
@@ -387,7 +387,7 @@ docs/
 ## 客户端
 
 `clients/python/` 是一个纯标准库的参考实现和端到端测试驱动器；它只覆盖常用子集，
-不是 81 条路径的完整客户端，接口契约以 [`docs/API.md`](docs/API.md) 为准：
+不是 80 条路径的完整客户端，接口契约以 [`docs/API.md`](docs/API.md) 为准：
 
 ```bash
 export FQ_API_TOKEN=your-token

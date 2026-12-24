@@ -184,18 +184,13 @@ const DEVICE_BOUND_WRITE_APIS: &[&str] = &[
 ];
 
 /// APIs that may receive the operator's stored account cookie via the
-/// shell's internal header: the device-bound writes (login-gated
-/// upstream) plus `books_batch`, whose anonymous upstream recipe
-/// returns empty responses on every host (2026-12-25 live + sandbox
-/// tests, klink included), so the stored cookie is tried as a
-/// login-gated read. Unlike the writes, `books_batch` stays usable
-/// without a cookie (anonymous recipe) and without `--account-write`;
-/// the shell only injects when account routes are enabled.
+/// shell's internal header: exactly the device-bound writes, which are
+/// login-gated upstream. The shell only injects when account routes
+/// are enabled.
 const STORED_COOKIE_APIS: &[&str] = &[
     "playlet_comment_add",
     "playlet_comment_digg",
     "playlet_comment_reply",
-    "books_batch",
 ];
 
 /// Whether `path` may be handed the stored cookie by the shell.

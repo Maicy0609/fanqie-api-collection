@@ -64,7 +64,6 @@ ROUTE_REQUIRED = {
     },
     ("GET", "/api/v1/videos/{video_id}/danmaku"): {"series_id"},
     ("GET", "/api/v1/series/batch"): {"series_ids"},
-    ("GET", "/api/v1/books/batch"): {"ids"},
     ("GET", "/api/v1/chapters/infos"): {"item_ids"},
     ("GET", "/api/v1/chapters/{item_id}/paragraphs/{para_id}/comments"): {
         "book_id",

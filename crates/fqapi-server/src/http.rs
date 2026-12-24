@@ -293,10 +293,9 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
 
     let body = inject_stored_cookie(&state, parts.uri.path(), body);
     // Login-bound comment writes (剧评/弹幕/回复/digg) need the stored
-    // cookie upstream (2026-12-20 live finding), and books/batch tries
-    // it as a login-gated read after every anonymous recipe returned
-    // empty (2026-12-25). Hand it to core via an internal header only
-    // for those routes and only while account routes are enabled; the
+    // cookie upstream (2026-12-20 live finding). Hand it to core via an
+    // internal header only for those routes and only while account
+    // routes are enabled; the
     // client's own header of the same name is always dropped so it
     // cannot spoof the injection.
     let mut headers: Vec<(String, String)> = parts

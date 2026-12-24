@@ -1,5 +1,5 @@
 //! Book-family endpoints: `book_detail_legacy`, `book`, `directory`,
-//! `books_batch`, `chapter_infos` (batch read, independent addition),
+//! `chapter_infos` (batch read, independent addition),
 //! `novel_detail`, `related`, `forum_id`, `item_info` and `book_share`.
 //! Port of `book_detail_legacy.go`, `book.go`, `directory.go`,
 //! `novel_detail.go`, `related.go`, `forum_id.go`, `iteminfo.go` and
@@ -14,10 +14,10 @@ use serde_json::{json, Value};
 
 use crate::endpoints::base::{
     dragon_read_headers, dragon_read_json_headers, Upstream, UpstreamMode, UpstreamRequestSpec,
-    HOST_FQNOVEL, HOST_FQNOVELA, HOST_FQNOVELC, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
+    HOST_FQNOVEL, HOST_FQNOVELC, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
 };
 use crate::endpoints::util::{clean_item_ids, default_val, go_query_escape, user_agent_headers};
-use crate::endpoints::{Ctx, Params, Server, INTERNAL_COOKIE_KEY};
+use crate::endpoints::{Ctx, Params, Server};
 use crate::error::{ApiError, ApiResult};
 use crate::sign::abogus::generate_a_bogus;
 
@@ -563,44 +563,27 @@ fn book_share<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<V
 }
 
 // -------------------------------------------------------------------------
-// books_batch / chapter_infos（批量只读，独立维护新增）
+// chapter_infos（批量只读，独立维护新增）
 //
 // 协议事实来源：ui70/novel-core 提交 8828951 的静态审计（2026-12-24，
-// 见 docs/UPSTREAM.md §3.3 登记）——官方 `bookapi/multi-detail/v`
-// 按 100 本/片、`directory/all_infos/v` 按 50 章/片，DeviceSigned +
-// reading724 参数袋 + Cronet 头 + cdid。本实现为独立重写，不抄上游
-// 代码，且与上游有三处有意不同：
-//   1. 总上限：books 最多 200 个 id、chapters 最多 100 个 id
-//      （各最多 2 片，顺序请求不并行放大）；上游无总上限。
-//   2. 硬编码 `klink_egdi` 只加 books/batch：上游四处共用同一
-//      长效标识值、全安装共享。chapters/infos 已实机 code=0
-//      证明可省、继续省略；books/batch 三配方（见下）仍空响应
-//      后，Maicy 于 2026-12-25 批准抄值，只加入 books/batch
-//      请求（见 BOOKS_BATCH_KLINK_EGDI 来源注释），不接受
-//      调用方传入。带 klink 的版本待实机复测，见 docs/API.md。
-//   3. 参数白名单 + 本地校验（纯数字 id、去重保序、超限 400），
-//      不透传调用方任意参数；部分片失败保留已成功片并显式标记
-//      `partial`/`failed_slices`，不静默丢弃。
-// 2026-12-24/25 Maicy 实机：chapters/infos code=0；books/batch
-// 改单数 `book_id`+c 机+五固定参数、再对齐 params 构造三配方
-// 后仍空响应，剩余 wire 差异只剩缺 klink，故按上述批准补齐；
-// 三配方回退与 recipe 日志保留，见 books_batch_slice 注释。
+// 见 docs/UPSTREAM.md §3.3 登记）——官方 `directory/all_infos/v`
+// 按 50 章/片，DeviceSigned + reading724 参数袋 + Cronet 头 + cdid。
+// 本实现为独立重写，不抄上游代码，且与上游有意不同：总上限
+// 100 个 id（最多 2 片，顺序请求不并行放大；上游无总上限）、
+// 参数白名单 + 本地校验（纯数字 id、去重保序、超限 400，不透传
+// 调用方任意参数）、部分片失败保留已成功片并显式标记
+// `partial`/`failed_slices` 不静默丢弃、不发送 `klink_egdi`
+// （2026-12-24 Maicy 实机 code=0 已证明可省）。
+// 同批的 books/batch（官方 `bookapi/multi-detail/v`）已于
+// 2026-12-25 砍除：多配方（单数 book_id + 五固定参数、params
+// 排序编码三 host 回退、批准抄入的 klink_egdi）与已保存 Cookie
+// 注入试登录态读法后，上游仍空响应，不再保留该路由。
 // -------------------------------------------------------------------------
 
-const BOOKS_BATCH_PATH: &str = "/reading/bookapi/multi-detail/v";
 const CHAPTER_INFOS_PATH: &str = "/reading/bookapi/directory/all_infos/v";
 /// 上游切片大小（审计事实）；总上限取 2 片，封顶单请求的上游调用数。
-const BOOKS_BATCH_SLICE: usize = 100;
-const BOOKS_BATCH_MAX: usize = 200;
 const CHAPTER_INFOS_SLICE: usize = 50;
 const CHAPTER_INFOS_MAX: usize = 100;
-
-/// books/batch 专用 `klink_egdi` 值：抄自 ui70/novel-core 提交
-/// `8828951` 的 `KLINK_EGDI` 常量（GPL-3.0），Maicy 于
-/// 2026-12-25 批准抄值。这是本文件唯一抄入的上游字面值，
-/// 只随 books/batch 上游请求发送；chapters/infos 已实机证明
-/// 可省、不发送，调用方也不能传入或覆盖。
-const BOOKS_BATCH_KLINK_EGDI: &str = "AALICSHyibT6nso6vVhSmUYe_M0JfTI3jPPJpWMYHGCMGTCBcTviDZNx";
 
 /// 逗号分隔的数字 id 列表：去空白、去重保序、非空、单 id ≤19 位、
 /// 总数（去重后）不超过 `max`。超限与格式错误一律本地 400，
@@ -651,7 +634,7 @@ fn optional_numeric_id(raw: &str, param: &str) -> ApiResult<Option<String>> {
 /// 编码后无法被 `substitute_device` 替换（现行 related 同款问题，
 /// 修复另行处理）；raw 模板里的字面占位符可正常替换。业务值均为
 /// 已校验的数字 id 与逗号，参数袋为固定常量，逐值转义后拼接安全。
-/// 现仅 chapters/infos 走此路径，有意不带 `klink_egdi`
+/// chapters/infos 走此路径，有意不带 `klink_egdi`
 /// （已实机 code=0 证明可省，见本节头注释）。
 fn batch_read_url(path: &str, business: &[(&str, String)]) -> String {
     let mut pairs: Vec<(String, String)> = business
@@ -817,155 +800,6 @@ fn merge_batch_slices(slices: Vec<ApiResult<Value>>) -> ApiResult<Value> {
     Ok(base)
 }
 
-// books/batch 一片的候选配方（有界顺序回退，最多 3 种）。
-//
-// 2026-12-25 Maicy 复测：raw_url 手工拼（业务参数在前、逗号字面）
-// + c 机仍上游空响应，而同形状的 chapters/infos code=0。逐字段
-// 对照 ui70/novel-core `8828951` 后剩余 wire 差异只有三项：
-// query 顺序（上游 encode_query 字典序）、逗号 `%2C`（上游编码、
-// 我们字面）、缺硬编码 `klink_egdi`。前两项已由 params 构造
-// 对齐，三配方复测仍空响应后 Maicy 于 2026-12-25 批准抄
-// klink 值（来源见 BOOKS_BATCH_KLINK_EGDI），三配方现均携带。
-// 配方 1 与上游构造逐项对齐（params 路径、排序、`%2C`、c 机、
-// klink）；配方 2/3 换 b/a 机判别 host 因素。仅空响应/解析
-// 失败时才回退，间隔 1 秒，日志标明哪种配方成功。
-/// Stored-cookie headers for books/batch: the cookie arrives only via
-/// the internal param dispatch fills from the server shell (caller
-/// query values are stripped there). Absent cookie keeps the anonymous
-/// recipe; a present one is shape-checked locally (bounded length,
-/// printable ASCII, session field) before it can reach the
-/// account-bound upstream, and its value never enters logs.
-fn books_batch_headers(params: &Params) -> ApiResult<(Vec<(String, String)>, bool)> {
-    let cookie = params.get_str(INTERNAL_COOKIE_KEY);
-    let cookie = cookie.trim();
-    let mut headers = novel_detail_headers();
-    if cookie.is_empty() {
-        return Ok((headers, false));
-    }
-    let has_session = cookie.split(';').any(|part| {
-        part.trim().split_once('=').is_some_and(|(k, v)| {
-            matches!(k, "sessionid" | "sessionid_ss" | "sid_tt") && !v.is_empty()
-        })
-    });
-    if cookie.len() > 12 * 1024
-        || !cookie.bytes().all(|b| (0x20..=0x7e).contains(&b))
-        || !has_session
-    {
-        return Err(ApiError::BadRequest(
-            "登录 Cookie 格式无效：请重新在管理页网页登录或粘贴 Cookie".to_string(),
-        ));
-    }
-    headers.push(("Cookie".to_string(), cookie.to_string()));
-    Ok((headers, true))
-}
-
-async fn books_batch_slice(
-    ctx: &Ctx,
-    chunk: &[String],
-    headers: &[(String, String)],
-    cookie_present: bool,
-) -> ApiResult<Value> {
-    let cookie_state = if cookie_present { "present" } else { "absent" };
-    let business: Vec<(String, String)> = vec![
-        ("book_id".to_string(), chunk.join(",")),
-        ("book_type".to_string(), "0".to_string()),
-        ("use_shelf_book_type".to_string(), "0".to_string()),
-        ("from".to_string(), "2".to_string()),
-        ("get_related_audio_infos".to_string(), "1".to_string()),
-        ("need_special_url".to_string(), "false".to_string()),
-        ("klink_egdi".to_string(), BOOKS_BATCH_KLINK_EGDI.to_string()),
-    ];
-    let mut params = crate::endpoints::base::reading724_params();
-    params.extend(business.iter().cloned());
-    params.push(("cdid".to_string(), "{cdid}".to_string()));
-
-    let recipes: [(&str, UpstreamRequestSpec); 3] = [
-        (
-            "params-c",
-            UpstreamRequestSpec {
-                mode: UpstreamMode::DeviceSigned,
-                host: HOST_FQNOVELC.to_string(),
-                path: BOOKS_BATCH_PATH.to_string(),
-                params: params.clone(),
-                headers: headers.to_vec(),
-                no_retry: true,
-                ..Default::default()
-            },
-        ),
-        (
-            "params-b",
-            UpstreamRequestSpec {
-                mode: UpstreamMode::DeviceSigned,
-                host: HOST_FQNOVEL.to_string(),
-                path: BOOKS_BATCH_PATH.to_string(),
-                params: params.clone(),
-                headers: headers.to_vec(),
-                no_retry: true,
-                ..Default::default()
-            },
-        ),
-        (
-            "params-a",
-            UpstreamRequestSpec {
-                mode: UpstreamMode::DeviceSigned,
-                host: HOST_FQNOVELA.to_string(),
-                path: BOOKS_BATCH_PATH.to_string(),
-                params,
-                headers: headers.to_vec(),
-                no_retry: true,
-                ..Default::default()
-            },
-        ),
-    ];
-
-    let mut last_err: Option<ApiError> = None;
-    for (index, (name, spec)) in recipes.into_iter().enumerate() {
-        if index > 0 {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-        match Upstream::new(ctx.up.clone()).json(&spec).await {
-            Ok(value) => {
-                log::info!(
-                    "books_batch recipe={name} cookie={cookie_state} result=ok code={}",
-                    envelope_code(&value)
-                );
-                return Ok(value);
-            }
-            Err(e) => {
-                let message = e.message();
-                let empty = message.contains("parse upstream json")
-                    || message.contains("EOF while parsing");
-                log::warn!(
-                    "books_batch recipe={name} cookie={cookie_state} result=failed empty_response={empty} error={message}"
-                );
-                last_err = Some(e);
-                if !empty {
-                    break;
-                }
-            }
-        }
-    }
-    Err(last_err.expect("at least one recipe attempted"))
-}
-
-fn books_batch<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
-    Box::pin(async move {
-        let ids = parse_batch_ids(&params.get_str("ids"), "ids", BOOKS_BATCH_MAX)?;
-        let (headers, cookie_present) = books_batch_headers(params)?;
-        log::info!(
-            "books_batch cookie={} ids={}",
-            if cookie_present { "present" } else { "absent" },
-            ids.len()
-        );
-        let mut slices = Vec::new();
-        // 顺序请求：总上限已封顶 2 片，不并行放大上游压力。
-        for chunk in ids.chunks(BOOKS_BATCH_SLICE) {
-            slices.push(books_batch_slice(ctx, chunk, &headers, cookie_present).await);
-        }
-        merge_batch_slices(slices)
-    })
-}
-
 fn chapter_infos<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let ids = parse_batch_ids(&params.get_str("item_ids"), "item_ids", CHAPTER_INFOS_MAX)?;
@@ -994,7 +828,6 @@ pub fn register(s: &mut Server) {
     s.add_route("book_share", book_share);
     s.add_route("playlet_share", playlet_share);
     s.add_route("share_short_url", share_short_url);
-    s.add_route("books_batch", books_batch);
     s.add_route("chapter_infos", chapter_infos);
 }
 
@@ -1004,23 +837,23 @@ mod batch_read_tests {
 
     #[test]
     fn parse_batch_ids_trims_dedupes_and_keeps_order() {
-        let ids = parse_batch_ids(" 222 , 111 ,222,", "ids", 200).unwrap();
+        let ids = parse_batch_ids(" 222 , 111 ,222,", "item_ids", 100).unwrap();
         assert_eq!(ids, vec!["222", "111"]);
     }
 
     #[test]
     fn parse_batch_ids_rejects_empty_non_numeric_and_over_limit() {
-        assert!(parse_batch_ids("", "ids", 200).is_err());
-        assert!(parse_batch_ids(" , ", "ids", 200).is_err());
-        assert!(parse_batch_ids("111,abc", "ids", 200).is_err());
-        assert!(parse_batch_ids("111,-1", "ids", 200).is_err());
-        assert!(parse_batch_ids(&"1".repeat(20), "ids", 200).is_err());
-        let at_max: Vec<String> = (1..=200).map(|i| i.to_string()).collect();
-        assert!(parse_batch_ids(&at_max.join(","), "ids", 200).is_ok());
-        let over: Vec<String> = (1..=201).map(|i| i.to_string()).collect();
-        assert!(parse_batch_ids(&over.join(","), "ids", 200).is_err());
-        // 重复 id 去重后计数：201 个相同 id 只算 1 个。
-        assert!(parse_batch_ids(&vec!["7"; 201].join(","), "ids", 200).is_ok());
+        assert!(parse_batch_ids("", "item_ids", 100).is_err());
+        assert!(parse_batch_ids(" , ", "item_ids", 100).is_err());
+        assert!(parse_batch_ids("111,abc", "item_ids", 100).is_err());
+        assert!(parse_batch_ids("111,-1", "item_ids", 100).is_err());
+        assert!(parse_batch_ids(&"1".repeat(20), "item_ids", 100).is_err());
+        let at_max: Vec<String> = (1..=100).map(|i| i.to_string()).collect();
+        assert!(parse_batch_ids(&at_max.join(","), "item_ids", 100).is_ok());
+        let over: Vec<String> = (1..=101).map(|i| i.to_string()).collect();
+        assert!(parse_batch_ids(&over.join(","), "item_ids", 100).is_err());
+        // 重复 id 去重后计数：101 个相同 id 只算 1 个。
+        assert!(parse_batch_ids(&vec!["7"; 101].join(","), "item_ids", 100).is_ok());
     }
 
     #[test]
@@ -1034,8 +867,8 @@ mod batch_read_tests {
     }
 
     #[test]
-    fn batch_read_url_carries_bag_and_cdid_without_klink() {
-        // batch_read_url 现仅供 chapters/infos：不带 klink。
+    fn batch_read_url_carries_bag_and_cdid() {
+        // chapters/infos 不带 klink（已实机 code=0 证明可省）。
         let url = batch_read_url(CHAPTER_INFOS_PATH, &[("item_ids", "111,222".to_string())]);
         assert!(url.starts_with(&format!("{HOST_FQNOVELC}{CHAPTER_INFOS_PATH}?")));
         assert!(url.contains("item_ids=111,222"));
