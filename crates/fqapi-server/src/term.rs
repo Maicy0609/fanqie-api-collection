@@ -8,7 +8,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use fqapi_core::core_log::paint;
+use fqapi_core::core_log::{paint, paint_stderr};
 
 use crate::config::Config;
 
@@ -67,7 +67,7 @@ pub fn banner_lines(cfg: &Config, bound: SocketAddr, startup: Duration) -> Vec<S
     lines.push(String::new());
     lines.push(format!(
         "╭─ {} {}╮",
-        paint("1;36", &title),
+        paint_stderr("1;36", &title),
         "─".repeat(inner - title.chars().count() + 1)
     ));
     for r in &rows {
@@ -78,20 +78,20 @@ pub fn banner_lines(cfg: &Config, bound: SocketAddr, startup: Duration) -> Vec<S
     // Warnings sit below the box, yellow, one short line each: these are
     // the switches that change the security posture, not decoration.
     if cfg.anonymous_read {
-        lines.push(paint(
+        lines.push(paint_stderr(
             "33",
             "  ⚠ anonymous read is ON — most routes need no token",
         ));
     }
     if cfg.account_routes {
-        lines.push(paint(
+        lines.push(paint_stderr(
             "33",
             "  ⚠ account routes ON — /api/v1/account/* forwards a user's upstream cookie \
              (--no-account-routes to refuse)",
         ));
     }
     if cfg.account_write && cfg.account_routes {
-        lines.push(paint(
+        lines.push(paint_stderr(
             "33",
             "  ⚠ account write ON — shelf/progress/comment writes modify the user's Fanqie account",
         ));

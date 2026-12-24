@@ -37,7 +37,18 @@ pub struct RotatingFile {
     max_backups: usize,
     file: Option<File>,
     size: u64,
+    /// Do not retry rotation until the file grows past this many bytes.
+    /// Set when a rotation (and the truncate fallback) failed, e.g. the
+    /// file is held open on Windows: without it every line would retry
+    /// the rename, and resetting `size` to 0 (the old behaviour) let the
+    /// file grow without bound while discarding the backup each time.
+    rotate_floor: u64,
 }
+
+/// Longest single line kept in a log file. One pathological error string
+/// must not evict the whole rotation budget (or the diagnostic history
+/// in the backup) in a single write.
+const MAX_LINE_BYTES: usize = 16 * 1024;
 
 impl RotatingFile {
     pub fn open(dir: &Path, max_bytes: u64, max_backups: usize) -> std::io::Result<Self> {
@@ -61,6 +72,7 @@ impl RotatingFile {
             max_backups,
             file: Some(file),
             size,
+            rotate_floor: 0,
         })
     }
 
@@ -81,13 +93,18 @@ impl RotatingFile {
         if self.file.is_none() {
             return;
         }
+        let line = truncate_line(line);
         let bytes = line.len() as u64 + 1;
-        if self.size + bytes > self.max_bytes {
+        if self.size + bytes > self.max_bytes && self.size >= self.rotate_floor {
             self.rotate();
         }
         if let Some(file) = self.file.as_mut() {
-            let written = file.write_all(line.as_bytes()).is_ok() && file.write_all(b"\n").is_ok();
-            if written {
+            // One write for line + newline: two writes could tear the line
+            // if the process dies between them.
+            let mut buf = Vec::with_capacity(line.len() + 1);
+            buf.extend_from_slice(line.as_bytes());
+            buf.push(b'\n');
+            if file.write_all(&buf).is_ok() {
                 let _ = file.flush();
                 self.size += bytes;
             }
@@ -101,18 +118,51 @@ impl RotatingFile {
     fn rotate(&mut self) {
         // 先关句柄再改名：Windows 上被占用的文件改名会失败。
         self.file = None;
-        let _ = fs::remove_file(self.backup_path(self.max_backups));
-        for index in (1..self.max_backups).rev() {
-            let from = self.backup_path(index);
-            if from.exists() {
-                let _ = fs::rename(&from, self.backup_path(index + 1));
-            }
-        }
         let current = self.path();
-        if current.exists() {
-            let _ = fs::rename(&current, self.backup_path(1));
+        if !current.exists() {
+            self.size = 0;
+            self.rotate_floor = 0;
+            self.file = self.open_current();
+            return;
         }
-        self.size = 0;
+        // Only discard the oldest backup once the current file is safely
+        // renamed over it; deleting first (the old order) lost the backup
+        // on every failed rotation and still grew the current file.
+        let renamed = if self.max_backups == 0 {
+            fs::remove_file(&current).is_ok()
+        } else {
+            for index in (1..self.max_backups).rev() {
+                let from = self.backup_path(index);
+                if from.exists() {
+                    let _ = fs::rename(&from, self.backup_path(index + 1));
+                }
+            }
+            // rename replaces the destination on Unix; on Windows it fails
+            // if the backup exists, so clear it only at this point.
+            #[cfg(windows)]
+            let _ = fs::remove_file(self.backup_path(1));
+            fs::rename(&current, self.backup_path(1)).is_ok()
+        };
+        if renamed {
+            self.size = 0;
+            self.rotate_floor = 0;
+        } else if OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&current)
+            .is_ok()
+        {
+            // Rename refused (file held open): truncating in place loses
+            // the history but keeps the size bound, which is the contract
+            // that protects the disk.
+            self.size = 0;
+            self.rotate_floor = 0;
+        } else {
+            // Neither worked: keep the true size (never reset it to 0) and
+            // back off until another budget of bytes has accumulated.
+            self.size = fs::metadata(&current).map(|m| m.len()).unwrap_or(self.size);
+            self.rotate_floor = self.size + self.max_bytes;
+        }
         self.file = self.open_current();
     }
 
@@ -126,26 +176,120 @@ impl RotatingFile {
     }
 }
 
+/// Caps one log line at [`MAX_LINE_BYTES`], marking the cut.
+fn truncate_line(line: &str) -> std::borrow::Cow<'_, str> {
+    if line.len() <= MAX_LINE_BYTES {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut end = MAX_LINE_BYTES;
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    std::borrow::Cow::Owned(format!(
+        "{}...[truncated {} bytes]",
+        &line[..end],
+        line.len() - end
+    ))
+}
+
+/// Makes untrusted text safe to embed in one log line: ESC and other
+/// control characters (including CR/LF, which would forge extra log
+/// lines) are escaped, and the result is capped at `max_chars`. Applied
+/// to upstream messages and error strings before they reach either sink;
+/// `NO_COLOR` cannot stop escape sequences carried inside the message
+/// itself.
+pub fn sanitize_log_text(text: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(text.len().min(max_chars * 2));
+    for (index, ch) in text.chars().enumerate() {
+        if index >= max_chars {
+            out.push_str("...");
+            break;
+        }
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if ch.is_control() => out.push_str(&format!("\\u{{{:x}}}", ch as u32)),
+            ch => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Business-code rejection carried in an otherwise successful (HTTP 200)
+/// upstream envelope: top-level `code`/`Code` or `BaseResp.StatusCode`
+/// non-zero. Returns the code and a sanitized, truncated message; the
+/// payload itself is never included. Observation only - callers log the
+/// result and pass the envelope through unchanged.
+pub fn envelope_rejection(value: &serde_json::Value) -> Option<(i64, String)> {
+    fn code_of(value: Option<&serde_json::Value>) -> Option<i64> {
+        match value {
+            Some(serde_json::Value::Number(n)) => n.as_i64(),
+            Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+            _ => None,
+        }
+    }
+    fn message_of(object: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+        ["message", "Message", "msg", "StatusMessage"]
+            .iter()
+            .find_map(|key| object.get(*key).and_then(|v| v.as_str()))
+            .map(|text| sanitize_log_text(text, 120))
+    }
+    let object = value.as_object()?;
+    for key in ["code", "Code"] {
+        if let Some(code) = code_of(object.get(key)) {
+            if code != 0 {
+                return Some((code, message_of(object).unwrap_or_default()));
+            }
+            return None;
+        }
+    }
+    if let Some(base) = object.get("BaseResp").and_then(|v| v.as_object()) {
+        if let Some(code) = code_of(base.get("StatusCode")) {
+            if code != 0 {
+                return Some((
+                    code,
+                    message_of(base)
+                        .or_else(|| message_of(object))
+                        .unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// 全局 logger：单条落盘出口。
 pub struct CoreLogger {
-    file: Mutex<RotatingFile>,
+    /// `None` when the log file could not be opened at install time: the
+    /// terminal sink still works, so logging degrades instead of going
+    /// completely mute (the old install returned without a logger).
+    file: Option<Mutex<RotatingFile>>,
 }
 
 impl CoreLogger {
     pub fn new(file: RotatingFile) -> Self {
         Self {
-            file: Mutex::new(file),
+            file: Some(Mutex::new(file)),
         }
+    }
+
+    fn terminal_only() -> Self {
+        Self { file: None }
     }
 
     /// 单条日志的行格式。与 Dart 侧 `app.log` 同形，便于共用解析器。
     pub fn format_line(record: &Record) -> String {
+        Self::format_line_at(record, &iso_utc_now())
+    }
+
+    fn format_line_at(record: &Record, stamp: &str) -> String {
         format!(
             "[{}] {} core: {}: {}",
             level_token(record.level()),
-            iso_utc_now(),
+            stamp,
             record.target(),
-            record.args()
+            sanitize_log_text(&record.args().to_string(), 4096)
         )
     }
 }
@@ -159,10 +303,6 @@ impl Log for CoreLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let line = Self::format_line(record);
-        if let Ok(mut file) = self.file.lock() {
-            file.write_line(&line);
-        }
         // Containers read stdout, not a file inside the data volume, so the
         // same record also goes there. The file copy stays plain and
         // complete (it is the diagnostic record, Dart-parser shape); the
@@ -171,21 +311,51 @@ impl Log for CoreLogger {
         // and source colour plus consecutive-repeat folding, so a polling
         // client or a retry loop cannot bury the lines an operator is
         // watching for.
+        //
+        // Both copies share one timestamp generated inside the terminal
+        // lock (lock order terminal -> core file, same as access), so file
+        // order, terminal order and stamps agree; generating the file
+        // stamp first let concurrent records appear in opposite orders.
+        // A poisoned file lock is recovered, not dropped: one panicking
+        // producer must not mute file logging for the rest of the process.
+        let message = sanitize_log_text(&record.args().to_string(), 4096);
         let key = format!(
             "core {} {} {}",
             level_token(record.level()),
             record.target(),
-            record.args()
+            message
         );
-        print_terminal_tagged(
+        let key = terminal_safe(&key);
+        let mut guard = TERMINAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stamp = iso_utc_now();
+        if let Some(file) = &self.file {
+            let line = format!(
+                "[{}] {} core: {}: {}",
+                level_token(record.level()),
+                stamp,
+                record.target(),
+                message
+            );
+            let mut file = file.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            file.write_line(&line);
+        }
+        let line = terminal_safe(&format_terminal_line(
             "core",
             level_token(record.level()),
-            &key,
-            &format!("{}: {}", record.target(), record.args()),
-        );
+            &stamp,
+            &format!("{}: {}", record.target(), message),
+        ));
+        let lines = guard
+            .get_or_insert_with(RepeatFolder::new)
+            .push(&key, &line, Instant::now());
+        write_terminal_lines(&lines);
     }
 
-    fn flush(&self) {}
+    fn flush(&self) {
+        flush_terminal();
+    }
 }
 
 /// 全局 logger 的持有者：`log::set_logger` 要 `&'static dyn Log`，而本 crate 未开
@@ -196,23 +366,96 @@ static LOGGER: OnceLock<CoreLogger> = OnceLock::new();
 /// `install` 时打开；打开失败只丢文件副本，终端照常。
 static ACCESS_FILE: OnceLock<Mutex<RotatingFile>> = OnceLock::new();
 
-/// 安装全局 logger：落盘。已在别处安装过则保持原样。
-pub fn install(runtime_dir: &Path) {
-    let file = match RotatingFile::open(runtime_dir, MAX_BYTES, MAX_BACKUPS) {
-        Ok(file) => file,
-        // 落盘不可用时保持 no-op，不影响核心启动。
-        Err(_) => return,
+/// Directory the logger was installed for, so a second `install` with a
+/// different directory is reported instead of silently writing to the old
+/// one.
+static INSTALLED_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Level from `RUST_LOG` (`error`/`warn`/`info`/`debug`/`trace`/`off`,
+/// optionally `target=level` pairs - the most verbose wins). Default
+/// Info, matching upstream's android_logger configuration; `debug`
+/// exists so the trace lines demoted out of Info stay reachable when
+/// diagnosing playback.
+fn level_from_env() -> log::LevelFilter {
+    let Ok(raw) = std::env::var("RUST_LOG") else {
+        return log::LevelFilter::Info;
     };
-    if let Ok(access) =
-        RotatingFile::open_named(runtime_dir, ACCESS_LOG_FILE_NAME, MAX_BYTES, MAX_BACKUPS)
-    {
-        let _ = ACCESS_FILE.set(Mutex::new(access));
+    let mut level = log::LevelFilter::Info;
+    for part in raw.split(',') {
+        let name = part.rsplit('=').next().unwrap_or("").trim();
+        let parsed = match name.to_ascii_lowercase().as_str() {
+            "off" => Some(log::LevelFilter::Off),
+            "error" => Some(log::LevelFilter::Error),
+            "warn" => Some(log::LevelFilter::Warn),
+            "info" => Some(log::LevelFilter::Info),
+            "debug" => Some(log::LevelFilter::Debug),
+            "trace" => Some(log::LevelFilter::Trace),
+            _ => None,
+        };
+        if let Some(parsed) = parsed {
+            level = level.max(parsed);
+            if name.eq_ignore_ascii_case("off") {
+                level = log::LevelFilter::Off;
+            }
+        }
     }
-    let logger = LOGGER.get_or_init(|| CoreLogger::new(file));
-    if log::set_logger(logger).is_ok() {
-        // 与上游 android_logger 的配置同一级别（Info 及以上）。
-        log::set_max_level(log::LevelFilter::Info);
+    level
+}
+
+/// 安装全局 logger：落盘 + 终端。落盘打开失败时降级为只有终端并在
+/// stderr 明示，绝不静默全哑；已在别处安装过则保持原样并明示。
+pub fn install(runtime_dir: &Path) {
+    if let Some(previous) = INSTALLED_DIR.get() {
+        if previous != runtime_dir {
+            eprintln!(
+                "fqapi: log already installed for {}; ignoring {}",
+                previous.display(),
+                runtime_dir.display()
+            );
+        }
+        return;
     }
+    let _ = INSTALLED_DIR.set(runtime_dir.to_path_buf());
+    let logger = match RotatingFile::open(runtime_dir, MAX_BYTES, MAX_BACKUPS) {
+        Ok(file) => CoreLogger::new(file),
+        Err(error) => {
+            eprintln!(
+                "fqapi: cannot open {} in {} ({error}); core logs go to the terminal only",
+                LOG_FILE_NAME,
+                runtime_dir.display()
+            );
+            CoreLogger::terminal_only()
+        }
+    };
+    match RotatingFile::open_named(runtime_dir, ACCESS_LOG_FILE_NAME, MAX_BYTES, MAX_BACKUPS) {
+        Ok(access) => {
+            let _ = ACCESS_FILE.set(Mutex::new(access));
+        }
+        Err(error) => {
+            eprintln!(
+                "fqapi: cannot open {} in {} ({error}); access logs go to the terminal only",
+                ACCESS_LOG_FILE_NAME,
+                runtime_dir.display()
+            );
+        }
+    }
+    let logger = LOGGER.get_or_init(|| logger);
+    match log::set_logger(logger) {
+        Ok(()) => log::set_max_level(level_from_env()),
+        Err(_) => eprintln!("fqapi: another logger is already installed; core logs may be missing"),
+    }
+    // A folded run whose repeats stop arriving would otherwise strand its
+    // `[xN]` summary until the next different line (or forever, on
+    // SIGKILL). Flush stale summaries on a timer.
+    static FLUSHER: OnceLock<()> = OnceLock::new();
+    FLUSHER.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("fqapi-log-flush".into())
+            .spawn(|| loop {
+                std::thread::sleep(FOLD_FLUSH_AFTER);
+                flush_terminal();
+            });
+    });
 }
 
 /// Whether stdout gets ANSI colour: a real terminal, `NO_COLOR` unset
@@ -220,21 +463,31 @@ pub fn install(runtime_dir: &Path) {
 /// `dumb`. Pipes, redirects and `docker logs` therefore stay plain
 /// (term-style `core:`/`access:` shape, no ANSI), matching the
 /// plain file copies in `rust.log` / `access.log`.
+fn color_wanted(stream_is_terminal: bool) -> bool {
+    if std::env::var_os("NO_COLOR").is_some() {
+        return false;
+    }
+    if std::env::var("TERM").is_ok_and(|term| term == "dumb") {
+        return false;
+    }
+    if !stream_is_terminal {
+        return false;
+    }
+    enable_windows_vt();
+    true
+}
+
 pub fn color_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        if std::env::var_os("NO_COLOR").is_some() {
-            return false;
-        }
-        if std::env::var("TERM").is_ok_and(|term| term == "dumb") {
-            return false;
-        }
-        if !std::io::stdout().is_terminal() {
-            return false;
-        }
-        enable_windows_vt();
-        true
-    })
+    *ENABLED.get_or_init(|| color_wanted(std::io::stdout().is_terminal()))
+}
+
+/// Colour decision for stderr (banner, shutdown lines). Deciding by
+/// stdout leaked ANSI into a redirected stderr file whenever stdout was
+/// still a terminal.
+pub fn color_enabled_stderr() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| color_wanted(std::io::stderr().is_terminal()))
 }
 
 /// Legacy Windows consoles only interpret ANSI escapes after
@@ -272,6 +525,15 @@ fn enable_windows_vt() {}
 /// `36` cyan (info), `32` green (success), `2` dim (debug/timestamps).
 pub fn paint(code: &str, text: &str) -> String {
     if color_enabled() {
+        format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
+}
+
+/// [`paint`] for text that goes to stderr (banner, shutdown lines).
+pub fn paint_stderr(code: &str, text: &str) -> String {
+    if color_enabled_stderr() {
         format!("\x1b[{code}m{text}\x1b[0m")
     } else {
         text.to_string()
@@ -427,12 +689,15 @@ static TERMINAL: Mutex<Option<RepeatFolder>> = Mutex::new(None);
 /// banner box and warning sign pass through), while the `rust.log`
 /// file copy keeps the full UTF-8 text.
 pub fn terminal_safe(text: &str) -> String {
-    if text.chars().all(|ch| !is_cjk(ch)) {
+    if text.chars().all(|ch| !is_cjk(ch) && !ch.is_control()) {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if is_cjk(ch) {
+        if is_cjk(ch) || ch.is_control() {
+            // Control characters (ESC above all) inside an embedded
+            // upstream/client message must not reach the terminal raw:
+            // they could repaint the screen or forge log lines.
             out.push_str(&format!("\\u{{{:x}}}", ch as u32));
         } else {
             out.push(ch);
@@ -500,15 +765,41 @@ pub fn print_terminal_tagged(source: &str, level: char, key: &str, message: &str
 /// terminal -> access file; nothing takes them in the other order.
 /// Without `install` (tests, library use) only the terminal copy prints.
 pub fn log_access(level: char, key: &str, plain_message: &str, terminal_message: &str) {
+    log_access_inner(level, key, plain_message, terminal_message, true);
+}
+
+/// [`log_access`] without the file copy, for high-frequency probe/poll
+/// traffic (health checks, favicon, admin state polling) whose success
+/// lines would otherwise rotate away the access history that matters.
+/// The terminal copy (folded) still shows them.
+pub fn log_access_terminal_only(
+    level: char,
+    key: &str,
+    plain_message: &str,
+    terminal_message: &str,
+) {
+    log_access_inner(level, key, plain_message, terminal_message, false);
+}
+
+fn log_access_inner(
+    level: char,
+    key: &str,
+    plain_message: &str,
+    terminal_message: &str,
+    to_file: bool,
+) {
     let key = terminal_safe(key);
+    let plain_message = sanitize_log_text(plain_message, 1024);
     let mut guard = TERMINAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let stamp = iso_utc_now();
-    if let Some(file) = ACCESS_FILE.get() {
-        let line = format_terminal_line("access", level, &stamp, plain_message);
-        let mut file = file.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        file.write_line(&line);
+    if to_file {
+        if let Some(file) = ACCESS_FILE.get() {
+            let line = format_terminal_line("access", level, &stamp, &plain_message);
+            let mut file = file.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            file.write_line(&line);
+        }
     }
     let line = terminal_safe(&format_terminal_line(
         "access",
@@ -558,10 +849,14 @@ fn level_token(level: log::Level) -> char {
     }
 }
 
-/// `YYYY-MM-DDTHH:MM:SS`（UTC）。`T` 分隔让 Dart 的 `DateTime.tryParse` 与
-/// 日志解析正则都能直接吃下（`timeutil` 默认用空格，这里换成 ISO 形态）。
+/// `YYYY-MM-DDTHH:MM:SSZ`（UTC）。`T` 分隔让 Dart 的 `DateTime.tryParse` 与
+/// 日志解析正则都能直接吃下（`timeutil` 默认用空格，这里换成 ISO 形态）；
+/// `Z` 明示 UTC，否则 Dart 按本地时区解析差一个时区。
 fn iso_utc_now() -> String {
-    crate::timeutil::format_unix(crate::timeutil::now_secs()).replacen(' ', "T", 1)
+    format!(
+        "{}Z",
+        crate::timeutil::format_unix(crate::timeutil::now_secs()).replacen(' ', "T", 1)
+    )
 }
 
 #[cfg(test)]
@@ -764,6 +1059,62 @@ mod tests {
             folder.push("access I m: x", "[I] t access: m: x", t0).len(),
             1
         );
+    }
+
+    #[test]
+    fn sanitize_escapes_control_and_caps_length() {
+        assert_eq!(
+            sanitize_log_text("a\x1b[31mred\nforged\rline", 100),
+            "a\\u{1b}[31mred\\nforged\\rline"
+        );
+        assert_eq!(sanitize_log_text("abcdef", 3), "abc...");
+        assert_eq!(terminal_safe("x\x1b[2Jy"), "x\\u{1b}[2Jy");
+    }
+
+    #[test]
+    fn envelope_rejection_reads_business_codes_only() {
+        let rejected = serde_json::json!({"code": 110001, "message": "denied\nforged"});
+        assert_eq!(
+            envelope_rejection(&rejected),
+            Some((110001, "denied\\nforged".to_string()))
+        );
+        let upper = serde_json::json!({"Code": 110, "Message": "no"});
+        assert_eq!(envelope_rejection(&upper).map(|(c, _)| c), Some(110));
+        let base = serde_json::json!({"BaseResp": {"StatusCode": 101144, "StatusMessage": "word"}});
+        assert_eq!(envelope_rejection(&base).map(|(c, _)| c), Some(101144));
+        assert_eq!(
+            envelope_rejection(&serde_json::json!({"code": 0, "data": {}})),
+            None
+        );
+        assert_eq!(envelope_rejection(&serde_json::json!({"data": {}})), None);
+        assert_eq!(envelope_rejection(&serde_json::json!([1, 2])), None);
+    }
+
+    #[test]
+    fn rotating_file_bounds_growth_when_rename_fails() {
+        // A directory where the backup belongs makes rename fail; the
+        // truncate fallback must still bound the current file instead of
+        // resetting the size counter and growing without limit.
+        let dir = temp_dir("rotate-fail");
+        fs::create_dir_all(dir.join(format!("{LOG_FILE_NAME}.1"))).expect("block backup");
+        let mut file = RotatingFile::open(&dir, 60, 1).expect("open");
+        for index in 0..12 {
+            file.write_line(&format!("line-{index}-xxxxxxxxxxxxxxxx"));
+        }
+        let current = fs::metadata(file.path()).expect("metadata").len();
+        assert!(current < 120, "growth stays bounded: {current}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotating_file_truncates_one_huge_line() {
+        let dir = temp_dir("huge-line");
+        let mut file = RotatingFile::open(&dir, 1 << 20, 1).expect("open");
+        file.write_line(&"x".repeat(200_000));
+        let content = fs::read_to_string(file.path()).expect("read");
+        assert!(content.len() < MAX_LINE_BYTES + 64, "{}", content.len());
+        assert!(content.contains("[truncated"), "cut is marked");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

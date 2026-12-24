@@ -205,7 +205,21 @@ async fn log_access(
     // traffic). Identity excludes timestamp/duration; the query string
     // is never logged (media URLs carry the token).
     let status = response.status().as_u16();
-    fqapi_core::core_log::log_access(
+    // Probe/poll success lines (health checks, favicon, admin state
+    // polling) stay on the folded terminal but out of `access.log`:
+    // at a few seconds' cadence they would rotate away the real access
+    // history within a day. Failures still land in the file.
+    let poll_noise = status < 400
+        && matches!(
+            path.as_str(),
+            "/healthz" | "/readyz" | "/favicon.ico" | "/admin/api/state"
+        );
+    let log = if poll_noise {
+        fqapi_core::core_log::log_access_terminal_only
+    } else {
+        fqapi_core::core_log::log_access
+    };
+    log(
         crate::term::access_level(status),
         &format!("access {method} {path} {status}"),
         &format!("{method} {path} {status} {millis}ms"),

@@ -33,7 +33,7 @@ async fn main() -> ExitCode {
         Err(message) => {
             eprintln!(
                 "{} {message}",
-                fqapi_core::core_log::paint("1;31", "fqapi-server: error:")
+                fqapi_core::core_log::paint_stderr("1;31", "fqapi-server: error:")
             );
             ExitCode::FAILURE
         }
@@ -156,7 +156,7 @@ async fn run() -> Result<(), String> {
     fqapi_core::core_log::flush_terminal();
     eprintln!(
         "{}",
-        fqapi_core::core_log::paint("2", "fqapi-server stopped")
+        fqapi_core::core_log::paint_stderr("2", "fqapi-server stopped")
     );
     Ok(())
 }
@@ -234,7 +234,7 @@ async fn shutdown_signal() {
     }
     eprintln!(
         "{}",
-        fqapi_core::core_log::paint("33", "fqapi-server: shutting down…")
+        fqapi_core::core_log::paint_stderr("33", "fqapi-server: shutting down…")
     );
 }
 
