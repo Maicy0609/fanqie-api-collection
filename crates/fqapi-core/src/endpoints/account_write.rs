@@ -95,6 +95,14 @@ fn response(status: u16, payload: Value) -> Response {
     r
 }
 fn failure(status: u16, message: &str) -> Response {
+    // Account routes bypass dispatch's error log; without this their
+    // failures were invisible in both logs. Message is always a static
+    // local string - never the cookie, request or response body.
+    if status >= 500 {
+        log::error!("account_write failed status={status} error={message}");
+    } else {
+        log::warn!("account_write failed status={status} error={message}");
+    }
     response(status, json!({"success": false, "error": message}))
 }
 
@@ -797,27 +805,54 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
                 .await
         }
     };
+    // The code:0 wrapper below is the established contract and stays;
+    // what was missing is any log trace when the wrapped call actually
+    // failed (transport, non-JSON, non-200, business rejection), which
+    // made a refused shelf/progress/comment write look successful.
     let upstream = match upstream {
         Ok(u) => u,
         Err(_) => {
+            log::warn!(
+                "account_write action={} upstream_status=0 kind=transport",
+                action.name(),
+            );
             return response(
                 200,
                 json!({"code":0,"action":action.name(),
                        "upstream_status":0,"payload":null,"error":"无法连接番茄上游"}),
-            )
+            );
         }
     };
     let payload: Value = match serde_json::from_slice(&upstream.body) {
         Ok(v) => v,
         Err(_) => {
+            log::warn!(
+                "account_write action={} upstream_status={} kind=non_json body_len={}",
+                action.name(),
+                upstream.status,
+                upstream.body.len()
+            );
             return response(
                 200,
                 json!({"code":0,"action":action.name(),
                        "upstream_status":upstream.status,"payload":null,
                        "error":"番茄响应不是受支持的 JSON 数据"}),
-            )
+            );
         }
     };
+    if upstream.status != 200 {
+        log::warn!(
+            "account_write action={} upstream_status={} kind=http_status",
+            action.name(),
+            upstream.status
+        );
+    } else if let Some((code, message)) = crate::core_log::envelope_rejection(&payload) {
+        log::warn!(
+            "account_write action={} upstream_status={} upstream_rejected code={code} message={message}",
+            action.name(),
+            upstream.status
+        );
+    }
     let resp = response(
         200,
         json!({"code":0,"action":action.name(),

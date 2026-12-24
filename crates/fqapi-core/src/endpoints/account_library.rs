@@ -50,7 +50,30 @@ fn response(status: u16, payload: Value) -> Response {
 }
 
 fn failure(status: u16, message: &str) -> Response {
+    // Account routes bypass dispatch's error log; static local message
+    // only, never the cookie or any body.
+    if status >= 500 {
+        log::error!("account_library failed status={status} error={message}");
+    } else {
+        log::warn!("account_library failed status={status} error={message}");
+    }
     response(status, json!({"success": false, "error": message}))
+}
+
+impl Resource {
+    fn name(self) -> &'static str {
+        match self {
+            Resource::History => "history",
+            Resource::ShelfList => "shelf_list",
+            Resource::ShelfInfo => "shelf_info",
+            Resource::ProgressList => "progress_list",
+            Resource::ProgressBatch => "progress_batch",
+            Resource::FolderList => "folder_list",
+            Resource::FolderDetail => "folder_detail",
+            Resource::Topping => "topping",
+            Resource::Tabs => "tabs",
+        }
+    }
 }
 
 fn capture_failure(
@@ -59,8 +82,15 @@ fn capture_failure(
     upstream_status: u16,
     message: &str,
 ) -> Response {
-    // Keep the selected identity even when the first upstream call fails so
-    // the next resource cannot silently select a different pooled device.
+    // The code:0 capture wrapper is the established contract; log the
+    // failure it wraps so a refused capture is not indistinguishable
+    // from an empty shelf. Keep the selected identity even when the
+    // first upstream call fails so the next resource cannot silently
+    // select a different pooled device.
+    log::warn!(
+        "account_library resource={} upstream_status={upstream_status} capture_failed error={message}",
+        resource.name()
+    );
     response(
         200,
         json!({
@@ -275,6 +305,19 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
             );
         }
     };
+    if upstream.status != 200 {
+        log::warn!(
+            "account_library resource={} upstream_status={} kind=http_status",
+            input.resource.name(),
+            upstream.status
+        );
+    } else if let Some((code, message)) = crate::core_log::envelope_rejection(&payload) {
+        log::warn!(
+            "account_library resource={} upstream_status={} upstream_rejected code={code} message={message}",
+            input.resource.name(),
+            upstream.status
+        );
+    }
     response(
         200,
         json!({
