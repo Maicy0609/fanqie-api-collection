@@ -19,9 +19,17 @@ pub fn go_query_escape(s: &str) -> String {
 }
 
 fn restore_placeholders(q: &str) -> String {
+    // Every token `substitute_device` knows must be restored here, or a
+    // placeholder that travels through the parameter bag stays
+    // percent-encoded and is sent upstream verbatim as a fake value
+    // (that was the related route's `{cdid}` bug). The cdid/openudid
+    // gap was identified from ui70/novel-core commit 52254d9
+    // (GPL-3.0); this implementation is written independently.
     q.replace("%7Bdevice_id%7D", "{device_id}")
         .replace("%7Binstall_id%7D", "{install_id}")
         .replace("%7Bsecret_key%7D", "{secret_key}")
+        .replace("%7Bcdid%7D", "{cdid}")
+        .replace("%7Bopenudid%7D", "{openudid}")
 }
 
 /// Go's `encodeQuery`: sorted keys, escaped, device placeholders restored.
@@ -144,4 +152,46 @@ pub fn dechunk(data: &[u8]) -> Vec<u8> {
 
 pub fn user_agent_headers(agent: &str) -> Vec<(String, String)> {
     vec![("User-Agent".to_string(), agent.to_string())]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_query;
+
+    fn pair(key: &str, value: &str) -> (String, String) {
+        (key.to_string(), value.to_string())
+    }
+
+    #[test]
+    fn encode_query_restores_every_device_placeholder() {
+        // Regression: {cdid}/{openudid} used to stay percent-encoded, so
+        // substitute_device never matched them and the related route sent
+        // a literal fake cdid upstream.
+        let encoded = encode_query(&[
+            pair("device_id", "{device_id}"),
+            pair("iid", "{install_id}"),
+            pair("key", "{secret_key}"),
+            pair("cdid", "{cdid}"),
+            pair("openudid", "{openudid}"),
+        ]);
+        assert_eq!(
+            encoded,
+            "cdid={cdid}&device_id={device_id}&iid={install_id}\
+             &key={secret_key}&openudid={openudid}"
+        );
+    }
+
+    #[test]
+    fn encode_query_keeps_non_placeholder_braces_escaped() {
+        let encoded = encode_query(&[
+            pair("a", "{other}"),
+            pair("b", "{cdid"),
+            pair("c", "cdid}"),
+            pair("d", "%7Bcdid%7D"),
+        ]);
+        assert_eq!(
+            encoded,
+            "a=%7Bother%7D&b=%7Bcdid&c=cdid%7D&d=%257Bcdid%257D"
+        );
+    }
 }

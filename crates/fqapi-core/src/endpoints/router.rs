@@ -69,6 +69,18 @@ fn match_chapters(parts: &[&str], q: &Params) -> Option<RouteMatch> {
                 params: p,
             });
         }
+        // 批量章节信息（独立维护新增，协议事实引 ui70/novel-core
+        // 8828951 审计）：`infos` 是保留段，不能被当成 item_id 落到
+        // 单章正文。静态段必须先于 id 段拦截。
+        "infos" => {
+            if parts.len() == 1 {
+                return Some(RouteMatch {
+                    api: "chapter_infos",
+                    params: p,
+                });
+            }
+            return None;
+        }
         "full" => {
             return Some(RouteMatch {
                 api: "full",
@@ -160,6 +172,12 @@ fn match_chapters(parts: &[&str], q: &Params) -> Option<RouteMatch> {
 
 fn match_books(parts: &[&str], q: &Params) -> Option<RouteMatch> {
     if parts.is_empty() {
+        return None;
+    }
+    // books/batch 已于 2026-12-25 砍除（多配方 + 已保存 Cookie
+    // 注入后上游仍空响应，见 docs/API.md 书籍节）：保留段显式
+    // 404，不被当成 book_id 落到单本详情白打上游。
+    if parts.len() == 1 && parts[0] == "batch" {
         return None;
     }
     let id = parts[0];

@@ -136,14 +136,28 @@ async fn paragraph_reviews_requires_book_id_and_item_version() {
 }
 
 /// comment/list 回 110001 错误信封时自动回退 ugc idea comment_list，
-/// offset/sort/count 透传，响应 data.comments[] 透传。
+/// offset/sort/count 透传；legacy data.comments[] 归一为与主路由
+/// 一致的 data.data_list[].comment + common_list_info，评论对象
+/// 原始字段不丢（信封归一规格参考 ui70/novel-core a99b699，
+/// 独立实现）。
 #[tokio::test]
 async fn paragraph_reviews_falls_back_to_ugc_on_110001() {
     let upstream = MockUpstream::start(|req| {
         if req.path.contains("idea/comment_list") {
             MockReply::json(json!({
                 "code": 0,
-                "data": {"comments": [{"comment_id": "9", "comment_pos": {"para_index": 13}}]},
+                "message": "success",
+                "data": {
+                    "total": 34,
+                    "comments": [{
+                        "comment_id": "9",
+                        "text": "hi",
+                        "comment_pos": {"para_index": 13},
+                        "creator": {"user_id": "u1"},
+                        "images": [{"url": "https://example.invalid/a.jpg"}],
+                        "permission": {"can_reply": true},
+                    }],
+                },
             }))
         } else {
             MockReply::json(json!({
@@ -167,7 +181,22 @@ async fn paragraph_reviews_falls_back_to_ugc_on_110001() {
     let value: Value =
         serde_json::from_slice(&resp.into_bytes().await.expect("body")).expect("json");
     assert_eq!(value["code"], json!(0));
-    assert_eq!(value["data"]["comments"][0]["comment_id"], json!("9"));
+    assert!(value["data"].get("comments").is_none(), "legacy shape gone");
+    let comment = &value["data"]["data_list"][0]["comment"];
+    assert_eq!(comment["comment_id"], json!("9"));
+    assert_eq!(comment["comment_pos"]["para_index"], json!(13));
+    assert_eq!(comment["creator"]["user_id"], json!("u1"));
+    assert_eq!(
+        comment["images"][0]["url"],
+        json!("https://example.invalid/a.jpg")
+    );
+    assert_eq!(comment["permission"]["can_reply"], json!(true));
+    let info = &value["data"]["common_list_info"];
+    assert_eq!(info["total"], json!(34));
+    assert_eq!(info["cursor"], json!(""));
+    assert_eq!(info["offset"], json!(10));
+    assert_eq!(info["next_offset"], json!(11));
+    assert_eq!(info["has_more"], json!(false));
     let requests: Vec<_> = upstream
         .requests()
         .into_iter()
@@ -183,6 +212,106 @@ async fn paragraph_reviews_falls_back_to_ugc_on_110001() {
         "count=5",
         "offset=10",
         "sort=2",
+    ] {
+        assert!(
+            requests[1].query.contains(pair),
+            "query {} missing {pair}",
+            requests[1].query
+        );
+    }
+    upstream.shutdown();
+}
+
+/// 回退也失败（非零 code）时保留主路由 110001 错误信封，
+/// 不把回退错误顶到客户端面前。
+#[tokio::test]
+async fn paragraph_reviews_keeps_primary_error_when_fallback_also_fails() {
+    let upstream = MockUpstream::start(|req| {
+        if req.path.contains("idea/comment_list") {
+            MockReply::json(json!({"code": 100103, "message": "fallback rejected"}))
+        } else {
+            MockReply::json(json!({
+                "BaseResp": {"StatusCode": 110001, "StatusMessage": "unknown error"},
+                "Code": 110001, "Message": "未知异常",
+            }))
+        }
+    })
+    .await;
+    let dir = TempDir::new("paragraph-reviews-fallback-fails");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+    let resp = dispatch(
+        &server,
+        &request(
+            "/api/v1/chapters/7053115354226098719/paragraphs/13/comments",
+            "book_id=7052671314246503454&item_version=v1",
+        ),
+    )
+    .await;
+    assert_eq!(resp.status, 200);
+    let value: Value =
+        serde_json::from_slice(&resp.into_bytes().await.expect("body")).expect("json");
+    assert_eq!(value["Code"], json!(110001));
+    assert_eq!(value["Message"], json!("未知异常"));
+    let requests: Vec<_> = upstream
+        .requests()
+        .into_iter()
+        .filter(|r| !is_identity_setup(r))
+        .collect();
+    assert_eq!(requests.len(), 2, "fallback was attempted");
+    upstream.shutdown();
+}
+
+/// 通用书评入口带 group_type=15（段评形状）主路由失败时走段评
+/// ugc 回退并归一信封，不错落书评回退 novel_comment/book。
+#[tokio::test]
+async fn book_reviews_group_type_15_falls_back_to_paragraph_route() {
+    let upstream = MockUpstream::start(|req| {
+        if req.path.contains("idea/comment_list") {
+            MockReply::json(json!({
+                "code": 0,
+                "data": {"comments": [{"comment_id": "7"}]},
+            }))
+        } else {
+            MockReply::json(json!({
+                "BaseResp": {"StatusCode": 110001, "StatusMessage": "unknown error"},
+                "Code": 110001, "Message": "未知异常",
+            }))
+        }
+    })
+    .await;
+    let dir = TempDir::new("book-reviews-group15");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+    let resp = dispatch(
+        &server,
+        &request(
+            "/api/v1/books/7052671314246503454/reviews",
+            "group_id=7053115354226098719&group_type=15&comment_source=2&comment_type=1&server_channel=38&para_index=13&item_version=v1&count=5",
+        ),
+    )
+    .await;
+    assert_eq!(resp.status, 200);
+    let value: Value =
+        serde_json::from_slice(&resp.into_bytes().await.expect("body")).expect("json");
+    assert_eq!(value["code"], json!(0));
+    assert_eq!(
+        value["data"]["data_list"][0]["comment"]["comment_id"],
+        json!("7")
+    );
+    // legacy 未带 total 时不编造；满页判定：1 < count=5 已到末尾。
+    assert!(value["data"]["common_list_info"].get("total").is_none());
+    assert_eq!(value["data"]["common_list_info"]["has_more"], json!(false));
+    let requests: Vec<_> = upstream
+        .requests()
+        .into_iter()
+        .filter(|r| !is_identity_setup(r))
+        .collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].path, "/reading/ugc/idea/comment_list/v/");
+    for pair in [
+        "book_id=7052671314246503454",
+        "item_id=7053115354226098719",
+        "para_index=13",
+        "item_version=v1",
     ] {
         assert!(
             requests[1].query.contains(pair),

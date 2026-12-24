@@ -1,4 +1,5 @@
 //! Book-family endpoints: `book_detail_legacy`, `book`, `directory`,
+//! `chapter_infos` (batch read, independent addition),
 //! `novel_detail`, `related`, `forum_id`, `item_info` and `book_share`.
 //! Port of `book_detail_legacy.go`, `book.go`, `directory.go`,
 //! `novel_detail.go`, `related.go`, `forum_id.go`, `iteminfo.go` and
@@ -13,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::endpoints::base::{
     dragon_read_headers, dragon_read_json_headers, Upstream, UpstreamMode, UpstreamRequestSpec,
-    HOST_FQNOVEL, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
+    HOST_FQNOVEL, HOST_FQNOVELC, HOST_NOVEL_SNSSDK, UA_ANDROID_BROWSER,
 };
 use crate::endpoints::util::{clean_item_ids, default_val, go_query_escape, user_agent_headers};
 use crate::endpoints::{Ctx, Params, Server};
@@ -561,6 +562,261 @@ fn book_share<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<V
     })
 }
 
+// -------------------------------------------------------------------------
+// chapter_infos（批量只读，独立维护新增）
+//
+// 协议事实来源：ui70/novel-core 提交 8828951 的静态审计（2026-12-24，
+// 见 docs/UPSTREAM.md §3.3 登记）——官方 `directory/all_infos/v`
+// 按 50 章/片，DeviceSigned + reading724 参数袋 + Cronet 头 + cdid。
+// 本实现为独立重写，不抄上游代码，且与上游有意不同：总上限
+// 100 个 id（最多 2 片，顺序请求不并行放大；上游无总上限）、
+// 参数白名单 + 本地校验（纯数字 id、去重保序、超限 400，不透传
+// 调用方任意参数）、部分片失败保留已成功片并显式标记
+// `partial`/`failed_slices` 不静默丢弃、不发送 `klink_egdi`
+// （2026-12-24 Maicy 实机 code=0 已证明可省）。
+// 同批的 books/batch（官方 `bookapi/multi-detail/v`）已于
+// 2026-12-25 砍除：多配方（单数 book_id + 五固定参数、params
+// 排序编码三 host 回退、批准抄入的 klink_egdi）与已保存 Cookie
+// 注入试登录态读法后，上游仍空响应，不再保留该路由。
+// -------------------------------------------------------------------------
+
+const CHAPTER_INFOS_PATH: &str = "/reading/bookapi/directory/all_infos/v";
+/// 上游切片大小（审计事实）；总上限取 2 片，封顶单请求的上游调用数。
+const CHAPTER_INFOS_SLICE: usize = 50;
+const CHAPTER_INFOS_MAX: usize = 100;
+
+/// 逗号分隔的数字 id 列表：去空白、去重保序、非空、单 id ≤19 位、
+/// 总数（去重后）不超过 `max`。超限与格式错误一律本地 400，
+/// 绝不把超界请求透传上游。
+fn parse_batch_ids(raw: &str, param: &str, max: usize) -> ApiResult<Vec<String>> {
+    let mut ids: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let id = part.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if id.len() > 19 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ApiError::BadRequest(format!(
+                "{param}参数必须是逗号分隔的数字id"
+            )));
+        }
+        if !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+        }
+    }
+    if ids.is_empty() {
+        return Err(ApiError::BadRequest(format!("缺少{param}参数")));
+    }
+    if ids.len() > max {
+        return Err(ApiError::BadRequest(format!(
+            "{param}参数最多{max}个id（去重后计）"
+        )));
+    }
+    Ok(ids)
+}
+
+/// 可选的单个数字 id：空表示不下发，非空必须纯数字且 ≤19 位。
+fn optional_numeric_id(raw: &str, param: &str) -> ApiResult<Option<String>> {
+    let id = raw.trim();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    if id.len() > 19 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ApiError::BadRequest(format!("{param}参数必须是数字id")));
+    }
+    Ok(Some(id.to_string()))
+}
+
+/// 一片的上游 URL：业务参数 + reading724 参数袋 + cdid 占位符。
+///
+/// 用 raw_url 手工拼而不是 Params 编码：`encode_query` 只还原
+/// device_id/install_id/secret_key 三个占位符，`{cdid}` 会被百分号
+/// 编码后无法被 `substitute_device` 替换（现行 related 同款问题，
+/// 修复另行处理）；raw 模板里的字面占位符可正常替换。业务值均为
+/// 已校验的数字 id 与逗号，参数袋为固定常量，逐值转义后拼接安全。
+/// chapters/infos 走此路径，有意不带 `klink_egdi`
+/// （已实机 code=0 证明可省，见本节头注释）。
+fn batch_read_url(path: &str, business: &[(&str, String)]) -> String {
+    let mut pairs: Vec<(String, String)> = business
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect();
+    pairs.extend(crate::endpoints::base::reading724_params());
+    pairs.push(("cdid".to_string(), "{cdid}".to_string()));
+    let query = pairs
+        .iter()
+        .map(|(k, v)| {
+            if v.starts_with('{') && v.ends_with('}') {
+                format!("{k}={v}")
+            } else {
+                format!("{k}={}", go_query_escape(v).replace("%2C", ","))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{HOST_FQNOVELC}{path}?{query}")
+}
+
+async fn batch_read_slice(ctx: &Ctx, url: String) -> ApiResult<Value> {
+    Upstream::new(ctx.up.clone())
+        .json(&UpstreamRequestSpec {
+            mode: UpstreamMode::DeviceSigned,
+            raw_url: Some(url),
+            headers: novel_detail_headers(),
+            ..Default::default()
+        })
+        .await
+}
+
+/// 信封业务码：`code`/`Code` 双字段，缺失按 0（与 comments 的
+/// 成功判定口径一致）。
+fn envelope_code(v: &Value) -> i64 {
+    match v.get("code").or_else(|| v.get("Code")) {
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+        // 个别上游信封把业务码写成字符串；非零字符串不能误判成功。
+        Some(Value::String(s)) => s.trim().parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn envelope_message(v: &Value) -> String {
+    for key in ["message", "Message", "msg"] {
+        if let Some(m) = v.get(key).and_then(Value::as_str) {
+            if !m.is_empty() {
+                return m.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// 合并各片结果。单片原样透传信封（含非零业务码，客户端按既有
+/// 约定看 body）；多片时合并成功片的 `data`（数组拼接、对象按
+/// 键合并且先到先得），失败片（传输错误、非零业务码、或 data
+/// 形状与首个成功片不一致/不可合并）记入 `failed_slices` 并置
+/// `partial: true`，已成功片不丢弃。全部失败时：若有非零业务码
+/// 信封，原样返回第一片的该信封；否则返回第一个传输/形状错误。
+fn merge_batch_slices(slices: Vec<ApiResult<Value>>) -> ApiResult<Value> {
+    if slices.len() == 1 {
+        return slices.into_iter().next().expect("one slice");
+    }
+    let mut base: Option<Value> = None;
+    let mut merged_array: Vec<Value> = Vec::new();
+    let mut merged_object = serde_json::Map::new();
+    let mut data_is_array: Option<bool> = None;
+    let mut failed: Vec<Value> = Vec::new();
+    let mut first_error_envelope: Option<Value> = None;
+    let mut first_error: Option<ApiError> = None;
+
+    for (index, slice) in slices.into_iter().enumerate() {
+        let value = match slice {
+            Ok(v) => v,
+            Err(e) => {
+                failed.push(json!({"slice": index, "error": e.message()}));
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+                continue;
+            }
+        };
+        let code = envelope_code(&value);
+        if code != 0 {
+            let message = envelope_message(&value);
+            failed.push(json!({
+                "slice": index,
+                "code": code,
+                "error": if message.is_empty() {
+                    format!("upstream code {code}")
+                } else {
+                    message
+                },
+            }));
+            if first_error_envelope.is_none() {
+                first_error_envelope = Some(value);
+            }
+            continue;
+        }
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        let is_array = match &data {
+            Value::Array(_) => true,
+            Value::Object(_) => false,
+            _ => {
+                failed.push(json!({
+                    "slice": index,
+                    "error": "upstream data is neither array nor object",
+                }));
+                if first_error.is_none() {
+                    first_error = Some(ApiError::Internal(
+                        "batch read: upstream data is neither array nor object".to_string(),
+                    ));
+                }
+                continue;
+            }
+        };
+        match data_is_array {
+            None => data_is_array = Some(is_array),
+            Some(expected) if expected != is_array => {
+                failed.push(json!({
+                    "slice": index,
+                    "error": "upstream data shape differs between slices",
+                }));
+                continue;
+            }
+            _ => {}
+        }
+        match data {
+            Value::Array(items) => merged_array.extend(items),
+            Value::Object(map) => {
+                for (k, v) in map {
+                    merged_object.entry(k).or_insert(v);
+                }
+            }
+            _ => unreachable!("shape checked above"),
+        }
+        if base.is_none() {
+            base = Some(value);
+        }
+    }
+
+    let Some(mut base) = base else {
+        if let Some(envelope) = first_error_envelope {
+            return Ok(envelope);
+        }
+        return Err(first_error
+            .unwrap_or_else(|| ApiError::Internal("batch read: no slice succeeded".to_string())));
+    };
+    let merged = if data_is_array == Some(true) {
+        Value::Array(merged_array)
+    } else {
+        Value::Object(merged_object)
+    };
+    if let Some(root) = base.as_object_mut() {
+        root.insert("data".to_string(), merged);
+        if !failed.is_empty() {
+            root.insert("partial".to_string(), Value::Bool(true));
+            root.insert("failed_slices".to_string(), Value::Array(failed));
+        }
+    }
+    Ok(base)
+}
+
+fn chapter_infos<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let ids = parse_batch_ids(&params.get_str("item_ids"), "item_ids", CHAPTER_INFOS_MAX)?;
+        let book_id = optional_numeric_id(&params.get_str("book_id"), "book_id")?;
+        let mut slices = Vec::new();
+        for chunk in ids.chunks(CHAPTER_INFOS_SLICE) {
+            let mut business = vec![("item_ids", chunk.join(","))];
+            if let Some(book_id) = &book_id {
+                business.push(("book_id", book_id.clone()));
+            }
+            let url = batch_read_url(CHAPTER_INFOS_PATH, &business);
+            slices.push(batch_read_slice(ctx, url).await);
+        }
+        merge_batch_slices(slices)
+    })
+}
+
 pub fn register(s: &mut Server) {
     s.add_route("book_detail_legacy", book_detail_legacy);
     s.add_route("book", book);
@@ -572,4 +828,147 @@ pub fn register(s: &mut Server) {
     s.add_route("book_share", book_share);
     s.add_route("playlet_share", playlet_share);
     s.add_route("share_short_url", share_short_url);
+    s.add_route("chapter_infos", chapter_infos);
+}
+
+#[cfg(test)]
+mod batch_read_tests {
+    use super::*;
+
+    #[test]
+    fn parse_batch_ids_trims_dedupes_and_keeps_order() {
+        let ids = parse_batch_ids(" 222 , 111 ,222,", "item_ids", 100).unwrap();
+        assert_eq!(ids, vec!["222", "111"]);
+    }
+
+    #[test]
+    fn parse_batch_ids_rejects_empty_non_numeric_and_over_limit() {
+        assert!(parse_batch_ids("", "item_ids", 100).is_err());
+        assert!(parse_batch_ids(" , ", "item_ids", 100).is_err());
+        assert!(parse_batch_ids("111,abc", "item_ids", 100).is_err());
+        assert!(parse_batch_ids("111,-1", "item_ids", 100).is_err());
+        assert!(parse_batch_ids(&"1".repeat(20), "item_ids", 100).is_err());
+        let at_max: Vec<String> = (1..=100).map(|i| i.to_string()).collect();
+        assert!(parse_batch_ids(&at_max.join(","), "item_ids", 100).is_ok());
+        let over: Vec<String> = (1..=101).map(|i| i.to_string()).collect();
+        assert!(parse_batch_ids(&over.join(","), "item_ids", 100).is_err());
+        // 重复 id 去重后计数：101 个相同 id 只算 1 个。
+        assert!(parse_batch_ids(&vec!["7"; 101].join(","), "item_ids", 100).is_ok());
+    }
+
+    #[test]
+    fn optional_numeric_id_validates_when_present() {
+        assert_eq!(optional_numeric_id("", "book_id").unwrap(), None);
+        assert_eq!(
+            optional_numeric_id(" 123 ", "book_id").unwrap(),
+            Some("123".to_string())
+        );
+        assert!(optional_numeric_id("12a", "book_id").is_err());
+    }
+
+    #[test]
+    fn batch_read_url_carries_bag_and_cdid() {
+        // chapters/infos 不带 klink（已实机 code=0 证明可省）。
+        let url = batch_read_url(CHAPTER_INFOS_PATH, &[("item_ids", "111,222".to_string())]);
+        assert!(url.starts_with(&format!("{HOST_FQNOVELC}{CHAPTER_INFOS_PATH}?")));
+        assert!(url.contains("item_ids=111,222"));
+        assert!(url.contains("cdid={cdid}"));
+        assert!(url.contains("device_id={device_id}"));
+        assert!(url.contains("iid={install_id}"));
+        assert!(url.contains("aid=1967"));
+        assert!(!url.contains("klink_egdi"));
+        assert!(!url.contains("%7Bcdid%7D"));
+    }
+
+    #[test]
+    fn merge_single_slice_passes_envelope_through() {
+        let v = merge_batch_slices(vec![Ok(json!({"code": 101000, "data": null}))]).unwrap();
+        assert_eq!(v["code"], json!(101000));
+        assert!(merge_batch_slices(vec![Err(ApiError::Internal("boom".into()))]).is_err());
+    }
+
+    #[test]
+    fn merge_array_and_object_data() {
+        let v = merge_batch_slices(vec![
+            Ok(json!({"code": 0, "data": [{"id": 1}]})),
+            Ok(json!({"code": 0, "data": [{"id": 2}, {"id": 3}]})),
+        ])
+        .unwrap();
+        assert_eq!(v["data"], json!([{"id": 1}, {"id": 2}, {"id": 3}]));
+        assert!(v.get("partial").is_none());
+
+        let v = merge_batch_slices(vec![
+            Ok(json!({"code": 0, "data": {"111": {"t": "a"}}})),
+            Ok(json!({"code": 0, "data": {"222": {"t": "b"}, "111": {"t": "dup"}}})),
+        ])
+        .unwrap();
+        assert_eq!(v["data"]["111"]["t"], json!("a"));
+        assert_eq!(v["data"]["222"]["t"], json!("b"));
+    }
+
+    #[test]
+    fn merge_partial_failure_keeps_successful_slice() {
+        let v = merge_batch_slices(vec![
+            Ok(json!({"code": 0, "data": [{"id": 1}]})),
+            Ok(json!({"code": 123, "message": "nope", "data": null})),
+        ])
+        .unwrap();
+        assert_eq!(v["data"], json!([{"id": 1}]));
+        assert_eq!(v["partial"], json!(true));
+        assert_eq!(v["failed_slices"][0]["slice"], json!(1));
+        assert_eq!(v["failed_slices"][0]["code"], json!(123));
+
+        let v = merge_batch_slices(vec![
+            Err(ApiError::Internal("transport".into())),
+            Ok(json!({"code": 0, "data": []})),
+        ])
+        .unwrap();
+        assert_eq!(v["partial"], json!(true));
+        assert_eq!(v["failed_slices"][0]["slice"], json!(0));
+    }
+
+    #[test]
+    fn merge_all_failed_surfaces_first_upstream_envelope() {
+        // 字符串形态的非零业务码同样算失败片。
+        let v = merge_batch_slices(vec![
+            Ok(json!({"code": 0, "data": []})),
+            Ok(json!({"code": "123", "data": null})),
+        ])
+        .unwrap();
+        assert_eq!(v["partial"], json!(true));
+        assert_eq!(v["failed_slices"][0]["code"], json!(123));
+
+        let v = merge_batch_slices(vec![
+            Ok(json!({"code": 55, "message": "first", "data": null})),
+            Err(ApiError::Internal("transport".into())),
+        ])
+        .unwrap();
+        assert_eq!(v["code"], json!(55));
+
+        assert!(merge_batch_slices(vec![
+            Err(ApiError::Internal("a".into())),
+            Err(ApiError::Internal("b".into())),
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn merge_unmergeable_data_is_explicit_not_silent() {
+        // data 非数组/对象：该片记为失败，成功片保留。
+        let v = merge_batch_slices(vec![
+            Ok(json!({"code": 0, "data": [{"id": 1}]})),
+            Ok(json!({"code": 0, "data": "weird"})),
+        ])
+        .unwrap();
+        assert_eq!(v["partial"], json!(true));
+        assert_eq!(v["data"], json!([{"id": 1}]));
+
+        // 两片形状不一致：后到片记失败，不强行合并。
+        let v = merge_batch_slices(vec![
+            Ok(json!({"code": 0, "data": []})),
+            Ok(json!({"code": 0, "data": {}})),
+        ])
+        .unwrap();
+        assert_eq!(v["partial"], json!(true));
+    }
 }

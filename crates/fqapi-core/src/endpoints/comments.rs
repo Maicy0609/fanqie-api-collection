@@ -14,7 +14,9 @@ use crate::error::{ApiError, ApiResult};
 
 const BOOK_REVIEWS_PATH: &str = "/novel/commentapi/comment/list/";
 /// 段评回退（2026-12-19 实测）：comment/list 整面 Code=110001 时
-/// 回退 ugc idea comment_list，返回 data.comments[]。
+/// 回退 ugc idea comment_list，上游回 data.comments[]；对外归一为
+/// 主路由的 data.data_list[].comment 信封（见
+/// `normalize_paragraph_fallback`）。
 const IDEA_COMMENT_LIST_PATH: &str = "/reading/ugc/idea/comment_list/v/";
 const IDEA_LIST_PATH: &str = "/novel/commentapi/idea/list/";
 const COMMENT_REPLIES_PATH: &str = "/novel/commentapi/reply/list/";
@@ -93,6 +95,117 @@ async fn legacy_book_comments(
             ..Default::default()
         })
         .await
+}
+
+/// 段评回退信封归一化（独立实现；行为规格参考 ui70/novel-core
+/// `a99b699` 的回退重塑思路，GPL-3.0，未抄代码，登记见
+/// docs/UPSTREAM.md §3.3）。
+///
+/// legacy `data.comments[]` 逐条原样装入主路由形状
+/// `data.data_list[].comment`，评论对象内部字段（图片/creator/
+/// permission 等）不改名、不丢弃；`data` 其余字段与顶层信封字段
+/// （code/message/log_id 等）保留。分页信息合成
+/// `common_list_info`：cursor 恒空（回退靠 offset 分页）、
+/// offset/next_offset 给出续页位置，total 只在 legacy 自带
+/// total/total_count/comment_count 时透传（不编造总数），has_more
+/// 优先 legacy 自带值，否则满页视为可能还有下一页、不足一页
+/// 视为已到末尾。
+///
+/// 返回 None 表示回退本身失败（非零 code/Code、缺 data.comments
+/// 数组），调用方应保留主路由错误而不是把回退错误顶上去。
+fn normalize_paragraph_fallback(legacy: Value, offset: i64, count: i64) -> Option<Value> {
+    if comment_list_failed(&Ok(legacy.clone())) {
+        return None;
+    }
+    let mut envelope = legacy.as_object()?.clone();
+    let mut data = envelope.get("data")?.as_object()?.clone();
+    let comments = data.remove("comments")?;
+    let comments = comments.as_array()?;
+    let page_len = comments.len() as i64;
+    let total = ["total", "total_count", "comment_count"]
+        .iter()
+        .find_map(|key| data.get(*key).and_then(Value::as_i64));
+    let has_more = data
+        .get("has_more")
+        .and_then(Value::as_bool)
+        .unwrap_or(count > 0 && page_len >= count);
+    let mut common_list_info = json!({
+        "cursor": "",
+        "has_more": has_more,
+        "offset": offset,
+        "next_offset": offset + page_len,
+    });
+    if let Some(total) = total {
+        common_list_info["total"] = json!(total);
+    }
+    data.insert("common_list_info".to_string(), common_list_info);
+    data.insert(
+        "data_list".to_string(),
+        Value::Array(
+            comments
+                .iter()
+                .map(|comment| json!({ "comment": comment }))
+                .collect(),
+        ),
+    );
+    envelope.insert("data".to_string(), Value::Object(data));
+    Some(Value::Object(envelope))
+}
+
+/// 段评 ugc 回退请求（2026-12-19 实测配方，请求侧不改）+ 信封归一。
+/// 回退失败时原样返回 `primary`，保留主错误信息。
+#[allow(clippy::too_many_arguments)]
+async fn paragraph_fallback_or_primary(
+    ctx: &Ctx,
+    primary: ApiResult<Value>,
+    book_id: &str,
+    item_id: &str,
+    para_index: i64,
+    item_version: &str,
+    count: i64,
+    offset: i64,
+    sort: i64,
+) -> ApiResult<Value> {
+    let mut qparams = reading724_params();
+    for (k, v) in [
+        ("book_id", book_id.to_string()),
+        ("item_id", item_id.to_string()),
+        ("para_index", para_index.to_string()),
+        ("item_version", item_version.to_string()),
+        ("count", count.to_string()),
+        ("offset", offset.to_string()),
+        ("sort", sort.to_string()),
+    ] {
+        set_param(&mut qparams, k, &v);
+    }
+    let fallback = Upstream::new(ctx.up.clone())
+        .json(&UpstreamRequestSpec {
+            mode: UpstreamMode::DeviceSigned,
+            method: Some("GET".to_string()),
+            host: HOST_FQNOVEL.to_string(),
+            path: IDEA_COMMENT_LIST_PATH.to_string(),
+            params: qparams,
+            headers: dragon_read_headers(),
+            ..Default::default()
+        })
+        .await;
+    match fallback {
+        Ok(legacy) => match normalize_paragraph_fallback(legacy, offset, count) {
+            Some(normalized) => Ok(normalized),
+            None => {
+                log::warn!("comments paragraph fallback rejected; keeping primary error");
+                primary
+            }
+        },
+        Err(error) => {
+            log::warn!(
+                "comments paragraph fallback failed status={} error={}; keeping primary error",
+                error.status(),
+                crate::core_log::sanitize_log_text(error.message(), 200)
+            );
+            primary
+        }
+    }
 }
 
 /// Go's url.PathEscape (encodePathSegment): the unreserved set plus the
@@ -314,10 +427,11 @@ fn handle_book_reviews<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, Ap
             ));
         }
 
+        let group_type = int_default(&params.get_str("group_type"), 1);
         let body = book_review_body(&BookReviewParams {
-            book_id,
+            book_id: book_id.clone(),
             group_id: group_id.clone(),
-            group_type: int_default(&params.get_str("group_type"), 1),
+            group_type,
             comment_source: int_default(&params.get_str("comment_source"), 1),
             comment_type: int_default(&params.get_str("comment_type"), 2),
             server_channel: int_default(&params.get_str("server_channel"), 7),
@@ -348,13 +462,30 @@ fn handle_book_reviews<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, Ap
             return primary;
         }
         log_comment_fallback("book_reviews", &primary);
-        legacy_book_comments(
-            ctx,
-            &group_id,
-            &count.to_string(),
-            &int_default(&params.get_str("offset"), 0).max(0).to_string(),
-        )
-        .await
+        let offset = int_default(&params.get_str("offset"), 0).max(0);
+        if group_type == 15 {
+            // 段评形状经通用入口进来时回退 ugc idea/comment_list 并
+            // 归一信封，不能错落书评回退；回退配方必填的
+            // book_id/item_version 缺失时保留主错误，不发无效请求。
+            let item_version = params.get_str("item_version");
+            if book_id.is_empty() || item_version.is_empty() {
+                return primary;
+            }
+            let item_id = default_val(&params.get_str("item_id"), &group_id);
+            return paragraph_fallback_or_primary(
+                ctx,
+                primary,
+                &book_id,
+                &item_id,
+                int_default(&params.get_str("para_index"), 0).max(0),
+                &item_version,
+                count,
+                offset,
+                int_default(&params.get_str("sort"), 1),
+            )
+            .await;
+        }
+        legacy_book_comments(ctx, &group_id, &count.to_string(), &offset.to_string()).await
     })
 }
 
@@ -1219,32 +1350,18 @@ fn handle_paragraph_reviews<'a>(
             return primary;
         }
         log_comment_fallback("paragraph_reviews", &primary);
-        let mut qparams = reading724_params();
-        for (k, v) in [
-            ("book_id", book_id.clone()),
-            ("item_id", item_id.clone()),
-            ("para_index", para_id.to_string()),
-            ("item_version", item_version.clone()),
-            ("count", count.to_string()),
-            (
-                "offset",
-                int_default(&params.get_str("offset"), 0).max(0).to_string(),
-            ),
-            ("sort", sort.to_string()),
-        ] {
-            set_param(&mut qparams, k, &v);
-        }
-        Upstream::new(ctx.up.clone())
-            .json(&UpstreamRequestSpec {
-                mode: UpstreamMode::DeviceSigned,
-                method: Some("GET".to_string()),
-                host: HOST_FQNOVEL.to_string(),
-                path: IDEA_COMMENT_LIST_PATH.to_string(),
-                params: qparams,
-                headers: dragon_read_headers(),
-                ..Default::default()
-            })
-            .await
+        paragraph_fallback_or_primary(
+            ctx,
+            primary,
+            &book_id,
+            &item_id,
+            para_id,
+            &item_version,
+            count,
+            int_default(&params.get_str("offset"), 0).max(0),
+            sort,
+        )
+        .await
     })
 }
 

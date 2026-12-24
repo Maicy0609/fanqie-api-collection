@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 56 个 API，本文列出 79 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 57 个 API，本文列出 80 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -107,7 +107,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/books/{book_id}/directory/novel` | — | — | 图文目录（另一上游） |
 | GET | `/api/v1/books/{book_id}/directory/fanqie` | — | — | `fanqienovel.com` 的目录 |
 | GET | `/api/v1/books/{book_id}/chapters/summary` | `item_ids` | — | 本章说。**章节 id 走 query 的 `item_ids`，不在路径里** |
-| GET | `/api/v1/books/{book_id}/reviews` | — | `count`(20) `cursor` `sort`(1) `fold_type`(1) `offset` | 书评。comment/list 正常时分页靠 `cursor`；Code=110001 时自动回退 ugc novel_comment/book（2026-12-19 实测 code=0，`data.comment[]` 透传、分页靠 `offset`/`next_offset`） |
+| GET | `/api/v1/books/{book_id}/reviews` | — | `count`(20) `cursor` `sort`(1) `fold_type`(1) `offset` | 书评。comment/list 正常时分页靠 `cursor`；Code=110001 时自动回退 ugc novel_comment/book（2026-12-19 实测 code=0，`data.comment[]` 透传、分页靠 `offset`/`next_offset`）；`group_type=15` 段评形状改走段评 ugc 回退并归一信封（见段评正文行），缺 `item_version` 时保留主错误 |
 | GET | `/api/v1/books/{book_id}/comments` | — | `count` `offset` | 段评聚合（legacy） |
 | GET | `/api/v1/books/{book_id}/related` | — | — | 相关推荐 |
 | GET | `/api/v1/books/{book_id}/tones` | — | — | 音色列表 |
@@ -115,11 +115,18 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/books/{book_id}/share` | — | `mode`(both) | 分享信息。`mode=share`/`both` 返回分享信息，`mode=excerpt` 返回摘录列表，其余值返回 `{excerpts:null, share_info:null}` 不打上游 |
 | GET | `/api/v1/novels/{post_id}` | — | — | 帖子 / 长书评详情 |
 
+> `GET /api/v1/books/batch`（批量书籍详情）已于 2026-12-25 砍除：官方
+> `bookapi/multi-detail/v` 多配方（单数 `book_id` + 五固定参数、params 排序
+> 编码三 host 回退、批准抄入的 `klink_egdi`）与已保存 Cookie 注入试登录态
+> 读法后，上游仍空响应；该路径现显式 404，不落单本详情。批量取书请逐本
+> 调 `/api/v1/books/{book_id}`。
+
 ## 正文
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
 | GET | `/api/v1/chapters/{item_id}` | — | `api_type` `book_id` | 单章正文。默认走 full 形状并解密；`api_type=batch` 走 batch，`api_type=novel` 走图文 DH。2026-12-19 起默认正文面空 body/非零 code 时自动回退：带 `book_id` 走 chapters/full，否则走图文 DH |
+| GET | `/api/v1/chapters/infos` | `item_ids` | `book_id` | 批量章节信息（标题/卷名/字数/md5/有声时长等上游字段，不含正文）。`item_ids` 逗号分隔、去重保序、纯数字 id、**总上限 100 个**（去重后计，超过/非数字返回 400 且不打上游）；可选 `book_id` 须纯数字、给了才下发。服务端按 50 章/片顺序请求官方 `GET /reading/bookapi/directory/all_infos/v`（c 机 host）并合并 `data`（数组拼接/对象按键合并）；多片时部分片失败保留已成功片并加 `partial: true` + `failed_slices[]`（含片序号与业务码/错误），全部失败返回首片上游信封或 500；单片原样透传信封。协议事实引 ui70/novel-core `8828951` 静态审计，实现独立重写，不发送 `klink_egdi`。2026-12-24 实机 code=0 已验证 |
 | GET | `/api/v1/chapters/batch` | `item_ids` | `book_id` | 批量正文，逗号分隔。2026-12-19 起 batch_full code=110 时，带 `book_id` 自动用 chapters/full 多章替代（形状映射回 batch），无 book_id 透传错误信封 |
 | GET | `/api/v1/chapters/full` | `book_id` `item_ids` | — | CM/DH 握手解密，单次最多 3000 章 |
 | GET | `/api/v1/chapters/{item_id}/novel` | — | — | 图文正文，另一组 DH |
@@ -127,7 +134,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/chapters/{item_id}/reviews` | — | `item_version` `comment_source`(3) | 段评计数 map（idea/list）：按段落 ID 索引的 count/bubble_data，**无正文**。`item_version` 取目录 `item_data_list[i].version` |
 | GET | `/api/v1/chapters/{item_id}/paragraphs/{n}/reviews` | — | `item_version` `comment_source`(3) | 同上计数 map；路径段 `{n}` **不生效**（历史兼容，勿依赖） |
 | GET | `/api/v1/chapters/{item_id}/paragraphs/{n}/short-reviews` | — | 同上 | 与上一行同义（历史兼容） |
-| GET | `/api/v1/chapters/{item_id}/paragraphs/{para_id}/comments` | `book_id` `item_version` | `count`(20) `cursor` `offset`(0) `sort`(1) | **段评正文**。`para_id` 是正文 HTML `<p idx="N">` 的段落 ID（非序号），先用计数 map 看哪段有评论；`item_version` 取目录 `item_data_list[i].version`。分页靠 `cursor`（响应 `common_list_info.cursor`），2026-12-13 真实验证。2026-12-19 起 comment/list 整面 Code=110001 时自动回退 `GET /reading/ugc/idea/comment_list/v/`（分页靠 `offset`，响应形状为 `data.comments[]` 透传，与 comment/list 的 `data.data_list[]` 不同，客户端需兼容两种形状） |
+| GET | `/api/v1/chapters/{item_id}/paragraphs/{para_id}/comments` | `book_id` `item_version` | `count`(20) `cursor` `offset`(0) `sort`(1) | **段评正文**。`para_id` 是正文 HTML `<p idx="N">` 的段落 ID（非序号），先用计数 map 看哪段有评论；`item_version` 取目录 `item_data_list[i].version`。分页靠 `cursor`（响应 `common_list_info.cursor`），2026-12-13 真实验证。2026-12-19 起 comment/list 整面 Code=110001 时自动回退 `GET /reading/ugc/idea/comment_list/v/`（请求配方不变、分页靠 `offset`）；回退响应归一为与主路由一致的信封 `data.data_list[].comment` + `data.common_list_info`（`cursor` 恒空、`offset`/`next_offset` 续页、`total` 仅 legacy 自带时透传、`has_more` 满页判定），评论对象原始字段不丢——**破坏性变更**：旧 `data.comments[]` 形状不再返回。回退也失败时保留主路由错误信封。通用入口 `/books/{book_id}/reviews?group_type=15`（须带 `group_id`=item_id、`para_index`、`item_version`）同样走段评回退，不落书评回退 |
 | GET | `/api/v1/chapters/{item_id}/timeline` | — | `genre`(4) `tone_id`(99) | 听书字幕时间轴。历史实测表明默认 `genre=4, tone_id=99` 可能稳定返回 `1301008 no available speech text`；调用方应显式传 `genre=1` 或 `0` 与有效 `tone_id`，并把 `1301008` 视为“无字幕”而非传输失败 |
 | GET | `/api/v1/chapters/{item_id}/timepoints` | `book_id` | `tone_id` `req_type`(3) | 听书与正文的同步映射：音频毫秒 → 段落/字符偏移。`req_type`：1=TTS、2=真人讲书、3=段落对齐音频（默认，唯一稳定带偏移）、4=段落对齐文本（偏移全零）、5=本地书 TTS；错误码 `101049` 表示该书无 TTS 产品、`101002` 表示无讲书数据，都不是传输失败。`tone_id` 缺省 `0`，真实音色 id 取 `/books/{book_id}/tones` |
 
@@ -152,6 +159,12 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/series/{series_id}/share` | — | `album_id` `current_chapter_id` `first_chapter_id` `share_timestamp` `entrance` `video_type` | 分享（share_type=7）。可选参数仅在传了非空值时下发上游；缺省不带剧集上下文 |
 
 `variants[]` 是服务端排序后的清晰度列表，空数组表示单流（客户端应隐藏清晰度入口）。
+每档固定字段为 `name` / `width` / `height` / `quality_height`（短边）/ `url` /
+`key_hex`；另有三个**可选**字段，上游没给或给的值不可用时整字段省略（不是 `null`），
+旧客户端忽略即可：`backup_urls[]` 是与 `url` 同档的备用直链（仅 https、无 userinfo、
+与 `url` 解析后不等价，原始签名串原样转发，CDN 故障时按序回退）、`bitrate_bps`
+是该档码率（bps）、`size_bytes` 是该档文件大小（字节），后两者只认完整正整数，
+`1.6Mbps` 这类人读串不解析、不下发。
 默认编码门会拒绝 `bytevc2`；只有调用方传 `transcode=1` 声明自带转码器时，列表和
 选中源才可能包含 `bytevc2`。除 `mode=stream` 外的 `mode` 值都按默认缓存路径处理。
 

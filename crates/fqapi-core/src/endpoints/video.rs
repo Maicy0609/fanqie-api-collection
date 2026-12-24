@@ -1740,26 +1740,7 @@ fn decrypt_variant_entry(
         let Some(raw_url) = info.get(field).and_then(Value::as_str) else {
             continue;
         };
-        let mut raw_url = raw_url.trim().to_string();
-        // `main_url` 有两种形态，不能一律先解一层 base64：
-        //   1) base64 包着的明文地址（解码后以 `http` 开头）；
-        //   2) spade 密文（base64 解出来以 a8 00 01 00 开头），要用 key_seed 解。
-        // 旧实现无条件先解一层，把第 2 种毁成了不可再解的字节串——实测
-        // 2026-10-12：fallback 列表（含 1080p 那一档）全部解不出来，面板因此
-        // 拿到一个不是 URL 的垃圾串。这里只认第 1 种，第 2 种把**原始 base64**
-        // 交给 decrypt_spade_url 自己再解一层。
-        if !raw_url.is_empty() && !playable_url_text(&raw_url) {
-            if let Ok(dec) = audio_b64_decode(&raw_url) {
-                if dec.starts_with(b"http") {
-                    raw_url = String::from_utf8_lossy(&dec).into_owned();
-                }
-            }
-        }
-        let url = if playable_url_text(&raw_url) {
-            raw_url
-        } else if let Some(key_seed) = key_seed {
-            decrypt_spade_url(&raw_url, key_seed)
-        } else {
+        let Some(url) = resolve_variant_url_text(raw_url, key_seed) else {
             continue;
         };
         if playable_url_text(&url) {
@@ -1770,6 +1751,120 @@ fn decrypt_variant_entry(
         }
     }
     unresolved.map(|url| (url, derive_variant_content_key(info)))
+}
+
+/// Resolves one upstream url field to the text it carries: a plain playable
+/// url passes through, a base64-wrapped plain url is unwrapped, and anything
+/// else is treated as spade ciphertext for `key_seed` to open. `None` means
+/// the field holds ciphertext but no seed is available, so there is no
+/// candidate text at all; a `Some` value may still be non-playable when the
+/// spade decryption did not yield a url.
+fn resolve_variant_url_text(raw_url: &str, key_seed: Option<&[u8]>) -> Option<String> {
+    let mut raw_url = raw_url.trim().to_string();
+    // `main_url` 有两种形态，不能一律先解一层 base64：
+    //   1) base64 包着的明文地址（解码后以 `http` 开头）；
+    //   2) spade 密文（base64 解出来以 a8 00 01 00 开头），要用 key_seed 解。
+    // 旧实现无条件先解一层，把第 2 种毁成了不可再解的字节串——实测
+    // 2026-10-12：fallback 列表（含 1080p 那一档）全部解不出来，面板因此
+    // 拿到一个不是 URL 的垃圾串。这里只认第 1 种，第 2 种把**原始 base64**
+    // 交给 decrypt_spade_url 自己再解一层。
+    if !raw_url.is_empty() && !playable_url_text(&raw_url) {
+        if let Ok(dec) = audio_b64_decode(&raw_url) {
+            if dec.starts_with(b"http") {
+                raw_url = String::from_utf8_lossy(&dec).into_owned();
+            }
+        }
+    }
+    if playable_url_text(&raw_url) {
+        Some(raw_url)
+    } else {
+        key_seed.map(|key_seed| decrypt_spade_url(&raw_url, key_seed))
+    }
+}
+
+/// Optional per-variant metadata (`backup_urls` / `bitrate_bps` /
+/// `size_bytes`) exposed alongside the quality ladder. The behaviour spec —
+/// purely additive optional fields, omitted when upstream does not supply a
+/// usable value — follows ui70/novel-core `30c3a69` + `3206f64` as recorded
+/// in the 2026-12-24 upstream audit; the implementation here is written
+/// independently for this codebase (GPL-3.0, see `docs/UPSTREAM.md` §3.3).
+///
+/// Backup urls for one variant: the entry's `backup_url` / `backup_url_1`
+/// resolved through the same decryption as the primary url, kept only when
+/// they parse as https without userinfo and are not equivalent to the
+/// primary url (or to an earlier backup) once parsed. The resolved string
+/// is forwarded verbatim — re-serialising a parsed url could rewrite the
+/// signed query and invalidate it — so equivalence is judged on the parsed
+/// form but the original text is what the client receives.
+fn variant_backup_urls(
+    info: &Map<String, Value>,
+    primary_url: &str,
+    key_seed: Option<&[u8]>,
+) -> Vec<String> {
+    let primary = url::Url::parse(primary_url.trim()).ok();
+    let mut seen: Vec<url::Url> = Vec::new();
+    let mut backups = Vec::new();
+    for field in ["backup_url", "backup_url_1"] {
+        let Some(raw_url) = info.get(field).and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(resolved) = resolve_variant_url_text(raw_url, key_seed) else {
+            continue;
+        };
+        let candidate = resolved.trim();
+        let Ok(parsed) = url::Url::parse(candidate) else {
+            continue;
+        };
+        if parsed.scheme() != "https"
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.host_str().is_none_or(str::is_empty)
+        {
+            continue;
+        }
+        if primary.as_ref() == Some(&parsed) || seen.contains(&parsed) {
+            continue;
+        }
+        seen.push(parsed);
+        backups.push(candidate.to_string());
+    }
+    backups
+}
+
+/// A complete positive integer, or nothing. JSON numbers must be integral
+/// (a float, even an integral one, is not a bitrate the upstream committed
+/// to) and strings must be digits end to end: the prefix scan used for
+/// quality ranking would read `1.6Mbps` as `1`, which is worse than
+/// omitting the field.
+fn strict_positive_u64(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64().filter(|value| *value > 0),
+        Value::String(text) => {
+            let text = text.trim();
+            if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+                None
+            } else {
+                text.parse::<u64>().ok().filter(|value| *value > 0)
+            }
+        }
+        _ => None,
+    }
+}
+
+/// First usable value among `names`, looking in `video_meta` before the
+/// entry root — the same precedence [`video_quality_metric`] ranks by, but
+/// with strict parsing and fall-through: a malformed `bitrate` must not
+/// hide a valid `real_bitrate` sitting next to it.
+fn variant_optional_metric(info: &Map<String, Value>, names: &[&str]) -> Option<u64> {
+    let meta = info.get("video_meta").and_then(Value::as_object);
+    for source in [meta, Some(info)].into_iter().flatten() {
+        for name in names {
+            if let Some(value) = source.get(*name).and_then(strict_positive_u64) {
+                return Some(value);
+            }
+        }
+    }
+    None
 }
 
 /// The CENC key fixture may sit at the entry root or inside `encrypt_info`
@@ -2295,17 +2390,31 @@ fn variant_rows_from_entries(
             counts.dropped.no_meta += 1;
             continue;
         }
-        rows.push((
-            score,
-            json!({
-                "name": name,
-                "width": w,
-                "height": h,
-                "quality_height": short_edge,
-                "url": url,
-                "key_hex": hex::encode(&key),
-            }),
-        ));
+        // Optional metadata rides along only when upstream supplied a
+        // usable value; absence keeps the row byte-for-byte the shape
+        // existing clients already parse.
+        let backup_urls = variant_backup_urls(info, &url, key_seed.as_deref());
+        let bitrate_bps = variant_optional_metric(info, &["bitrate", "real_bitrate"]);
+        let size_bytes =
+            variant_optional_metric(info, &["size", "file_size", "video_size", "data_size"]);
+        let mut row = json!({
+            "name": name,
+            "width": w,
+            "height": h,
+            "quality_height": short_edge,
+            "url": url,
+            "key_hex": hex::encode(&key),
+        });
+        if !backup_urls.is_empty() {
+            row["backup_urls"] = json!(backup_urls);
+        }
+        if let Some(bitrate_bps) = bitrate_bps {
+            row["bitrate_bps"] = json!(bitrate_bps);
+        }
+        if let Some(size_bytes) = size_bytes {
+            row["size_bytes"] = json!(size_bytes);
+        }
+        rows.push((score, row));
     }
     if counts.dropped.no_url > 0 {
         log::warn!(
@@ -4716,6 +4825,163 @@ mod door_budget_tests {
         assert_eq!(
             door_attempt_deadline(start, deadline, false, false),
             Some(deadline)
+        );
+    }
+}
+
+#[cfg(test)]
+mod variant_optional_fields_tests {
+    use super::*;
+
+    fn single_row(entry: Value, key_seed: Option<Vec<u8>>) -> Value {
+        let video_list = json!({ "video_1": entry });
+        let rows = merge_variant_rows(variant_rows_scored(video_list.as_object(), key_seed));
+        assert_eq!(rows.len(), 1, "one playable tier: {rows:?}");
+        rows.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn usable_backup_bitrate_and_size_ride_along_verbatim() {
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4?sig=main%2F1",
+                // Distinct host: forwarded byte-for-byte, signed query intact.
+                "backup_url": "https://cdn-b.example.test/720.mp4?sig=back%2F2&x=1",
+                // Same url as the backup once parsed (host case + default
+                // port): folded away instead of listed twice.
+                "backup_url_1": "https://CDN-B.example.test:443/720.mp4?sig=back%2F2&x=1",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+                "video_meta": { "bitrate": "1600000" },
+                "size": 24_000_000,
+            }),
+            None,
+        );
+        assert_eq!(
+            row["backup_urls"],
+            json!(["https://cdn-b.example.test/720.mp4?sig=back%2F2&x=1"])
+        );
+        assert_eq!(row["bitrate_bps"], json!(1_600_000));
+        assert_eq!(row["size_bytes"], json!(24_000_000));
+    }
+
+    #[test]
+    fn absent_or_unusable_values_omit_the_fields_entirely() {
+        // No optional inputs at all: the row keeps exactly its old shape.
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        let mut keys: Vec<&str> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "height",
+                "key_hex",
+                "name",
+                "quality_height",
+                "url",
+                "width"
+            ]
+        );
+
+        // Every flavour of unusable: http backup, userinfo backup, a
+        // humanised bitrate the prefix scan would misread as 1, zero and
+        // fractional sizes.
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4",
+                "backup_url": "http://cdn-b.example.test/720.mp4",
+                "backup_url_1": "https://user:pass@cdn-c.example.test/720.mp4",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+                "bitrate": "1.6Mbps",
+                "size": 0,
+            }),
+            None,
+        );
+        assert!(row.get("backup_urls").is_none(), "{row}");
+        assert!(row.get("bitrate_bps").is_none(), "{row}");
+        assert!(row.get("size_bytes").is_none(), "{row}");
+
+        for bad in [json!(-5), json!(1.5), json!("12MB"), json!(""), json!(null)] {
+            assert_eq!(strict_positive_u64(&bad), None, "{bad}");
+        }
+        assert_eq!(strict_positive_u64(&json!(" 1600000 ")), Some(1_600_000));
+        assert_eq!(strict_positive_u64(&json!(1_600_000)), Some(1_600_000));
+    }
+
+    #[test]
+    fn a_backup_equal_to_the_primary_once_parsed_is_not_listed() {
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4?sig=1",
+                "backup_url": "https://CDN-A.example.test:443/720.mp4?sig=1",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        assert!(row.get("backup_urls").is_none(), "{row}");
+    }
+
+    #[test]
+    fn malformed_first_candidate_falls_through_to_a_valid_alias() {
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+                "bitrate": "1.6Mbps",
+                "real_bitrate": 1_580_000,
+                "size": "unknown",
+                "file_size": "24000000",
+            }),
+            None,
+        );
+        assert_eq!(row["bitrate_bps"], json!(1_580_000));
+        assert_eq!(row["size_bytes"], json!(24_000_000));
+    }
+
+    #[test]
+    fn backups_resolve_like_the_primary_and_never_repeat_it() {
+        // Primary itself came from `backup_url` (no main_url): only the
+        // remaining distinct backup is listed.
+        let row = single_row(
+            json!({
+                "backup_url": "https://cdn-a.example.test/720.mp4",
+                "backup_url_1": "https://cdn-b.example.test/720.mp4",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        assert_eq!(row["url"], "https://cdn-a.example.test/720.mp4");
+        assert_eq!(
+            row["backup_urls"],
+            json!(["https://cdn-b.example.test/720.mp4"])
+        );
+
+        // Base64-wrapped plain backup unwraps the same way a main_url does;
+        // an undecodable blob without a seed is omitted, not forwarded.
+        let wrapped =
+            base64::engine::general_purpose::STANDARD.encode(b"https://cdn-b.example.test/720.mp4");
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4",
+                "backup_url": wrapped,
+                "backup_url_1": "aGVsbG8td29ybGQ=",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        assert_eq!(
+            row["backup_urls"],
+            json!(["https://cdn-b.example.test/720.mp4"])
         );
     }
 }

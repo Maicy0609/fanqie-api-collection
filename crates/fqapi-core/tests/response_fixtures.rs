@@ -2,7 +2,7 @@
 //!
 //! The fixtures under `fixtures/` are minimal hand-built skeletons of the
 //! upstream shapes `docs/API.md` promises clients (search_tabs container,
-//! two-level rank book_data, comment cursor, ugc paragraph fallback,
+//! two-level rank book_data, comment cursor, normalized ugc paragraph fallback,
 //! uppercase error envelope). They pin the documented paths so a doc or
 //! handler change that breaks the shape fails here instead of in clients.
 
@@ -50,13 +50,16 @@ fn comment_pagination_cursor_lives_in_common_list_info() {
 }
 
 #[test]
-fn ugc_paragraph_fallback_shape_is_data_comments() {
+fn ugc_paragraph_fallback_shape_is_normalized_data_list() {
+    // 回退对外归一为与主路由一致的 data_list[].comment 信封，
+    // legacy data.comments[] 不再透传。
     let v = fixture("ugc_paragraph_comments");
     assert_eq!(
-        v["data"]["comments"][0]["comment_pos"]["start_para_index"],
+        v["data"]["data_list"][0]["comment"]["comment_pos"]["start_para_index"],
         1
     );
-    assert!(v["data"].get("data_list").is_none());
+    assert!(v["data"].get("comments").is_none());
+    assert_eq!(v["data"]["common_list_info"]["next_offset"], 1);
 }
 
 #[test]
