@@ -205,6 +205,10 @@ async fn log_access(
     // traffic). Identity excludes timestamp/duration; the query string
     // is never logged (media URLs carry the token).
     let status = response.status().as_u16();
+    // Path/method are caller-controlled: escape control characters so a
+    // crafted path cannot inject terminal escapes or forge log lines.
+    let path = fqapi_core::core_log::sanitize_log_text(&path, 512);
+    let method = fqapi_core::core_log::sanitize_log_text(method.as_str(), 16);
     // Probe/poll success lines (health checks, favicon, admin state
     // polling) stay on the folded terminal but out of `access.log`:
     // at a few seconds' cadence they would rotate away the real access
@@ -231,7 +235,7 @@ async fn log_access(
     if !path.starts_with("/admin") && path != "/favicon.ico" {
         state
             .history
-            .record(method.as_str(), &path, response.status().as_u16(), millis);
+            .record(&method, &path, response.status().as_u16(), millis);
     }
     response
 }

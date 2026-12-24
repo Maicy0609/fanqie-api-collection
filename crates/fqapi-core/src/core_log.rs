@@ -241,7 +241,7 @@ pub fn envelope_rejection(value: &serde_json::Value) -> Option<(i64, String)> {
             if code != 0 {
                 return Some((code, message_of(object).unwrap_or_default()));
             }
-            return None;
+            break;
         }
     }
     if let Some(base) = object.get("BaseResp").and_then(|v| v.as_object()) {
@@ -380,7 +380,7 @@ fn level_from_env() -> log::LevelFilter {
     let Ok(raw) = std::env::var("RUST_LOG") else {
         return log::LevelFilter::Info;
     };
-    let mut level = log::LevelFilter::Info;
+    let mut level: Option<log::LevelFilter> = None;
     for part in raw.split(',') {
         let name = part.rsplit('=').next().unwrap_or("").trim();
         let parsed = match name.to_ascii_lowercase().as_str() {
@@ -393,13 +393,10 @@ fn level_from_env() -> log::LevelFilter {
             _ => None,
         };
         if let Some(parsed) = parsed {
-            level = level.max(parsed);
-            if name.eq_ignore_ascii_case("off") {
-                level = log::LevelFilter::Off;
-            }
+            level = Some(level.map_or(parsed, |current| current.max(parsed)));
         }
     }
-    level
+    level.unwrap_or(log::LevelFilter::Info)
 }
 
 /// 安装全局 logger：落盘 + 终端。落盘打开失败时降级为只有终端并在
@@ -706,6 +703,40 @@ pub fn terminal_safe(text: &str) -> String {
     out
 }
 
+/// [`terminal_safe`] that lets well-formed SGR sequences (`ESC[...m`,
+/// as produced by [`paint`]) through, for the access line whose status
+/// is painted by the caller. Callers must sanitize user-derived text
+/// first; any other control character is still escaped.
+fn terminal_safe_preserving_sgr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            let rest: String = chars.clone().take(12).collect();
+            if let Some(end) = rest.find('m') {
+                let params = &rest[..end];
+                if params.starts_with('[')
+                    && params[1..].chars().all(|c| c.is_ascii_digit() || c == ';')
+                {
+                    out.push(ch);
+                    for _ in 0..=end {
+                        if let Some(c) = chars.next() {
+                            out.push(c);
+                        }
+                    }
+                    continue;
+                }
+            }
+            out.push_str("\\u{1b}");
+        } else if is_cjk(ch) || ch.is_control() {
+            out.push_str(&format!("\\u{{{:x}}}", ch as u32));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn is_cjk(ch: char) -> bool {
     matches!(ch,
         '\u{2e80}'..='\u{9fff}'   // CJK radicals, kana, han
@@ -801,7 +832,9 @@ fn log_access_inner(
             file.write_line(&line);
         }
     }
-    let line = terminal_safe(&format_terminal_line(
+    // The terminal message carries our own painted status (SGR); the
+    // caller sanitizes user-derived parts (method/path) before painting.
+    let line = terminal_safe_preserving_sgr(&format_terminal_line(
         "access",
         level,
         &stamp,
@@ -1088,6 +1121,13 @@ mod tests {
         );
         assert_eq!(envelope_rejection(&serde_json::json!({"data": {}})), None);
         assert_eq!(envelope_rejection(&serde_json::json!([1, 2])), None);
+        // Top-level code 0 must not mask a BaseResp rejection.
+        let masked = serde_json::json!({"code": 0, "BaseResp": {"StatusCode": 7}});
+        assert_eq!(envelope_rejection(&masked).map(|(c, _)| c), Some(7));
+        assert_eq!(
+            terminal_safe_preserving_sgr("GET /x \x1b[32m200\x1b[0m \x1b[2J"),
+            "GET /x \x1b[32m200\x1b[0m \\u{1b}[2J"
+        );
     }
 
     #[test]
