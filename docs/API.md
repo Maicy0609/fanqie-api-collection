@@ -146,7 +146,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/v1/videos/{video_id}` | — | `mode` `transcode` | 播放源。`mode=stream` 返回 `{video_url, key_hex, variants[]}`；`transcode=1` 表示调用方自带 bytevc2 转码器，服务端放宽编码门禁返回 bytevc2 源，不传则保持严格门禁（bytevc2 档位被拒） |
+| GET | `/api/v1/videos/{video_id}` | — | `mode` `transcode` `codec_fallback` | 播放源。`mode=stream` 返回 `{video_url, key_hex, variants[]}`；`codec_fallback=1` 表示调用方解码失败带参重请求，服务端强制 generic AVC ladder（`codec_type=3`、去 `encode_user_tag`）兼容性优先选流，拿不到 AVC 时保持原选流；`transcode=1` 表示调用方自带 bytevc2 转码器，服务端放宽编码门禁返回 bytevc2 源，不传则保持严格门禁（bytevc2 档位被拒） |
 | GET | `/api/v1/videos/{series_id}/detail` | — | `video_id_type`(1) `source`(5) `video_platform` | 剧集详情。**路径占位符实为 `series_id` 不是单集 vid**（传 vid 返回 code=101000）；与 `/series/{series_id}` 同一上游。响应透传上游：`data.video_data` 为剧集主体，另有 `video_relate_book`/`comment_cnt` 等字段（batch 列表级没有这两项）。`video_platform` 不传则不下发，勿写死 |
 | GET | `/api/v1/videos/{video_id}/danmaku` | `series_id` | `start_offset_time` `playlet_item_duration` `cursor` | 弹幕。`vid` 作 `group_id`，`series_id` 作 `book_id`；`playlet_item_duration` 单位是秒 |
 | POST | `/api/v1/videos/{video_id}/danmaku/add` | `text` `series_id` | `offset`(0) | 发弹幕（登录绑定写：须 `--account-write` + 已保存 Cookie，2026-12-20 真实验证 code=0；`offset` 毫秒 0..86400000，id 纯数字、text ≤500 字，超界本地 400；上游只尝试一次不自动重试） |
@@ -160,7 +160,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 
 `variants[]` 是服务端排序后的清晰度列表，空数组表示单流（客户端应隐藏清晰度入口）。
 每档固定字段为 `name` / `width` / `height` / `quality_height`（短边）/ `url` /
-`key_hex`；另有三个**可选**字段，上游没给或给的值不可用时整字段省略（不是 `null`），
+`key_hex` / `codec`（如 `h264`/`bytevc1`，上游未标注时空串）；另有三个**可选**字段，上游没给或给的值不可用时整字段省略（不是 `null`），
 旧客户端忽略即可：`backup_urls[]` 是与 `url` 同档的备用直链（仅当 `url` 本身为
 https 时下发；备用链仅 https、无 userinfo、无非默认端口、无 fragment，与 `url`
 解析后不等价，原始签名串原样转发，CDN 故障时按序回退）、`bitrate_bps`
