@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- **书架列表/信息补 `count=5000`**：shelf list/info 此前不带 count，上游静默截断 1000 行（规格来源 ui70/novel-core `fc219f6`，GPL-3.0，可选 count 1–20000）；现保守带 5000，响应形状不变。未做真实账号探测验证截断行为。
 - **移除 `books/batch`**：2026-12-24/25 实机与沙箱多轮验证，官方 `bookapi/multi-detail/v` 在单数 `book_id`+c 机+五固定参数、params 排序编码三 host 有界回退、批准抄入 `klink_egdi`（来源 ui70/novel-core `8828951`，GPL-3.0）、已保存 Cookie 注入试登录态读法后，上游仍空响应（同批 chapters/infos code=0）；2026-12-25 砍除该路由及 klink 常量、stored-cookie 特殊处理，`GET /api/v1/books/batch` 现显式 404、不落单本详情。登录绑定写的 stored-cookie 注入不受影响。文档路径 81→80、注册 API 58→57。
 
 - **related 的 cdid 一直是假值**：`cdid={cdid}` 经参数袋编码后占位符未还原，`substitute_device` 匹配不到，上游一直收到百分号编码的 `%7Bcdid%7D`（签名自洽、不报错）；现 `restore_placeholders` 补齐 `{cdid}`/`{openudid}` 还原（缺口来源 ui70/novel-core `52254d9`，GPL-3.0；实现自写），related 改发池内设备真实 cdid，响应形状不变。新增 util 单测与 related mock 契约测试（identical 70→69、deviates 37→38、local_only 18→19，已登记 UPSTREAM §3.3）。
@@ -30,7 +31,7 @@
 
 ### Added
 
-- **短剧 variants 可选字段**：`mode=stream` 的 `variants[]` 每档纯增可选 `backup_urls`（同档备用直链，仅 https、无 userinfo、与主 URL 解析后不等价，原始签名串原样转发）、`bitrate_bps`、`size_bytes`（只认完整正整数，`1.6Mbps` 这类人读串不下发）；上游缺失或值不可用时整字段省略，旧客户端忽略即可。行为规格引 ui70/novel-core `30c3a69` + `3206f64`（2026-12-24 审计），独立实现（登记见 UPSTREAM §3.3）。未做真实上游探测验证字段命中率。
+- **短剧 variants 可选字段**：`mode=stream` 的 `variants[]` 每档纯增可选 `backup_urls`（同档备用直链，仅主 URL 为 https 时下发，备用链仅 https、无 userinfo、无非默认端口、无 fragment、与主 URL 解析后不等价，原始签名串原样转发）、`bitrate_bps`、`size_bytes`（只认完整正整数，`1.6Mbps` 这类人读串不下发）；上游缺失或值不可用时整字段省略，旧客户端忽略即可。行为规格引 ui70/novel-core `30c3a69` + `3206f64`（2026-12-24 审计），独立实现（登记见 UPSTREAM §3.3）。未做真实上游探测验证字段命中率。
 - **批量只读 `chapters/infos`**：新增 `GET /api/v1/chapters/infos?item_ids=`（总上限 100 个 id、50 章/片顺序合并，可选 `book_id`），转发官方 `directory/all_infos/v`（DeviceSigned + reading724 参数袋 + Cronet 头 + cdid）。协议事实引 ui70/novel-core `8828951` 静态审计，实现独立重写：id 本地校验（纯数字、去重保序、超限 400 不打上游）、不发送 `klink_egdi`、部分片失败保留成功片并标记 `partial`/`failed_slices`。2026-12-24 实机 code=0 已验证，其余 mock 契约测试。同批试做的 `books/batch` 因上游空响应已砍除（见 Fixed）。文档路径 79→80，已登记 UPSTREAM §3.3。
 - **段评回复**：新增 `POST /api/v1/account/fanqie/comments/reply`（枚举写死 15/1/8、无 comment_type，配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）。文档路径 78→79。
 

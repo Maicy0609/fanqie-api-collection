@@ -1796,12 +1796,26 @@ fn resolve_variant_url_text(raw_url: &str, key_seed: Option<&[u8]>) -> Option<St
 /// is forwarded verbatim — re-serialising a parsed url could rewrite the
 /// signed query and invalidate it — so equivalence is judged on the parsed
 /// form but the original text is what the client receives.
+///
+/// Tightened to match the backup validation in ui70/novel-core (GPL-3.0;
+/// behaviour spec only, implementation independent): backups are offered
+/// only when the primary url itself is https, and a backup carrying a
+/// non-default port or a fragment is dropped. An explicit default port
+/// (`:443`) still counts as default — `Url::port` reports it as `None` —
+/// so such a backup stays eligible (and still folds into an equivalent
+/// earlier backup or primary).
 fn variant_backup_urls(
     info: &Map<String, Value>,
     primary_url: &str,
     key_seed: Option<&[u8]>,
 ) -> Vec<String> {
     let primary = url::Url::parse(primary_url.trim()).ok();
+    if primary
+        .as_ref()
+        .is_none_or(|primary| primary.scheme() != "https")
+    {
+        return Vec::new();
+    }
     let mut seen: Vec<url::Url> = Vec::new();
     let mut backups = Vec::new();
     for field in ["backup_url", "backup_url_1"] {
@@ -1819,6 +1833,8 @@ fn variant_backup_urls(
             || !parsed.username().is_empty()
             || parsed.password().is_some()
             || parsed.host_str().is_none_or(str::is_empty)
+            || parsed.port().is_some()
+            || parsed.fragment().is_some()
         {
             continue;
         }
@@ -4929,6 +4945,69 @@ mod variant_optional_fields_tests {
             None,
         );
         assert!(row.get("backup_urls").is_none(), "{row}");
+    }
+
+    #[test]
+    fn backups_require_an_https_primary() {
+        // A perfectly usable https backup is still withheld when the
+        // primary url itself is not https.
+        let row = single_row(
+            json!({
+                "main_url": "http://cdn-a.example.test/720.mp4",
+                "backup_url": "https://cdn-b.example.test/720.mp4",
+                "backup_url_1": "https://cdn-c.example.test/720.mp4",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        assert_eq!(row["url"], "http://cdn-a.example.test/720.mp4");
+        assert!(row.get("backup_urls").is_none(), "{row}");
+    }
+
+    #[test]
+    fn backups_with_non_default_port_or_fragment_are_dropped() {
+        // Both flavours of tightened-out backup: nothing is listed.
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4",
+                "backup_url": "https://cdn-b.example.test:8443/720.mp4",
+                "backup_url_1": "https://cdn-c.example.test/720.mp4#t=10",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        assert!(row.get("backup_urls").is_none(), "{row}");
+
+        // An empty fragment is still a fragment; the valid backup after
+        // it is listed on its own.
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4",
+                "backup_url": "https://cdn-b.example.test/720.mp4#",
+                "backup_url_1": "https://cdn-c.example.test/720.mp4",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        assert_eq!(
+            row["backup_urls"],
+            json!(["https://cdn-c.example.test/720.mp4"])
+        );
+
+        // An explicit default port is not a non-default port: the backup
+        // stays eligible and is forwarded verbatim.
+        let row = single_row(
+            json!({
+                "main_url": "https://cdn-a.example.test/720.mp4",
+                "backup_url": "https://cdn-b.example.test:443/720.mp4?sig=1",
+                "vwidth": 720, "vheight": 1280, "codec_type": "h264",
+            }),
+            None,
+        );
+        assert_eq!(
+            row["backup_urls"],
+            json!(["https://cdn-b.example.test:443/720.mp4?sig=1"])
+        );
     }
 
     #[test]

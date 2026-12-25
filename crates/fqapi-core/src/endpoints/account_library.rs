@@ -208,7 +208,12 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
             ]);
         }
         Resource::ShelfList => {
-            url.query_pairs_mut().append_pair("server_time", "0");
+            // count: upstream ui70/novel-core fc219f6 (GPL-3.0) shows an
+            // optional count (1-20000); without it the shelf silently
+            // truncates at 1000 rows. 5000 is a conservative cap well
+            // above any real shelf while staying inside the proven range.
+            url.query_pairs_mut()
+                .extend_pairs([("server_time", "0"), ("count", "5000")]);
         }
         Resource::ProgressList => {
             // Single first page only. Do not claim completeness until each
@@ -245,7 +250,10 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         Resource::Tabs => {
             url.query_pairs_mut().append_pair("session_data", "");
         }
-        Resource::ShelfInfo => {}
+        Resource::ShelfInfo => {
+            // Same count guard as ShelfList (see above).
+            url.query_pairs_mut().append_pair("count", "5000");
+        }
     }
     let body = match body.map(|value| serde_json::to_vec(&value)).transpose() {
         Ok(body) => body,
