@@ -13,13 +13,13 @@
 > 本段随版本及时更新，反映当前 master 的实际能力（80 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
 
 - **小说**：搜索（含联想词 suggest）、详情、目录、批量章节信息 `chapters/infos`（≤100 章，2026-12-24 实机 code=0）、正文（aid=8662 全信封签名主路径，空 body/110 时自动回退 full/novel）、批量章节 batch、章节摘要、本章说
-- **短剧**：剧集详情与批量详情、取流（CDN 地址 + `key_hex`，或服务端下载解密缓存；清晰度列表每档可选带备用直链 `backup_urls`、码率与文件大小）、剧评
+- **短剧**：剧集详情与批量详情、取流（CDN 地址 + `key_hex`，或服务端下载解密缓存；清晰度列表每档可选带备用直链 `backup_urls`、码率与文件大小；解码失败带 `codec_fallback=1` 重请求可换 AVC，已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流）、剧评
 - **漫画 / 听书**：漫画图片解密缓存；音频播放、音色列表与时间点；另有书旗（Shuqi）独立源
-- **评论**：段评正文与发表（已真实验证）、段评回复（已真实验证）、书评、剧评、弹幕发表（已真实验证）、回复列表、点赞；剧评/弹幕/回复/digg 为登录绑定写，须 `--account-write` + 已保存 Cookie；上游 comment/list 故障（Code=110001）时段评/书评/剧评自动回退 ugc 接口
+- **评论**：段评正文与发表（已真实验证）、段评回复（已真实验证）、书评、剧评、弹幕发表（已真实验证）、回复列表、点赞（digg 仍未生效，见下）；剧评/弹幕/回复/digg 为登录绑定写，须 `--account-write` + 已保存 Cookie；上游 comment/list 故障（Code=110001）时段评/书评/剧评自动回退 ugc 接口
 - **账号**：书架/历史/阅读进度只读采集（默认开启，可关闭）；书架增删、分组移动、进度同步等账号写（默认关闭，须 `--account-write` 显式开启，已验证项见 docs/ACCOUNT-WRITE-API.md）
 - **Cookie 个性化推荐**：带登录 Cookie 时首页、channels、series-feed 按账号偏好推荐（实测个性化信号强，默认关闭随账号写开关）
 - **插件协议**：`GET /api/v1/capabilities` 声明协议版本、能力清单与 signed 路由映射（运行时未实现）
-- **运维面**：`/healthz` `/readyz` 探针、Prometheus `/metrics`、`/admin` 管理页面、Docker 部署；Bearer token 鉴权必填
+- **运维面**：`/healthz` `/readyz` 探针、Prometheus `/metrics`、`/admin` 管理页面（深色模式三态切换、分区单页导航、Cookie 保存后自动探测与复验）、Docker 部署；Bearer token 鉴权必填
 
 ## 能不能用：先看这三条
 
@@ -100,7 +100,7 @@ curl -s -H "Authorization: Bearer $T" \
 自托管定位：Cookie 只在你自己的设备与上游之间流转，按凭据保护（不提交仓库、不贴日志/issue）。
 
 - **网页 Cookie 通吃**：登录 fanqienovel.com 后复制整串（须含 `sessionid` 与 `passport_csrf_token`），书架/进度/个性化/段评发表全可用，无需 App 凭证。
-- **网页登录（推荐）**：管理页 `/admin` 点「网页登录」，后端用本机 Chrome/Edge 独立 profile 打开登录页，登录后自动加密保存并只读探测书架确认有效；没自动保存就点「已登录，获取 Cookie」，快过期点「静默续期」，也可随时「探测已保存 Cookie」复验。找不到浏览器用 `FQ_BROWSER` 指定；无桌面 Linux 用手动粘贴兜底。
+- **网页登录（推荐）**：管理页 `/admin` 点「网页登录」，后端用本机 Chrome/Edge 独立 profile 打开登录页，登录后自动加密保存并只读探测书架确认有效（点击网页登录弹出浏览器登录、捕获后自动探测的全链已实机验证）；没自动保存就点「已登录，获取 Cookie」，快过期点「静默续期」，也可随时「探测已保存 Cookie」复验。找不到浏览器用 `FQ_BROWSER` 指定；无桌面 Linux 用手动粘贴兜底。
 - **手动粘贴（兜底）**：管理页粘贴整串保存，保存后立即探测并显示成功/失败；以 pool key 加密落盘 `<data-dir>/cookie.enc`（Unix `0600`），永不回显，可随时删除。
 - 账号请求体没带 Cookie 时用已保存的，带了以请求体为准；Cookie 不进日志。账号写与个性化默认关闭，须 `--account-write` 开启。细节见 [`docs/ACCOUNT-WRITE-API.md`](docs/ACCOUNT-WRITE-API.md)。
 
@@ -167,7 +167,7 @@ curl -fsS http://127.0.0.1:18921/healthz
 
 ## 管理页面
 
-`http://<host>:18921/admin`，用任意 API 令牌登录：设备池、令牌增删、最近请求、缓存/版本/就绪状态。会话 HttpOnly、12 小时过期、重启失效；`secret_key` 永不显示；启动参数令牌不可在页面删除。怀疑会话泄漏就重启进程。
+`http://<host>:18921/admin`，用任意 API 令牌登录：设备池、Cookie 网页登录/粘贴/探测、令牌增删、最近请求、缓存/版本/就绪状态。主题三态（跟随系统/深色/浅色，手动选择存 localStorage）；分区一次只显示一个（桌面左侧菜单栏、手机/平板底部菜单栏，hash 定位）。会话 HttpOnly、12 小时过期、重启失效；`secret_key` 永不显示；启动参数令牌不可在页面删除。怀疑会话泄漏就重启进程。
 
 ## 日志
 

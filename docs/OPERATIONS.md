@@ -150,7 +150,7 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   耗时包含排队、读请求体、dispatch 与响应对象构造，不含流式媒体传输和外层 gzip/CORS。
 - **`rust.log`**：核心侧日志，含注册、退役与播放门打点；上游错误分类是否出现取决于
   具体 handler/客户端日志路径，不能当成完整分类账。
-- **管理页**：最近请求列表（页面最多 100 条）与设备池视图。
+- **管理页**：最近请求列表（页面最多 100 条）、设备池视图、Cookie 状态与探测结果；深色模式三态切换与分区单页导航（桌面左栏/手机底栏）。
 - **`GET /healthz`**（免 token）：进程存活 + 池中条目数。
 - **`GET /readyz`**（免 token）：池中至少一个条目才 200，不验证 `secret_key`。
 - **`clients/python/live_probe.py`**：手动只读探针，产出可对比的 JSON 报告。
