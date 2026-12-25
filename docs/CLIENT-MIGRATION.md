@@ -116,7 +116,7 @@ Cookie 只在本机内存里用；远程模式下它离开设备了。
 这不是技术问题，是产品边界问题。建议：**远程模式下隐藏该入口**，并在文档里说明原因。
 如果确实需要，至少要在 UI 上明确告知"Cookie 会发送到你配置的服务器"。注意服务端
 account 路由当前默认开启，隐藏客户端入口不等于关闭服务端路由；不需要时还应使用
-`--no-account-routes` / `FQ_ACCOUNT_ROUTES=0`。
+`--account=off` / `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效）。
 
 ### 5.3 并发与容量
 

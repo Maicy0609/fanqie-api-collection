@@ -25,27 +25,24 @@ Options:
   --listen <addr:port>     Listen address (default 127.0.0.1:18921)
   --token <token>          API token; repeatable or comma-separated
   --anonymous-read         Open non-exception paths without a token (including /metrics)
-  --max-concurrency <n>    Dispatch concurrency cap; queueing is unbounded (default 60)
-  --timeout <secs>         Dispatch deadline in seconds (default 60)
   --cors-origin <origin>   Allowed CORS origin; repeatable or comma-separated
-  --upstream-origin <url>  Redirect ordinary upstream calls (offline testing; account routes excluded)
-  --pretty-json            Indent buffered dispatch JSON (debugging; changes the bytes)
   --gzip-json              gzip JSON over 256 bytes when the client accepts it
-  --no-account-routes      Refuse /api/v1/account/* with 403 (routes are on by
-                           default and forward a user's upstream cookie)
-  --account-write          Default off: enable account write routes
-                           (shelf add/delete/update, progress sync,
-                           comment add) and cookie-personalized recommend
-                           (homepage/channels/series-feed). These modify
-                           the user's Fanqie account. Alias:
-                           --experimental-account-write (legacy name).
+  --account=<mode>         Account routes: off (refuse /api/v1/account/*),
+                           read (default; read-only collection), or write
+                           (also enable account writes, cookie-personalized
+                           recommend and login-bound writes; these modify
+                           the user's Fanqie account)
   -h, --help               Show this help
 
 Environment (tokens/CORS merge with flags; other values fill gaps):
   FQ_DATA_DIR  FQ_LISTEN  FQ_API_TOKENS  FQ_ANONYMOUS_READ
-  FQ_MAX_CONCURRENCY  FQ_TIMEOUT_SECS  FQ_CORS_ORIGINS  FQ_UPSTREAM_ORIGIN
-  FQ_PRETTY_JSON  FQ_GZIP_JSON  FQ_ACCOUNT_ROUTES  FQ_ACCOUNT_WRITE
-  (legacy alias FQ_EXPERIMENTAL_ACCOUNT_WRITE)
+  FQ_CORS_ORIGINS  FQ_GZIP_JSON  FQ_ACCOUNT
+  FQ_MAX_CONCURRENCY  Dispatch concurrency cap (default 60, env only)
+  FQ_TIMEOUT_SECS     Dispatch deadline seconds (default 60, env only)
+  FQ_UPSTREAM_ORIGIN  Redirect ordinary upstream calls (offline testing;
+                      account routes excluded; env only)
+  Legacy env still honoured when FQ_ACCOUNT/--account is unset:
+  FQ_ACCOUNT_ROUTES=0 (off) and FQ_ACCOUNT_WRITE=1 (write).
 ";
 
 #[derive(Debug, Clone)]
@@ -62,20 +59,37 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Offline test seam, passed straight to the core. Empty in normal use.
     pub upstream_origin: String,
-    /// Indent buffered dispatch JSON bodies. Off by default: programmatic
-    /// clients may rely on exact response bytes, and pretty-printing changes
-    /// them. Auth/admin/health/metrics JSON bypasses this path.
-    pub pretty_json: bool,
     /// gzip `application/json` responses over 256 bytes for clients that send
     /// `Accept-Encoding`, including large admin API JSON. Off by default.
     pub gzip_json: bool,
     /// Serve `/api/v1/account/*`, which forwards a user's upstream cookie.
     /// On by default for compatibility; operators who do not need account
-    /// capture should turn it off (`--no-account-routes` / `FQ_ACCOUNT_ROUTES=0`).
+    /// capture should turn it off (`--account=off`).
     pub account_routes: bool,
     /// Account writes. Default off (opt-in: they modify the user's
     /// account); also requires account routes to be enabled.
     pub account_write: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccountMode {
+    Off,
+    Read,
+    Write,
+}
+
+impl AccountMode {
+    fn parse(raw: &str) -> Result<Self, String> {
+        Self::parse_named(raw, "--account")
+    }
+    fn parse_named(raw: &str, name: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" => Ok(Self::Off),
+            "read" => Ok(Self::Read),
+            "write" => Ok(Self::Write),
+            other => Err(format!("{name} must be off, read or write: {other}")),
+        }
+    }
 }
 
 pub enum ParseOutcome {
@@ -97,46 +111,28 @@ pub fn parse_from(
     let mut listen: Option<String> = None;
     let mut tokens: Vec<String> = Vec::new();
     let mut anonymous_read = false;
-    let mut max_concurrency: Option<usize> = None;
-    let mut timeout_secs: Option<u64> = None;
     let mut cors_origins: Vec<String> = Vec::new();
-    let mut upstream_origin: Option<String> = None;
-    let mut pretty_json = false;
     let mut gzip_json = false;
-    let mut account_routes = true;
-    let mut account_write = false;
+    let mut account: Option<AccountMode> = None;
 
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = |name: &str| -> Result<String, String> {
             args.next().ok_or_else(|| format!("{name} needs a value"))
         };
+        if let Some(mode) = arg.strip_prefix("--account=") {
+            account = Some(AccountMode::parse(mode)?);
+            continue;
+        }
         match arg.as_str() {
             "-h" | "--help" => return Ok(ParseOutcome::Help),
             "--data-dir" => data_dir = Some(value("--data-dir")?),
             "--listen" => listen = Some(value("--listen")?),
             "--token" => push_list(&mut tokens, &value("--token")?),
             "--anonymous-read" => anonymous_read = true,
-            "--max-concurrency" => {
-                let raw = value("--max-concurrency")?;
-                max_concurrency = Some(
-                    raw.parse()
-                        .map_err(|_| format!("--max-concurrency is not a number: {raw}"))?,
-                );
-            }
-            "--timeout" => {
-                let raw = value("--timeout")?;
-                timeout_secs = Some(
-                    raw.parse()
-                        .map_err(|_| format!("--timeout is not a number: {raw}"))?,
-                );
-            }
             "--cors-origin" => push_list(&mut cors_origins, &value("--cors-origin")?),
-            "--upstream-origin" => upstream_origin = Some(value("--upstream-origin")?),
-            "--pretty-json" => pretty_json = true,
             "--gzip-json" => gzip_json = true,
-            "--no-account-routes" => account_routes = false,
-            "--account-write" | "--experimental-account-write" => account_write = true,
+            "--account" => account = Some(AccountMode::parse(&value("--account")?)?),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -157,60 +153,52 @@ pub fn parse_from(
     if !anonymous_read {
         anonymous_read = matches!(env("FQ_ANONYMOUS_READ").as_deref(), Some("1" | "true"));
     }
-    if !pretty_json {
-        pretty_json = matches!(env("FQ_PRETTY_JSON").as_deref(), Some("1" | "true"));
-    }
     if !gzip_json {
         gzip_json = matches!(env("FQ_GZIP_JSON").as_deref(), Some("1" | "true"));
     }
-    // Opt-out, so the environment can only turn it off: an explicit "1" leaves
-    // the default in place, and an unknown value must not silently disable a
-    // route family.
-    if account_routes {
-        if let Some(raw) = env("FQ_ACCOUNT_ROUTES") {
-            if matches!(
-                raw.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "no" | "off"
-            ) {
-                account_routes = false;
+    let account = match account {
+        Some(mode) => mode,
+        None => match env("FQ_ACCOUNT").filter(|v| !v.trim().is_empty()) {
+            Some(raw) => AccountMode::parse_named(&raw, "FQ_ACCOUNT")?,
+            // Legacy env names, honoured only when the merged knob is unset.
+            None if matches!(
+                env("FQ_ACCOUNT_ROUTES")
+                    .as_deref()
+                    .map(|v| v.trim().to_ascii_lowercase())
+                    .as_deref(),
+                Some("0" | "false" | "no" | "off")
+            ) =>
+            {
+                AccountMode::Off
             }
-        }
-    }
-    if !account_write {
-        account_write = matches!(env("FQ_ACCOUNT_WRITE").as_deref(), Some("1" | "true"))
-            || matches!(
-                env("FQ_EXPERIMENTAL_ACCOUNT_WRITE").as_deref(),
-                Some("1" | "true")
-            );
-    }
+            None if matches!(env("FQ_ACCOUNT_WRITE").as_deref(), Some("1" | "true")) => {
+                AccountMode::Write
+            }
+            None => AccountMode::Read,
+        },
+    };
     if let Some(raw) = env("FQ_CORS_ORIGINS") {
         push_list(&mut cors_origins, &raw);
     }
 
-    let max_concurrency = match max_concurrency {
-        Some(n) => n,
-        None => match env("FQ_MAX_CONCURRENCY") {
-            Some(raw) => raw
-                .parse()
-                .map_err(|_| format!("FQ_MAX_CONCURRENCY is not a number: {raw}"))?,
-            None => 60,
-        },
+    let max_concurrency = match env("FQ_MAX_CONCURRENCY") {
+        Some(raw) => raw
+            .parse()
+            .map_err(|_| format!("FQ_MAX_CONCURRENCY is not a number: {raw}"))?,
+        None => 60,
     };
     if max_concurrency == 0 {
-        return Err("--max-concurrency must be at least 1".to_string());
+        return Err("FQ_MAX_CONCURRENCY must be at least 1".to_string());
     }
 
-    let timeout_secs = match timeout_secs {
-        Some(n) => n,
-        None => match env("FQ_TIMEOUT_SECS") {
-            Some(raw) => raw
-                .parse()
-                .map_err(|_| format!("FQ_TIMEOUT_SECS is not a number: {raw}"))?,
-            None => 60,
-        },
+    let timeout_secs = match env("FQ_TIMEOUT_SECS") {
+        Some(raw) => raw
+            .parse()
+            .map_err(|_| format!("FQ_TIMEOUT_SECS is not a number: {raw}"))?,
+        None => 60,
     };
     if timeout_secs == 0 {
-        return Err("--timeout must be at least 1 second".to_string());
+        return Err("FQ_TIMEOUT_SECS must be at least 1 second".to_string());
     }
 
     Ok(ParseOutcome::Run(Box::new(Config {
@@ -221,13 +209,10 @@ pub fn parse_from(
         max_concurrency,
         timeout: Duration::from_secs(timeout_secs),
         cors_origins,
-        upstream_origin: upstream_origin
-            .or_else(|| env("FQ_UPSTREAM_ORIGIN"))
-            .unwrap_or_default(),
-        pretty_json,
+        upstream_origin: env("FQ_UPSTREAM_ORIGIN").unwrap_or_default(),
         gzip_json,
-        account_routes,
-        account_write,
+        account_routes: account != AccountMode::Off,
+        account_write: account == AccountMode::Write,
     })))
 }
 
@@ -271,54 +256,81 @@ mod tests {
     }
 
     #[test]
-    fn account_routes_are_on_by_default_and_opt_out_only() {
+    fn account_mode_defaults_to_read_and_merges_the_old_switches() {
         let cfg = run(&[], &[]).expect("defaults");
+        assert!(cfg.account_routes && !cfg.account_write, "default is read");
+
+        for (args, routes, write) in [
+            (vec!["--account=off"], false, false),
+            (vec!["--account", "read"], true, false),
+            (vec!["--account=write"], true, true),
+        ] {
+            let cfg = run(&args, &[]).expect("flag");
+            assert_eq!((cfg.account_routes, cfg.account_write), (routes, write));
+        }
+        assert!(run(&["--account=full"], &[]).is_err());
         assert!(
-            cfg.account_routes,
-            "existing deployments must keep working without a flag"
+            run(&["--no-account-routes"], &[]).is_err(),
+            "old flag removed"
+        );
+        assert!(run(&["--account-write"], &[]).is_err(), "old flag removed");
+        assert!(
+            run(&["--experimental-account-write"], &[]).is_err(),
+            "legacy alias removed"
         );
 
-        let cfg = run(&["--no-account-routes"], &[]).expect("flag");
-        assert!(!cfg.account_routes);
-
+        let cfg = run(&[], &[("FQ_ACCOUNT", "write")]).expect("env");
+        assert!(cfg.account_routes && cfg.account_write);
+        // Legacy env names still work when the merged knob is unset.
         for value in ["0", "false", "no", "off", " FALSE "] {
             let cfg = run(&[], &[("FQ_ACCOUNT_ROUTES", value)]).expect("env");
             assert!(!cfg.account_routes, "{value} must disable account routes");
         }
-
-        // An affirmative or unknown value must not silently disable a route
-        // family that forwards a user's upstream cookie.
+        let cfg = run(&[], &[("FQ_ACCOUNT_WRITE", "1")]).expect("env");
+        assert!(cfg.account_write);
+        assert!(
+            !run(&[], &[("FQ_EXPERIMENTAL_ACCOUNT_WRITE", "1")])
+                .expect("env")
+                .account_write,
+            "legacy env alias removed"
+        );
+        // The merged knob wins over legacy env.
+        let cfg = run(
+            &["--account=read"],
+            &[("FQ_ACCOUNT_WRITE", "1"), ("FQ_ACCOUNT_ROUTES", "0")],
+        )
+        .expect("flag wins");
+        assert!(cfg.account_routes && !cfg.account_write);
+        // Env merged knob also wins over legacy env; empty FQ_ACCOUNT is unset.
+        let cfg = run(&[], &[("FQ_ACCOUNT", "off"), ("FQ_ACCOUNT_WRITE", "1")]).expect("env wins");
+        assert!(!cfg.account_routes && !cfg.account_write);
+        assert!(
+            run(&[], &[("FQ_ACCOUNT", "")])
+                .expect("empty")
+                .account_routes
+        );
+        assert!(run(&[], &[("FQ_ACCOUNT", "full")]).is_err());
+        assert!(run(&["--account="], &[]).is_err());
+        assert!(run(&["--account"], &[]).is_err());
+        // Legacy double-set: off wins (routes closed either way).
+        let cfg = run(
+            &[],
+            &[("FQ_ACCOUNT_ROUTES", "0"), ("FQ_ACCOUNT_WRITE", "1")],
+        )
+        .expect("legacy both");
+        assert!(!cfg.account_routes && !cfg.account_write);
+        // Affirmative/unknown legacy routes value must not close routes.
         for value in ["1", "true", "yes", "maybe"] {
-            let cfg = run(&[], &[("FQ_ACCOUNT_ROUTES", value)]).expect("env");
             assert!(
-                cfg.account_routes,
-                "{value} must leave the default in place"
+                run(&[], &[("FQ_ACCOUNT_ROUTES", value)])
+                    .expect("env")
+                    .account_routes
             );
         }
-    }
-
-    #[test]
-    fn account_write_is_opt_in_only() {
-        assert!(!run(&[], &[]).expect("defaults").account_write);
+        // Repeated --account: last wins.
         assert!(
-            run(&["--experimental-account-write"], &[])
-                .expect("flag")
-                .account_write
-        );
-        assert!(
-            run(&[], &[("FQ_EXPERIMENTAL_ACCOUNT_WRITE", "1")])
-                .expect("env")
-                .account_write
-        );
-        assert!(run(&["--account-write"], &[]).expect("flag").account_write);
-        assert!(
-            run(&[], &[("FQ_ACCOUNT_WRITE", "1")])
-                .expect("env")
-                .account_write
-        );
-        assert!(
-            !run(&[], &[("FQ_EXPERIMENTAL_ACCOUNT_WRITE", "yes")])
-                .expect("env")
+            run(&["--account=off", "--account=write"], &[])
+                .expect("repeat")
                 .account_write
         );
     }
@@ -330,32 +342,26 @@ mod tests {
     }
 
     #[test]
-    fn response_encoding_flags_are_opt_in() {
-        let cfg = run(&[], &[]).expect("defaults");
-        assert!(!cfg.pretty_json, "pretty-printing must be opt-in");
-        assert!(!cfg.gzip_json, "compression must be opt-in");
-
-        let cfg = run(&["--pretty-json", "--gzip-json"], &[]).expect("flags");
-        assert!(cfg.pretty_json);
-        assert!(cfg.gzip_json);
-
-        let cfg = run(&[], &[("FQ_PRETTY_JSON", "1"), ("FQ_GZIP_JSON", "true")]).expect("env");
-        assert!(cfg.pretty_json);
-        assert!(cfg.gzip_json);
-
-        let cfg = run(&[], &[("FQ_PRETTY_JSON", "0")]).expect("env off");
-        assert!(!cfg.pretty_json, "only 1/true enable a flag");
+    fn gzip_is_opt_in_and_pretty_json_is_gone() {
+        assert!(!run(&[], &[]).expect("defaults").gzip_json);
+        assert!(run(&["--gzip-json"], &[]).expect("flag").gzip_json);
+        assert!(
+            run(&[], &[("FQ_GZIP_JSON", "true")])
+                .expect("env")
+                .gzip_json
+        );
+        assert!(run(&["--pretty-json"], &[]).is_err(), "flag removed");
     }
 
     #[test]
     fn flags_win_over_environment() {
         let cfg = run(
-            &["--listen", "0.0.0.0:9000", "--timeout", "5"],
+            &["--listen", "0.0.0.0:9000"],
             &[("FQ_LISTEN", "127.0.0.1:1"), ("FQ_TIMEOUT_SECS", "99")],
         )
         .expect("flags");
         assert_eq!(cfg.listen.to_string(), "0.0.0.0:9000");
-        assert_eq!(cfg.timeout, Duration::from_secs(5));
+        assert_eq!(cfg.timeout, Duration::from_secs(99), "timeout is env-only");
     }
 
     #[test]
@@ -385,8 +391,14 @@ mod tests {
     #[test]
     fn unknown_arguments_and_zero_limits_are_rejected() {
         assert!(run(&["--nope"], &[]).is_err());
-        assert!(run(&["--max-concurrency", "0"], &[]).is_err());
-        assert!(run(&["--timeout", "0"], &[]).is_err());
+        assert!(run(&["--max-concurrency", "5"], &[]).is_err(), "env only");
+        assert!(run(&["--timeout", "5"], &[]).is_err(), "env only");
+        assert!(
+            run(&["--upstream-origin", "http://x"], &[]).is_err(),
+            "env only"
+        );
+        assert!(run(&[], &[("FQ_MAX_CONCURRENCY", "0")]).is_err());
+        assert!(run(&[], &[("FQ_TIMEOUT_SECS", "0")]).is_err());
         assert!(run(&["--listen", "not-an-address"], &[]).is_err());
     }
 }

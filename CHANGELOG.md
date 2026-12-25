@@ -9,6 +9,19 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为
+  `--account=off|read|write`（默认 `read`，环境变量 `FQ_ACCOUNT`；旧环境变量
+  `FQ_ACCOUNT_ROUTES=0` / `FQ_ACCOUNT_WRITE=1` 在未设新开关时仍生效）；
+  `--max-concurrency`、`--timeout`、`--upstream-origin` 改为仅环境变量
+  （`FQ_MAX_CONCURRENCY` / `FQ_TIMEOUT_SECS` / `FQ_UPSTREAM_ORIGIN`）。
+
+### Removed
+
+- `--pretty-json`（含 `FQ_PRETTY_JSON`）、旧别名 `--experimental-account-write`
+  （含 `FQ_EXPERIMENTAL_ACCOUNT_WRITE`）与 `login --headless` 别名（替代为 `login --renew`）。
+
 ## [0.7.0] - 2026-12-26
 
 ### Added

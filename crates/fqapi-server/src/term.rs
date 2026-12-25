@@ -87,7 +87,7 @@ pub fn banner_lines(cfg: &Config, bound: SocketAddr, startup: Duration) -> Vec<S
         lines.push(paint_stderr(
             "33",
             "  ⚠ account routes ON — /api/v1/account/* forwards a user's upstream cookie \
-             (--no-account-routes to refuse)",
+             (--account=off to refuse)",
         ));
     }
     if cfg.account_write && cfg.account_routes {
@@ -147,7 +147,6 @@ mod tests {
             timeout: Duration::from_secs(60),
             cors_origins: Vec::new(),
             upstream_origin: String::new(),
-            pretty_json: false,
             gzip_json: false,
             account_routes: true,
             account_write: false,

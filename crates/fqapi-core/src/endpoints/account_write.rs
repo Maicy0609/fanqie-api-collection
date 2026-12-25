@@ -718,7 +718,7 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
     if !ctx.account_write.load(std::sync::atomic::Ordering::SeqCst) {
         return failure(
             403,
-            "account write is disabled (start with --account-write)",
+            "account write is disabled (start with --account=write)",
         );
     }
     if req.method != "POST" {

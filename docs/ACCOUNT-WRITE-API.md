@@ -2,9 +2,8 @@
 
 > **状态：已实现、默认关闭（会改账号状态，须显式开启）。**
 > 书架增删/分组、进度同步、评论发表/段评回复与 Cookie 个性化推荐
-> （首页/channels/series-feed）共 9 条路由，须 `--account-write` /
-> `FQ_ACCOUNT_WRITE=1` 显式开启（旧名 `--experimental-account-write` /
-> `FQ_EXPERIMENTAL_ACCOUNT_WRITE=1` 保留别名）；`--no-account-routes`
+> （首页/channels/series-feed）共 9 条路由，须 `--account=write` /
+> `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 显式开启；`--account=off`
 > 一并关闭，`--anonymous-read` 绝不放行。书架 add/delete/update 与
 > 进度同步已于 2026-12-19 经 Maicy 批准真实账号验证并恢复原样，
 > 不再称实验性；段评发表四元组已于 2026-12-19 真实验证成功。下表其余只读/登录
@@ -23,7 +22,7 @@
   段评发表配方来自 MoYiC6/fanqie-desktop 并已真实验证；段评回复同源
   reply_add 配方已于 2026-12-20 真实验证 code=0；其余未实现条目仍未实测。另：剧评/
   弹幕/剧评回复/digg 四面 2026-12-20 实测上游要求登录态，现统一随
-  `--account-write` 门控并注入已保存 Cookie（弹幕、剧评 score=5 均已
+  `--account=write` 门控并注入已保存 Cookie（弹幕、剧评 score=5 均已
   真实验证 code=0；digg 只读核对 user_digg=false/digg_count=0，
   先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。
 
@@ -60,7 +59,7 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 `POST /api/v1/account/fanqie/library|history`，Cookie 只走请求体，
 上游是 `api5-normal-sinfonlineb.fqnovel.com` 的 9 个固定只读 RPC
 （shelf_list/shelf_info/tabs/folder_*/progress_*/topping/history），
-不接受调用方 URL，`--no-account-routes` 可整体关闭。
+不接受调用方 URL，`--account=off` 可整体关闭。
 
 网站侧接口族与它的差异：
 
@@ -122,9 +121,9 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
    且没有撤销接口证据。现状：默认关闭、显式开启才放行；本地真
    串行 + 1 秒 pacing 防并发/批量；书架增删/分组与进度已真实验证并恢复；段评发表已真实验证（2026-12-19）；书评/剧评发表仍未实测，首次真实测试须单独批准。
 2. **鉴权模型**：本服务 token 无 scope，token 泄露代价在开启后
-   从「读数据」变成「改账号」。现状：已用独立开关
-   （`--account-write`，默认关）+ `--no-account-routes`
-   整族关闭 + `--anonymous-read` 永不放行三层隔离；写专用 token
+   从「读数据」变成「改账号」。现状：`--account` 三档
+   （默认 `read`，`write` 才放行写、`off` 整族关闭）+
+   `--anonymous-read` 永不放行隔离；写专用 token
    未做，开启前应评估 token 持有者范围。
 3. **凭据保管**：现状与现有账号域一致——Cookie 只在单次请求体
    内、不落盘、不记录；扫码登录未实现，无服务端凭据保管问题。

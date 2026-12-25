@@ -128,8 +128,8 @@ pub struct Ctx {
     pub cfg: Arc<Config>,
     pub src_dir: String,
     pub filters: Arc<FilterManager>,
-    /// Experimental account writes + cookie recommendation. Default off;
-    /// the public server flips it only via `--account-write`.
+    /// Account writes + cookie recommendation. Default off;
+    /// the public server flips it only via `--account=write`.
     pub account_write: std::sync::atomic::AtomicBool,
     /// Minimum gap between account writes (ms); tests set 0.
     pub account_write_pacing_ms: u64,

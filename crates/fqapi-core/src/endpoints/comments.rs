@@ -612,7 +612,7 @@ fn write_cookie_headers(params: &Params) -> ApiResult<Vec<(String, String)>> {
             matches!(k, "sessionid" | "sessionid_ss" | "sid_tt") && !v.is_empty()
         })
     });
-    // The public server shell gates these routes on --account-write and
+    // The public server shell gates these routes on --account=write and
     // a stored cookie (local 403/400 there); core stays transport-
     // agnostic for the loopback/FFI path, where a caller-supplied
     // internal header is the only cookie source and upstream decides.

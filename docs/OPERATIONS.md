@@ -110,7 +110,7 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
 - 进程自建 axum listener，核心的 loopback adapter 以 `ListenMode::Disabled` 启动 ——
   否则它的读路由会在公开的、带鉴权的 listener 旁边开一个免鉴权的侧门。
 - `/api/v1/account/*` 会把用户的**上游 Cookie** 转发出去。**除非确实需要账号采集，
-  否则用 `--no-account-routes`（或 `FQ_ACCOUNT_ROUTES=0`）关掉它** —— 关闭后这组路由
+  否则用 `--account=off`（或 `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效））关掉它** —— 关闭后这组路由
   直接返回 `403`，持有有效 token 也进不去。默认开启是为了兼容既有部署；启动时会打印提示。
 - `config/filter.json` 不是可用的 JS 过滤器：路由 `enabled=true` 且 `js` 非空时，
   服务会因没有 JS 运行时而启动失败；保持出厂禁用状态。
@@ -132,7 +132,7 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   重启即清零。
 - **管理页会话**：`HttpOnly` + `SameSite=Strict` + `Path=/admin`，cookie 里不含 token，
   12 小时 TTL，随进程结束。
-- **account 路由可关闭**：`--no-account-routes` / `FQ_ACCOUNT_ROUTES=0` 时
+- **account 路由可关闭**：`--account=off` / `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 时
   `/api/v1/account/*` 直接返回 `403` —— 持有有效 token 也进不去。默认开启以兼容既有部署，
   启动时会打印一行提示。
 
