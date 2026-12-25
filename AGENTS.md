@@ -53,8 +53,8 @@ python clients/python/e2e.py --binary target/debug/fqapi-server
 
 ## 账号接口
 
-- 只读采集（书架/历史/进度）默认开启，`--no-account-routes` 关闭。
-- 账号写（书架增删、分组移动、进度同步、评论发表）与 Cookie 个性化推荐（首页/channels/series-feed）默认关闭，须 `--account-write` 显式开启（旧名 `--experimental-account-write` 保留别名）；已真实账号验证，不再称实验性，但风险提示保留。细节见 `docs/ACCOUNT-WRITE-API.md`。
+- 只读采集（书架/历史/进度）默认开启，`--account=off` 关闭。
+- 账号写（书架增删、分组移动、进度同步、评论发表）与 Cookie 个性化推荐（首页/channels/series-feed）默认关闭，须 `--account=write` 显式开启；已真实账号验证，不再称实验性，但风险提示保留。细节见 `docs/ACCOUNT-WRITE-API.md`。
 - Cookie 只走 POST body；CSRF 头名 `x-tt-passport-csrf-token`，不能与 `x-secsdk-csrf-token` 并存；shelf/delete 必须带 aid/version query；分组移动必须 group_id+group_name 双带。
 - 真实写测试：详细 log、断言、测完恢复原样、出报告。
 

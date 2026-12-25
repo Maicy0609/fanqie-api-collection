@@ -325,7 +325,7 @@ async fn probe_saved_cookie(state: &AppState, cookie: &str) -> serde_json::Value
             "state": "skipped",
             "ok": false,
             "checked_at": checked_at,
-            "message": "账号路由已关闭（--no-account-routes），未探测有效性。",
+            "message": "账号路由已关闭（--account=off），未探测有效性。",
         });
     }
     let body = json!({ "cookie": cookie, "resource": "shelf_list" }).to_string();

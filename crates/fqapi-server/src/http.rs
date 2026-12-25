@@ -49,9 +49,6 @@ pub struct AppState {
     pub semaphore: Arc<tokio::sync::Semaphore>,
     pub timeout: Duration,
     pub cors_origins: Vec<String>,
-    /// Indent buffered dispatch JSON (`--pretty-json`), including dispatch
-    /// error envelopes. Auth/admin/health/metrics JSON is not reformatted.
-    pub pretty_json: bool,
     /// Compress JSON responses for clients that accept gzip (`--gzip-json`).
     pub gzip_json: bool,
     /// Counters behind `/metrics`; filled by the access-log middleware.
@@ -59,7 +56,7 @@ pub struct AppState {
     /// Serve `/api/v1/account/*` (forwards a user's upstream cookie).
     pub account_routes: bool,
     pub account_write: bool,
-    /// `--upstream-origin` offline-test redirect is active: ordinary
+    /// `FQ_UPSTREAM_ORIGIN` offline-test redirect is active: ordinary
     /// upstream calls go to an operator-chosen origin, so the stored
     /// cookie must not be injected into them.
     pub upstream_redirected: bool,
@@ -92,7 +89,6 @@ impl AppState {
             semaphore: Arc::new(tokio::sync::Semaphore::new(cfg.max_concurrency)),
             timeout: cfg.timeout,
             cors_origins: cfg.cors_origins.clone(),
-            pretty_json: cfg.pretty_json,
             gzip_json: cfg.gzip_json,
             metrics: Arc::new(crate::metrics::Metrics::new()),
             account_routes: cfg.account_routes,
@@ -145,8 +141,7 @@ pub fn router(state: AppState) -> Result<Router, String> {
     if state.gzip_json {
         // JSON only, including large admin API JSON: media, admin HTML and
         // metrics text stream through untouched, and gzip framing costs more
-        // than it saves below the floor. The layer is outside the handler, so
-        // the client decompresses to whatever `--pretty-json` produced.
+        // than it saves below the floor.
         let json_only = |_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions| {
             headers
                 .get(header::CONTENT_TYPE)
@@ -345,7 +340,7 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
     drop(permit);
 
     let mut response = match outcome {
-        Ok(response) => to_http(response, state.pretty_json).await,
+        Ok(response) => to_http(response).await,
         Err(_) => json_error(StatusCode::GATEWAY_TIMEOUT, "timeout"),
     };
     if media {
@@ -364,24 +359,8 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
     response
 }
 
-/// Re-indents a buffered JSON body when `--pretty-json` is on.
-///
-/// Only `ResponseBody::Bytes` with a JSON content type is eligible; media
-/// (file) bodies never reach this function. Anything that is not a complete
-/// JSON document is returned byte-for-byte: a readability option must never
-/// turn a working response into a failed one.
-fn maybe_pretty_json(content_type: &str, body: Vec<u8>, enabled: bool) -> Vec<u8> {
-    if !enabled || !content_type.starts_with("application/json") {
-        return body;
-    }
-    match serde_json::from_slice::<serde_json::Value>(&body) {
-        Ok(value) => serde_json::to_vec_pretty(&value).unwrap_or(body),
-        Err(_) => body,
-    }
-}
-
 /// Converts a core response, streaming file bodies instead of buffering them.
-async fn to_http(response: dispatch::Response, pretty: bool) -> Response {
+async fn to_http(response: dispatch::Response) -> Response {
     let dispatch::Response {
         status,
         content_type,
@@ -389,8 +368,8 @@ async fn to_http(response: dispatch::Response, pretty: bool) -> Response {
         body,
     } = response;
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    // A buffered body's length is recomputed by hyper; forwarding the core's
-    // value would go stale as soon as pretty-printing changes the bytes.
+    // A buffered body's length is recomputed by hyper; do not forward the
+    // core's value.
     let buffered = matches!(&body, ResponseBody::Bytes(_));
     let mut builder = Response::builder()
         .status(status)
@@ -404,7 +383,7 @@ async fn to_http(response: dispatch::Response, pretty: bool) -> Response {
 
     match body {
         ResponseBody::Bytes(bytes) => builder
-            .body(Body::from(maybe_pretty_json(&content_type, bytes, pretty)))
+            .body(Body::from(bytes))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         ResponseBody::File {
             path,
@@ -554,38 +533,5 @@ mod tests {
         assert!(cors_layer(&["https://app.example".to_string()])
             .expect("valid")
             .is_some());
-    }
-
-    #[test]
-    fn pretty_json_is_opt_in_and_never_corrupts_a_body() {
-        let compact = br#"{"code":0,"data":{"books":[1,2]}}"#.to_vec();
-        let pretty = maybe_pretty_json("application/json; charset=utf-8", compact.clone(), true);
-        assert_ne!(pretty, compact, "enabled output must be re-indented");
-        assert!(
-            pretty.windows(3).any(|window| window == b"\n  "),
-            "pretty output has no indentation: {}",
-            String::from_utf8_lossy(&pretty)
-        );
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&pretty).expect("still JSON"),
-            serde_json::json!({"code": 0, "data": {"books": [1, 2]}})
-        );
-
-        assert_eq!(
-            maybe_pretty_json("application/json", compact.clone(), false),
-            compact,
-            "off by default"
-        );
-        assert_eq!(
-            maybe_pretty_json("text/html", compact.clone(), true),
-            compact,
-            "only JSON content types are eligible"
-        );
-        let broken = b"{not json".to_vec();
-        assert_eq!(
-            maybe_pretty_json("application/json", broken.clone(), true),
-            broken,
-            "malformed JSON must pass through untouched"
-        );
     }
 }

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -162,8 +163,8 @@ def main() -> int:
                 "--data-dir", str(workdir),
                 "--listen", f"127.0.0.1:{server_port}",
                 "--token", TOKEN,
-                "--upstream-origin", f"http://127.0.0.1:{upstream_port}",
             ],
+            env={**os.environ, "FQ_UPSTREAM_ORIGIN": f"http://127.0.0.1:{upstream_port}"},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )

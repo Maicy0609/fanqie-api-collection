@@ -121,7 +121,7 @@ pub fn parse_login_args(
                 }
                 opts.timeout = Duration::from_secs(secs);
             }
-            "--renew" | "--headless" => opts.renew = true,
+            "--renew" => opts.renew = true,
             other => return Err(format!("unknown login argument {other:?}; see --help")),
         }
     }
@@ -1757,5 +1757,9 @@ mod tests {
         assert_eq!(opts.timeout, Duration::from_secs(60));
         assert!(parse_login_args(["--timeout-secs", "5"].map(String::from), |_| None).is_err());
         assert!(parse_login_args(["--nope"].map(String::from), |_| None).is_err());
+        assert!(
+            parse_login_args(["--headless"].map(String::from), |_| None).is_err(),
+            "legacy alias removed; use --renew"
+        );
     }
 }

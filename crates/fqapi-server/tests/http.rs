@@ -228,14 +228,13 @@ async fn mock_handler(request: axum::extract::Request) -> AxumResponse {
 }
 
 async fn start(token: &str, anonymous_read: bool, devices: usize) -> Harness {
-    start_with(token, anonymous_read, devices, false, false, true).await
+    start_with(token, anonymous_read, devices, false, true).await
 }
 
 async fn start_with(
     token: &str,
     anonymous_read: bool,
     devices: usize,
-    pretty_json: bool,
     gzip_json: bool,
     account_routes: bool,
 ) -> Harness {
@@ -243,7 +242,6 @@ async fn start_with(
         token,
         anonymous_read,
         devices,
-        pretty_json,
         gzip_json,
         account_routes,
         false,
@@ -254,7 +252,7 @@ async fn start_with(
 /// Harness with the account-write switch on in both the
 /// server config and the core ctx (mirrors main.rs wiring).
 async fn start_account_write(token: &str, anonymous_read: bool, account_routes: bool) -> Harness {
-    start_full(token, anonymous_read, 5, false, false, account_routes, true).await
+    start_full(token, anonymous_read, 5, false, account_routes, true).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -262,7 +260,6 @@ async fn start_full(
     token: &str,
     anonymous_read: bool,
     devices: usize,
-    pretty_json: bool,
     gzip_json: bool,
     account_routes: bool,
     account_write: bool,
@@ -282,7 +279,6 @@ async fn start_full(
         timeout: Duration::from_secs(10),
         cors_origins: Vec::new(),
         upstream_origin: String::new(),
-        pretty_json,
         gzip_json,
         account_routes,
         account_write,
@@ -397,43 +393,8 @@ async fn api_with_a_token_reaches_the_upstream() {
 }
 
 #[tokio::test]
-async fn pretty_json_is_opt_in() {
-    let h = start_with("secret", false, 5, true, false, true).await;
-    let response = client()
-        .get(h.url("/api/v1/search?query=x"))
-        .bearer_auth("secret")
-        .send()
-        .await
-        .expect("get");
-    let text = response.text().await.expect("body");
-    assert!(
-        text.contains("\n  \""),
-        "pretty output must be indented: {text}"
-    );
-    let body: Value = serde_json::from_str(&text).expect("still JSON");
-    assert_eq!(body["data"]["books"][0]["title"], "mock");
-
-    // The default stays byte-compact: a programmatic client that hashes or
-    // diffs the payload must not see a different body.
-    let h = start("secret", false, 5).await;
-    let response = client()
-        .get(h.url("/api/v1/search?query=x"))
-        .bearer_auth("secret")
-        .send()
-        .await
-        .expect("get");
-    let compact = response.text().await.expect("body");
-    assert!(!compact.contains('\n'), "default output must stay compact");
-    assert_eq!(
-        serde_json::from_str::<Value>(&compact).expect("json"),
-        serde_json::from_str::<Value>(&text).expect("json"),
-        "both forms must carry the same document"
-    );
-}
-
-#[tokio::test]
 async fn gzip_json_negotiates_and_leaves_media_alone() {
-    let h = start_with("secret", false, 5, true, true, true).await;
+    let h = start_with("secret", false, 5, true, true).await;
 
     let response = client()
         .get(h.url("/api/v1/search?query=x"))
@@ -456,8 +417,8 @@ async fn gzip_json_negotiates_and_leaves_media_alone() {
         .read_to_string(&mut text)
         .expect("gunzip");
     assert!(
-        text.contains("\n  \""),
-        "pretty and gzip must compose: {text}"
+        !text.contains('\n'),
+        "gzip body must decode to compact JSON: {text}"
     );
     let body: Value = serde_json::from_str(&text).expect("json");
     assert_eq!(body["data"]["books"][0]["title"], "mock");
@@ -509,7 +470,7 @@ async fn anonymous_read_opens_reads_but_not_device_bound_writes() {
     assert_eq!(
         write.status(),
         403,
-        "a login-bound write is closed while --account-write is off"
+        "a login-bound write is closed while --account is not write"
     );
 }
 
@@ -1006,7 +967,7 @@ async fn a_successful_login_clears_the_rate_limit() {
 
 #[tokio::test]
 async fn account_routes_are_refused_when_disabled() {
-    let h = start_with("secret", false, 5, false, false, false).await;
+    let h = start_with("secret", false, 5, false, false).await;
     let response = client()
         .get(h.url("/api/v1/account/fanqie/library"))
         .bearer_auth("secret")
@@ -1022,7 +983,7 @@ async fn account_routes_are_refused_when_disabled() {
 
 #[tokio::test]
 async fn account_routes_are_not_refused_when_enabled() {
-    let h = start_with("secret", false, 5, false, false, true).await;
+    let h = start_with("secret", false, 5, false, true).await;
     let response = client()
         .get(h.url("/api/v1/account/fanqie/library"))
         .bearer_auth("secret")
@@ -1082,7 +1043,7 @@ async fn anonymous_read_never_opens_account_write() {
 
 #[tokio::test]
 async fn no_account_routes_also_closes_account_writes() {
-    let h = start_with("secret", false, 5, false, false, false).await;
+    let h = start_with("secret", false, 5, false, false).await;
     let response = client()
         .post(h.url("/api/v1/account/fanqie/shelf/delete"))
         .bearer_auth("secret")
@@ -1215,7 +1176,7 @@ async fn manual_cookie_save_probes_shelf_and_reports_result() {
 #[tokio::test]
 async fn manual_cookie_save_skips_probe_when_account_routes_off() {
     let _ = fqapi_core::device::pool_crypto::provision_pool_key(vec![0x42; 32]);
-    let h = start_with("secret", false, 5, false, false, false).await;
+    let h = start_with("secret", false, 5, false, false).await;
     let session = login(&h, "secret").await;
     let response = json_body_request(
         &client(),

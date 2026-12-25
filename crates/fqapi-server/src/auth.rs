@@ -44,7 +44,7 @@ pub async fn require_token(
 ) -> Response {
     let path = request.uri().path().to_string();
     // Account writes and the login-bound comment writes share the switch,
-    // and --no-account-routes closes both families.
+    // and --account=off closes both families.
     if (fqapi_core::endpoints::account_write::Action::from_path(&path).is_some()
         || (requires_capability(&path) && !path.starts_with("/api/v1/account/")))
         && (!state.account_write || !state.account_routes)
