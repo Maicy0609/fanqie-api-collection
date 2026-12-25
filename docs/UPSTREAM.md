@@ -350,6 +350,8 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 
 | 独立维护 | `src/endpoints/book.rs`、`src/endpoints/router.rs` | 批量只读 `chapter_infos`（2026-12-24）：协议事实引 ui70/novel-core（GPL-3.0）提交 `8828951` 的静态审计——官方 `directory/all_infos/v` 50 章/片，DeviceSigned + reading724 参数袋 + Cronet 头 + cdid；实现独立重写，未抄上游代码或字面值。与上游有意不同：总上限 100 个 id（≤2 片、顺序请求，上游无总上限）、不发送 `klink_egdi`（实机 code=0 证明可省）、参数白名单本地校验（纯数字、去重保序、超限 400）、部分片失败保留成功片并标记 `partial`/`failed_slices`、`data` 非数组/对象或片间形状不一致显式记失败不静默丢。`infos` 为静态保留段先于 id 段拦截。契约测试为本地独有 `tests/batch_read_contract.rs`（mock 上游）。**实机状态**：`chapters/infos` 2026-12-24 code=0 已验证，capabilities 签名路由表暂不登记。同批的 `books/batch`（官方 `bookapi/multi-detail/v`）多配方（单数 `book_id`+五固定参数、params 三 host 回退、批准抄入的 `klink_egdi`）与已保存 Cookie 注入后上游仍空响应，已于 2026-12-25 砍除（路由显式 404、klink 常量与 stored-cookie 特殊处理一并移除，登录绑定写注入保留） | **有**：新增 `GET /api/v1/chapters/infos`；`books/batch` 不存在（404）；单本/单章路由不变 |
 
+| 独立维护 | `src/endpoints/video.rs` | 短剧 `codec_fallback=1` 换 AVC（2026-12-25）：解码失败客户端带参重请求时强制 generic AVC ladder（fallback URL 字段级改写 `codec_type=3`、去 `encode_user_tag`），兼容性优先选流，`variants[]` 每档新增固定字段 `codec`；拿不到 AVC 保持原选流。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。`video.rs` 本已是 deviates，基线计数不变 | **有**：新增可选参数与 variants 字段，不带参行为不变 |
+
 ### 3.4 与上游一致的源文件（逐字节一致）
 
 比对基准是**已同步到的上游提交**（当前 `11f463a9`，2026-12-05；这是上游最后一个含

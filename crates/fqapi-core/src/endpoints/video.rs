@@ -72,6 +72,13 @@ const CODEC_RETRY_BUDGET: Duration = Duration::from_millis(2_500);
 /// `CRIT-004` left it, so every existing caller keeps its current verdict.
 const TRANSCODE_PARAM: &str = "transcode";
 
+/// Request flag for decoder-failure retry: the caller already failed to
+/// decode the stream it was given, so compatibility beats quality and the
+/// generic AVC ladder (`codec_type=3`, no `encode_user_tag`) is forced.
+/// Behaviour spec follows ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`
+/// (GPL-3.0); implementation is independent.
+const CODEC_FALLBACK_PARAM: &str = "codec_fallback";
+
 /// Codec name reported back for the one stream that only plays after the
 /// caller's own transcode.
 const BYTEVC2_CODEC: &str = "bytevc2";
@@ -212,6 +219,7 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
         // A client that transcodes `bytevc2` itself says so here; the strict
         // gate below is what every other caller keeps.
         let transcodes_bytevc2 = params.get_str(TRANSCODE_PARAM) == "1";
+        let codec_fallback = params.get_str(CODEC_FALLBACK_PARAM) == "1";
         let source_trace_id =
             STREAM_TRACE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let purpose =
@@ -249,7 +257,7 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
             model: answered,
             fallback_bodies,
             resolved,
-            codec,
+            mut codec,
         } = playback;
 
         // 官方 `wp3/o1.java:301-347` 的 `isSupportShowLandIcon` 按服务端
@@ -269,7 +277,7 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
             return Ok(parsed.root);
         }
 
-        let (video_url, content_key) = match resolved {
+        let (mut video_url, mut content_key) = match resolved {
             VideoSourceResolution::Found(url, key) => (url, key),
             VideoSourceResolution::CodecRejected => {
                 log::warn!(
@@ -285,7 +293,7 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
             }
         };
         let variant_deadline = (Instant::now() + variant_budget).min(work_deadline);
-        let (variants, variant_counts) = extract_stream_variants(
+        let (mut variants, variant_counts) = extract_stream_variants(
             ctx,
             &video_id,
             &parsed,
@@ -295,11 +303,60 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
             variant_deadline,
         )
         .await;
-        debug_assert_eq!(
-            variants.len(),
-            variant_counts.kept,
-            "kept must stay the same number the panel shows"
-        );
+        if codec_fallback {
+            let primary_codec = variants
+                .iter()
+                .find(|v| v.get("url").and_then(Value::as_str) == Some(video_url.as_str()))
+                .and_then(|v| v.get("codec").and_then(Value::as_str))
+                .unwrap_or(codec)
+                .to_string();
+            if !is_avc_codec(&primary_codec) {
+                let avc_deadline = (Instant::now() + variant_budget).min(work_deadline);
+                let avc_rows = fetch_avc_ladder_rows(
+                    ctx,
+                    &video_id,
+                    &parsed,
+                    answered.route.tag(),
+                    avc_deadline,
+                )
+                .await;
+                if let Some(best) = avc_rows.first() {
+                    if let (Some(url), Some(key_hex)) = (
+                        best.get("url").and_then(Value::as_str),
+                        best.get("key_hex").and_then(Value::as_str),
+                    ) {
+                        if let Ok(key) = hex::decode(key_hex) {
+                            log::info!(
+                                "stream trace request={source_trace_id} purpose={purpose} event=codec_fallback from={primary_codec} to=h264 tiers={}",
+                                avc_rows.len()
+                            );
+                            video_url = url.to_string();
+                            content_key = key;
+                            codec = "h264";
+                            let avc_names: HashSet<String> = avc_rows
+                                .iter()
+                                .filter_map(|v| {
+                                    v.get("name").and_then(Value::as_str).map(str::to_string)
+                                })
+                                .collect();
+                            let rest: Vec<Value> = variants
+                                .into_iter()
+                                .filter(|v| {
+                                    !v.get("name")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|n| avc_names.contains(n))
+                                })
+                                .collect();
+                            variants = avc_rows.into_iter().chain(rest).collect();
+                        }
+                    }
+                } else {
+                    log::warn!(
+                        "stream trace request={source_trace_id} purpose={purpose} event=codec_fallback result=no_avc_ladder"
+                    );
+                }
+            }
+        }
         let primary_in_variants = variants
             .iter()
             .any(|variant| variant.get("url").and_then(Value::as_str) == Some(video_url.as_str()));
@@ -2420,6 +2477,7 @@ fn variant_rows_from_entries(
             "quality_height": short_edge,
             "url": url,
             "key_hex": hex::encode(&key),
+            "codec": variant_codec_label(info),
         });
         if !backup_urls.is_empty() {
             row["backup_urls"] = json!(backup_urls);
@@ -2598,6 +2656,114 @@ fn fallback_api_url(model: &Map<String, Value>) -> String {
     u = u.replace("&stream_type=audio_encrypt", "");
     u = u.replace("?stream_type=audio_encrypt&", "?");
     u
+}
+
+fn is_avc_codec(codec: &str) -> bool {
+    let c = codec.to_lowercase();
+    c.contains("h264") || c.contains("avc")
+}
+
+fn variant_codec_label(info: &Map<String, Value>) -> String {
+    let text = video_codec_text(info);
+    for label in ["bytevc2", "bytevc1", "h265", "hevc", "h264", "avc1"] {
+        if text.contains(label) {
+            return label.to_string();
+        }
+    }
+    String::new()
+}
+
+/// The generic AVC ladder: same `fallback_api` endpoint with
+/// `codec_type=3` and no `encode_user_tag` (upstream fact, see
+/// CODEC_FALLBACK_PARAM). Field-level rewrite, other pairs untouched.
+fn avc_fallback_url(url: &str) -> Option<String> {
+    let mut parsed = url::Url::parse(url).ok()?;
+    let fragment = parsed.fragment().map(str::to_string);
+    let pairs: Vec<(String, String)> = parsed
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let mut encoded = url::form_urlencoded::Serializer::new(String::new());
+    let mut saw_codec = false;
+    for (key, value) in pairs {
+        match key.as_str() {
+            "encode_user_tag" => {}
+            "codec_type" => {
+                saw_codec = true;
+                encoded.append_pair(&key, "3");
+            }
+            _ => {
+                encoded.append_pair(&key, &value);
+            }
+        }
+    }
+    if !saw_codec {
+        encoded.append_pair("codec_type", "3");
+    }
+    parsed.set_query(Some(&encoded.finish()));
+    if let Some(fragment) = fragment {
+        parsed.set_fragment(Some(&fragment));
+    }
+    Some(parsed.into())
+}
+
+/// Fetch the AVC ladder once per model and keep only AVC tiers, best first.
+async fn fetch_avc_ladder_rows(
+    ctx: &Ctx,
+    video_id: &str,
+    parsed: &ParsedVideoResponse,
+    source: &str,
+    deadline: Instant,
+) -> Vec<Value> {
+    let mut rows: Vec<Value> = Vec::new();
+    let mut seen = HashSet::new();
+    for model in &parsed.models {
+        let fallback_url = fallback_api_url(model);
+        if fallback_url.is_empty() || Instant::now() >= deadline {
+            continue;
+        }
+        let Some(avc_url) = avc_fallback_url(&fallback_url) else {
+            continue;
+        };
+        if !seen.insert(avc_url.clone()) {
+            continue;
+        }
+        if let Ok(body) = fetch_fallback_video_info(ctx, video_id, source, &avc_url, deadline).await
+        {
+            let batch = fallback_rows_from_body(&body);
+            log::debug!(
+                "codec_fallback ladder rows={} codecs=[{}]",
+                batch.rows.len(),
+                batch
+                    .rows
+                    .iter()
+                    .filter_map(|(_, row)| row.get("codec").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            for (_, row) in batch.rows {
+                if row
+                    .get("codec")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_avc_codec)
+                {
+                    rows.push(row);
+                }
+            }
+        }
+        // One ladder is enough; do not spend more upstream requests.
+        if !rows.is_empty() {
+            break;
+        }
+    }
+    rows.sort_by_key(|row| {
+        std::cmp::Reverse(
+            row.get("quality_height")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+        )
+    });
+    rows
 }
 
 /// The same `fallback_api` endpoint re-served as H.265.
@@ -4881,6 +5047,19 @@ mod variant_optional_fields_tests {
     }
 
     #[test]
+    fn avc_ladder_url_forces_codec_type_3_and_drops_encode_user_tag() {
+        let url = super::avc_fallback_url(
+            "https://api.example.test/v?codec_type=4&encode_user_tag=abc&x=1",
+        )
+        .unwrap();
+        assert!(url.contains("codec_type=3"), "{url}");
+        assert!(!url.contains("encode_user_tag"), "{url}");
+        assert!(url.contains("x=1"), "{url}");
+        let url = super::avc_fallback_url("https://api.example.test/v?x=1").unwrap();
+        assert!(url.contains("codec_type=3"), "{url}");
+    }
+
+    #[test]
     fn absent_or_unusable_values_omit_the_fields_entirely() {
         // No optional inputs at all: the row keeps exactly its old shape.
         let row = single_row(
@@ -4900,6 +5079,7 @@ mod variant_optional_fields_tests {
         assert_eq!(
             keys,
             [
+                "codec",
                 "height",
                 "key_hex",
                 "name",

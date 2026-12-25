@@ -31,6 +31,7 @@
 
 ### Added
 
+- **短剧 `codec_fallback=1` 换 AVC**：解码失败的客户端带参重请求 `mode=stream&codec_fallback=1` 时，服务端强制 generic AVC ladder（fallback URL 改 `codec_type=3`、去 `encode_user_tag`）兼容性优先选流，`codec` 回 `h264`，AVC 档排 variants 前；拿不到 AVC 保持原选流。`variants[]` 每档新增固定字段 `codec`。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。
 - **短剧 variants 可选字段**：`mode=stream` 的 `variants[]` 每档纯增可选 `backup_urls`（同档备用直链，仅主 URL 为 https 时下发，备用链仅 https、无 userinfo、无非默认端口、无 fragment、与主 URL 解析后不等价，原始签名串原样转发）、`bitrate_bps`、`size_bytes`（只认完整正整数，`1.6Mbps` 这类人读串不下发）；上游缺失或值不可用时整字段省略，旧客户端忽略即可。行为规格引 ui70/novel-core `30c3a69` + `3206f64`（2026-12-24 审计），独立实现（登记见 UPSTREAM §3.3）。未做真实上游探测验证字段命中率。
 - **批量只读 `chapters/infos`**：新增 `GET /api/v1/chapters/infos?item_ids=`（总上限 100 个 id、50 章/片顺序合并，可选 `book_id`），转发官方 `directory/all_infos/v`（DeviceSigned + reading724 参数袋 + Cronet 头 + cdid）。协议事实引 ui70/novel-core `8828951` 静态审计，实现独立重写：id 本地校验（纯数字、去重保序、超限 400 不打上游）、不发送 `klink_egdi`、部分片失败保留成功片并标记 `partial`/`failed_slices`。2026-12-24 实机 code=0 已验证，其余 mock 契约测试。同批试做的 `books/batch` 因上游空响应已砍除（见 Fixed）。文档路径 79→80，已登记 UPSTREAM §3.3。
 - **段评回复**：新增 `POST /api/v1/account/fanqie/comments/reply`（枚举写死 15/1/8、无 comment_type，配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）。文档路径 78→79。
