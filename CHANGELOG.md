@@ -9,41 +9,41 @@
 
 ## [Unreleased]
 
-### Changed
-
-- **管理页深色模式与分区导航**：主题三态（跟随系统/深色/浅色，手动选择存 localStorage，顶栏与登录卡均可切换）；分区改为一次只显示一个（桌面左侧菜单栏、手机/平板底部菜单栏，含安全区适配，hash 定位当前分区），不再一页塞全部内容。
-
-- **段评回退信封归一化（破坏性）**：comment/list 整面 110001 时段评 ugc 回退此前透传异形 `data.comments[]`、客户端须兼容两种形状；现归一为与主路由一致的 `data.data_list[].comment` + `data.common_list_info`（cursor 恒空、offset/next_offset 续页、total 仅 legacy 自带时透传、评论原始字段不丢），回退也失败时保留主错误信封，`/books/{id}/reviews?group_type=15` 走段评回退不再错落书评回退。行为规格参考 ui70/novel-core `a99b699`（GPL-3.0），独立实现；请求配方保持 2026-12-19 实测版。
-
-### Fixed
-
-- **书架列表/信息补 `count=5000`**：shelf list/info 此前不带 count，上游静默截断 1000 行（规格来源 ui70/novel-core `fc219f6`，GPL-3.0，可选 count 1–20000）；现保守带 5000，响应形状不变。未做真实账号探测验证截断行为。
-- **移除 `books/batch`**：2026-12-24/25 实机与沙箱多轮验证，官方 `bookapi/multi-detail/v` 在单数 `book_id`+c 机+五固定参数、params 排序编码三 host 有界回退、批准抄入 `klink_egdi`（来源 ui70/novel-core `8828951`，GPL-3.0）、已保存 Cookie 注入试登录态读法后，上游仍空响应（同批 chapters/infos code=0）；2026-12-25 砍除该路由及 klink 常量、stored-cookie 特殊处理，`GET /api/v1/books/batch` 现显式 404、不落单本详情。登录绑定写的 stored-cookie 注入不受影响。文档路径 81→80、注册 API 58→57。
-
-- **related 的 cdid 一直是假值**：`cdid={cdid}` 经参数袋编码后占位符未还原，`substitute_device` 匹配不到，上游一直收到百分号编码的 `%7Bcdid%7D`（签名自洽、不报错）；现 `restore_placeholders` 补齐 `{cdid}`/`{openudid}` 还原（缺口来源 ui70/novel-core `52254d9`，GPL-3.0；实现自写），related 改发池内设备真实 cdid，响应形状不变。新增 util 单测与 related mock 契约测试（identical 70→69、deviates 37→38、local_only 18→19，已登记 UPSTREAM §3.3）。
-
-- **core 日志审计全修（P1+P2）**：上游业务码拒绝（110001/110/101144 等）此前透传无痕、账号三路由失败包成 `code:0` 且零日志、写面业务拒绝显示成功，现 dispatch 信封嗅探 + 账号路由补 warn（响应语义与 `code:0` 包装不变，只补观测）；错误串源头去 URL（reqwest `without_url`，device_id/iid/搜索词不再进日志与错误响应）、注册响应体改信封摘要、`{secret_key}` 占位代换告警；日志出口加固：消息 ESC/CR/LF 净化防注入、install 失败终端兜底不再全哑、轮换失败截断兜底防无界增长、文件/终端同时间戳、折叠摘要定时 flush；重试/换设备/评论·正文·漫画·听书·书旗回退全部留痕，取流 trace 降 debug（`RUST_LOG=debug` 可开，正常取流只剩 final 一行 info），400 warn/500 error 分级，healthz/favicon/admin 轮询成功行不进 `access.log`。新增 7 个上游偏离文件（identical 77→70、deviates 30→37，已登记 UPSTREAM §3.3）。
-
-- **网页登录保存后也探测 Cookie**：网页登录捕获、静默续期、「已登录，获取 Cookie」保存后此前只显示已保存、有效性未知；现与手动粘贴一致，保存后立即只读探测书架（`shelf_list`，单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），探测完成前登录状态保持 running 并显示「正在只读探测」，管理页单个状态横幅显示有效（书架 N 本）/失败（上游 code）/未确认，结果经 `cookie.probe` 持久展示。另新增「探测已保存 Cookie」按钮（`POST /admin/api/cookie/probe`，需管理页登录、未保存 400、捕获进行中 409）：不用重新登录或粘贴即可复验已保存的 `cookie.enc` 登录态。网页登录全链（点击网页登录弹出浏览器登录、捕获保存后自动探测）已实机验证。
-- **手动粘贴 Cookie 保存后探测有效性**：此前保存只清空文本框、无任何提示，过期 Cookie 要等账号请求失败才发现。现保存后后端立即只读探测书架（`shelf_list`，官方形状、单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），管理页单个大状态横幅明确显示「Cookie 有效（书架 N 本）/ 探测失败（上游 code）/ 有效性未确认」，结果经 `/admin/api/state` 的 `cookie.probe` 持久展示、刷新不丢；探测失败/未确认保留文本框可修正重试，保存被拒（缺 session 等）就地显示原因。Cookie 无论探测结果都已加密保存，网络故障不丢粘贴。`account_library` origin 对齐 `account_origin_override` 测试接缝（identical 78→77、deviates 29→30，已登记 UPSTREAM §3.3）。
-
-- **出版书单章哨兵**：主链对出版书回 `content="Invalid"`+`crypt_status=2`（2026-12-20《活着》实测）此前直送解密报 `base64: Invalid padding` 500；现单章与 batch 同守卫走 full→DH 回退，`crypt_status=2` 明文直通，回退全失败报语义错误。出版书全文仍未验证（DH 只回预览）。
-- **digg 补 `service_id`**：评论自带字段、缺省 1（来源 MoYiC6/fanqie-desktop MIT 取值事实）；2026-12-20 补齐五字段实测仍空 body 未生效，host/参数袋待下一变体。
-- **漫画优先解密落地**：主路正文变 materials 明文直链后（2026-12-20 实测），漫画接口先经 novel DH 路取 picInfos+encrypt_key 解密落地 `/src/img_<sha256>`，失败才回退远程 web_uri 直链。
+## [0.7.0] - 2026-12-26
 
 ### Added
 
-- **短剧 `codec_fallback=1` 换 AVC**：解码失败的客户端带参重请求 `mode=stream&codec_fallback=1` 时，服务端强制 generic AVC ladder（fallback URL 改 `codec_type=3`、去 `encode_user_tag`）兼容性优先选流，`codec` 回 `h264`，AVC 档排 variants 前；拿不到 AVC 保持原选流。`variants[]` 每档新增固定字段 `codec`。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流。
-- **短剧 variants 可选字段**：`mode=stream` 的 `variants[]` 每档纯增可选 `backup_urls`（同档备用直链，仅主 URL 为 https 时下发，备用链仅 https、无 userinfo、无非默认端口、无 fragment、与主 URL 解析后不等价，原始签名串原样转发）、`bitrate_bps`、`size_bytes`（只认完整正整数，`1.6Mbps` 这类人读串不下发）；上游缺失或值不可用时整字段省略，旧客户端忽略即可。行为规格引 ui70/novel-core `30c3a69` + `3206f64`（2026-12-24 审计），独立实现（登记见 UPSTREAM §3.3）。未做真实上游探测验证字段命中率。
 - **批量只读 `chapters/infos`**：新增 `GET /api/v1/chapters/infos?item_ids=`（总上限 100 个 id、50 章/片顺序合并，可选 `book_id`），转发官方 `directory/all_infos/v`（DeviceSigned + reading724 参数袋 + Cronet 头 + cdid）。协议事实引 ui70/novel-core `8828951` 静态审计，实现独立重写：id 本地校验（纯数字、去重保序、超限 400 不打上游）、不发送 `klink_egdi`、部分片失败保留成功片并标记 `partial`/`failed_slices`。2026-12-24 实机 code=0 已验证，其余 mock 契约测试。同批试做的 `books/batch` 因上游空响应已砍除（见 Fixed）。文档路径 79→80，已登记 UPSTREAM §3.3。
 - **段评回复**：新增 `POST /api/v1/account/fanqie/comments/reply`（枚举写死 15/1/8、无 comment_type，配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）。文档路径 78→79。
+- **短剧 `codec_fallback=1` 换 AVC**：解码失败的客户端带参重请求 `mode=stream&codec_fallback=1` 时，服务端强制 generic AVC ladder（fallback URL 改 `codec_type=3`、去 `encode_user_tag`）兼容性优先选流，`codec` 回 `h264`，AVC 档排 variants 前；拿不到 AVC 保持原选流。`variants[]` 每档新增固定字段 `codec`。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流。
+- **短剧 variants 可选字段**：`mode=stream` 的 `variants[]` 每档纯增可选 `backup_urls`（同档备用直链，仅主 URL 为 https 时下发，备用链仅 https、无 userinfo、无非默认端口、无 fragment、与主 URL 解析后不等价，原始签名串原样转发）、`bitrate_bps`、`size_bytes`（只认完整正整数，`1.6Mbps` 这类人读串不下发）；上游缺失或值不可用时整字段省略，旧客户端忽略即可。行为规格引 ui70/novel-core `30c3a69` + `3206f64`（2026-12-24 审计），独立实现（登记见 UPSTREAM §3.3）。未做真实上游探测验证字段命中率。
 
 ### Changed
 
-- **core 与 HTTP 日志统一**：同一终端窗口、同一 term 风格行形 `[级别] <iso> core:|access: 消息` 单锁串行交错（不撕行、不乱序；此前打印在折叠锁外并发时可乱序），级别与来源着色（`core:` 青、`access:` 品红），终端重复折叠 `[xN]` 保持，`NO_COLOR`/`TERM=dumb`/非 TTY 纯文本。落盘分开：core 继续 `rust.log`，HTTP 新增 `access.log`（此前访问日志不写文件），同一轮换策略（1 MiB、1 份备份）；两份落盘都 plain 全量、无 ANSI、不折叠、每条完整写，访问日志不记 query string。
-- **管理页 Cookie 区单横幅 + 间距**：状态横幅与探测提示条两个绿框合并为单个状态横幅（有效性结论 + 书架探测细节/保存时间在同一块内；保存中/探测中/保存被拒等瞬时状态也走同一横幅，不被 5 秒轮询刷掉）；「探测已保存 Cookie」按钮与说明同一行，方式卡片间距/内边距、说明行高加大，区块不再贴边。真服务三档截图冒烟。
-- **管理页 UX 优化**（设计原则参考 nextlevelbuilder/ui-ux-pro-max-skill quick-reference 清单，MIT；实现自写，未引入其代码/脚本）：设计令牌（4/8 间距、统一动效、焦点环）、键盘焦点可见与跳过链接、表单标签/`aria-describedby`/错误 `role="alert"` 与 `aria-invalid`、导航 `aria-current`、状态 `aria-live`、触控目标 ≥44px、统一 SVG 图标（替代杂散 Unicode 字形）、异步按钮禁用 + `aria-busy` 转圈防重复提交、危险操作（删 Cookie/令牌）红色区分、请求耗时图加图例/最高值/读屏摘要（明细仍在表格）、次要文字对比度达 4.5:1、登录卡品牌头。未登录只展示登录卡、dashboard 分区、Cookie 大状态横幅、响应式/安全区保持不变；真服务三档截图冒烟。
+- **段评回退信封归一化（破坏性）**：comment/list 整面 110001 时段评 ugc 回退此前透传异形 `data.comments[]`、客户端须兼容两种形状；现归一为与主路由一致的 `data.data_list[].comment` + `data.common_list_info`（cursor 恒空、offset/next_offset 续页、total 仅 legacy 自带时透传、评论原始字段不丢），回退也失败时保留主错误信封，`/books/{id}/reviews?group_type=15` 走段评回退不再错落书评回退。行为规格参考 ui70/novel-core `a99b699`（GPL-3.0），独立实现；请求配方保持 2026-12-19 实测版。
 - **剧评/弹幕/剧评回复/digg 改登录绑定写**：2026-12-20 实测上游无登录态拒绝（digg 101030、剧评/弹幕 103006；弹幕带登录态 code=0）。四面统一随 `--account-write` 门控（默认关 403）、自动注入管理页已保存 Cookie（无 Cookie 本地 400）、参数本地有界（id 纯数字 ≤19、text ≤500、score 1..10、offset 有界、枚举白名单）、上游只尝试一次不自动重试/换设备（防重复发表）。剧评 `score` 必填为正、默认 5（不带/0 实测 103001，score=5 真实验证 code=0）；digg 只读核对未生效（user_digg=false），仍未验证成功。
+- **core 与 HTTP 日志统一**：同一终端窗口、同一 term 风格行形 `[级别] <iso> core:|access: 消息` 单锁串行交错（不撕行、不乱序；此前打印在折叠锁外并发时可乱序），级别与来源着色（`core:` 青、`access:` 品红），终端重复折叠 `[xN]` 保持，`NO_COLOR`/`TERM=dumb`/非 TTY 纯文本。落盘分开：core 继续 `rust.log`，HTTP 新增 `access.log`（此前访问日志不写文件），同一轮换策略（1 MiB、1 份备份）；两份落盘都 plain 全量、无 ANSI、不折叠、每条完整写，访问日志不记 query string。
+- **管理页深色模式与分区导航**：主题三态（跟随系统/深色/浅色，手动选择存 localStorage，顶栏与登录卡均可切换）；分区改为一次只显示一个（桌面左侧菜单栏、手机/平板底部菜单栏，含安全区适配，hash 定位当前分区），不再一页塞全部内容。
+- **管理页 UX 优化**（设计原则参考 nextlevelbuilder/ui-ux-pro-max-skill quick-reference 清单，MIT；实现自写，未引入其代码/脚本）：设计令牌（4/8 间距、统一动效、焦点环）、键盘焦点可见与跳过链接、表单标签/`aria-describedby`/错误 `role="alert"` 与 `aria-invalid`、导航 `aria-current`、状态 `aria-live`、触控目标 ≥44px、统一 SVG 图标（替代杂散 Unicode 字形）、异步按钮禁用 + `aria-busy` 转圈防重复提交、危险操作（删 Cookie/令牌）红色区分、请求耗时图加图例/最高值/读屏摘要（明细仍在表格）、次要文字对比度达 4.5:1、登录卡品牌头。未登录只展示登录卡、dashboard 分区、Cookie 大状态横幅、响应式/安全区保持不变；真服务三档截图冒烟。
+- **管理页 Cookie 区单横幅 + 间距**：状态横幅与探测提示条两个绿框合并为单个状态横幅（有效性结论 + 书架探测细节/保存时间在同一块内；保存中/探测中/保存被拒等瞬时状态也走同一横幅，不被 5 秒轮询刷掉）；「探测已保存 Cookie」按钮与说明同一行，方式卡片间距/内边距、说明行高加大，区块不再贴边。真服务三档截图冒烟。
+
+### Fixed
+
+- **related 的 cdid 一直是假值**：`cdid={cdid}` 经参数袋编码后占位符未还原，`substitute_device` 匹配不到，上游一直收到百分号编码的 `%7Bcdid%7D`（签名自洽、不报错）；现 `restore_placeholders` 补齐 `{cdid}`/`{openudid}` 还原（缺口来源 ui70/novel-core `52254d9`，GPL-3.0；实现自写），related 改发池内设备真实 cdid，响应形状不变。新增 util 单测与 related mock 契约测试（identical 70→69、deviates 37→38、local_only 18→19，已登记 UPSTREAM §3.3）。
+- **书架列表/信息补 `count=5000`**：shelf list/info 此前不带 count，上游静默截断 1000 行（规格来源 ui70/novel-core `fc219f6`，GPL-3.0，可选 count 1–20000）；现保守带 5000，响应形状不变。未做真实账号探测验证截断行为。
+- **漫画优先解密落地**：主路正文变 materials 明文直链后（2026-12-20 实测），漫画接口先经 novel DH 路取 picInfos+encrypt_key 解密落地 `/src/img_<sha256>`，失败才回退远程 web_uri 直链。
+- **出版书单章哨兵**：主链对出版书回 `content="Invalid"`+`crypt_status=2`（2026-12-20《活着》实测）此前直送解密报 `base64: Invalid padding` 500；现单章与 batch 同守卫走 full→DH 回退，`crypt_status=2` 明文直通，回退全失败报语义错误。出版书全文仍未验证（DH 只回预览）。
+- **core 日志审计全修（P1+P2）**：上游业务码拒绝（110001/110/101144 等）此前透传无痕、账号三路由失败包成 `code:0` 且零日志、写面业务拒绝显示成功，现 dispatch 信封嗅探 + 账号路由补 warn（响应语义与 `code:0` 包装不变，只补观测）；错误串源头去 URL（reqwest `without_url`，device_id/iid/搜索词不再进日志与错误响应）、注册响应体改信封摘要、`{secret_key}` 占位代换告警；日志出口加固：消息 ESC/CR/LF 净化防注入、install 失败终端兜底不再全哑、轮换失败截断兜底防无界增长、文件/终端同时间戳、折叠摘要定时 flush；重试/换设备/评论·正文·漫画·听书·书旗回退全部留痕，取流 trace 降 debug（`RUST_LOG=debug` 可开，正常取流只剩 final 一行 info），400 warn/500 error 分级，healthz/favicon/admin 轮询成功行不进 `access.log`。新增 7 个上游偏离文件（identical 77→70、deviates 30→37，已登记 UPSTREAM §3.3）。
+- **网页登录保存后也探测 Cookie**：网页登录捕获、静默续期、「已登录，获取 Cookie」保存后此前只显示已保存、有效性未知；现与手动粘贴一致，保存后立即只读探测书架（`shelf_list`，单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），探测完成前登录状态保持 running 并显示「正在只读探测」，管理页单个状态横幅显示有效（书架 N 本）/失败（上游 code）/未确认，结果经 `cookie.probe` 持久展示。另新增「探测已保存 Cookie」按钮（`POST /admin/api/cookie/probe`，需管理页登录、未保存 400、捕获进行中 409）：不用重新登录或粘贴即可复验已保存的 `cookie.enc` 登录态。网页登录全链（点击网页登录弹出浏览器登录、捕获保存后自动探测）已实机验证。
+- **手动粘贴 Cookie 保存后探测有效性**：此前保存只清空文本框、无任何提示，过期 Cookie 要等账号请求失败才发现。现保存后后端立即只读探测书架（`shelf_list`，官方形状、单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），管理页单个大状态横幅明确显示「Cookie 有效（书架 N 本）/ 探测失败（上游 code）/ 有效性未确认」，结果经 `/admin/api/state` 的 `cookie.probe` 持久展示、刷新不丢；探测失败/未确认保留文本框可修正重试，保存被拒（缺 session 等）就地显示原因。Cookie 无论探测结果都已加密保存，网络故障不丢粘贴。`account_library` origin 对齐 `account_origin_override` 测试接缝（identical 78→77、deviates 29→30，已登记 UPSTREAM §3.3）。
+- **digg 补 `service_id`**：评论自带字段、缺省 1（来源 MoYiC6/fanqie-desktop MIT 取值事实）；2026-12-20 补齐五字段实测仍空 body 未生效，host/参数袋待下一变体。
+- **移除 `books/batch`**：同批试做的批量书籍详情（官方 `bookapi/multi-detail/v`）多配方（单数 `book_id`、params 三 host 回退、批准抄入的 `klink_egdi`，来源 ui70/novel-core `8828951`，GPL-3.0）与已保存 Cookie 注入后上游仍空响应（同批 chapters/infos code=0），2026-12-25 砍除，`GET /api/v1/books/batch` 现显式 404、不落单本详情；该路由从未随已发布版本出货。文档路径 81→80、注册 API 58→57。
+
+### Security
+
+- **错误串与日志去 URL**：reqwest 错误 `without_url`，device_id/iid/搜索词不再进日志与错误响应；注册响应体改信封摘要；日志消息 ESC/CR/LF 净化防终端注入；`access.log` 不记 query string（细节见 Fixed「core 日志审计全修」）。
+- **loopback 剥内部头**：封堵内部头经 loopback 伪造的路径（写面交叉检查收尾，`243b542`）。
+- **GitHub Actions 钉 40 位 SHA**：checkout / rust-cache / setup-python / install-action 全部由浮动 tag 改钉 commit SHA，防上游 tag 被篡改带入 CI（`a450b58`）。
 
 ## [0.6.0] - 2026-12-20
 
