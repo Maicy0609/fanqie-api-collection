@@ -1,8 +1,8 @@
 # 网站侧账号接口族（已实现，默认关闭）
 
 > **状态：已实现、默认关闭（会改账号状态，须显式开启）。**
-> 书架增删/分组、进度同步、评论发表/段评回复与 Cookie 个性化推荐
-> （首页/channels/series-feed）共 9 条路由，须 `--account=write` /
+> 书架增删/分组、进度同步、评论发表/段评回复、Cookie 个性化推荐
+> （首页/channels/series-feed）与书单增改共 12 条路由，须 `--account=write` /
 > `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 显式开启；`--account=off`
 > 一并关闭，`--anonymous-read` 绝不放行。书架 add/delete/update 与
 > 进度同步已于 2026-12-19 经 Maicy 批准真实账号验证并恢复原样，
@@ -146,3 +146,17 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
   调用方再议。
 
 以上不是承诺；做到哪一档，由 Maicy 决策。
+
+
+## 书单写面（P2，未真实验证）
+
+`POST /api/v1/account/fanqie/booklist/add|info/update|relation/update`
+转发 App 侧 `reading/bookapi/booklist/add/`、`info/update/`、
+`relation/update/`（签名 POST + Cookie 头 + 真实 device/iid，与段评
+发表同形）。上游路径为官方 7.4.7.32 APK dex 字符串静态事实；载荷
+字段（`booklist_id`/`book_id`/`title`/`description`/`relation_type`）
+按读侧命名类推，**未真实探测、未用真实 Cookie 验证**，仅 mock 契约
+测试。本地有界：id 纯数字、`title` ≤64 字、`description` ≤500 字、
+`relation_type` 0–10；add 须 `booklist_id`+`book_id`（加书）或
+`title`（建单），info/update 须 `title`/`description` 至少其一。
+真实写测试须另行批准并测后恢复。

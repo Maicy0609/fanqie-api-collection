@@ -16,6 +16,7 @@ pub mod comments;
 pub mod content;
 pub mod content_util;
 pub mod dhcontent;
+pub mod discovery;
 pub mod full;
 pub mod home;
 pub mod manga;
@@ -204,5 +205,6 @@ pub mod server {
         video::register(s);
         reader_video::register(s);
         manga::register(s);
+        discovery::register(s);
     }
 }

@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 57 个 API，本文列出 80 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 76 个 API，本文列出 102 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -89,6 +89,25 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/search/hot` | — | `show_type`(472) | 热搜榜（官方 472 榜单） |
 | GET | `/api/v1/search/cue` | — | `cue_type` `tab_type` `tab_name` | 搜索框轮播提示 |
 | GET | `/api/v1/category` | — | `category_tab`(1) | 分类首页（1 男频 / 2 女频） |
+| GET | `/api/v1/category/list` | — | `category_id` `gender` `category_tab` `offset`(0) `count`(20) | P2 分类列表（`category/list/v`） |
+| GET | `/api/v1/category/newbooklist` | — | 同上 | P2 分类新书单（`category/newbooklist/v`） |
+| GET | `/api/v1/category/newlist` | — | 同上 | P2 分类新列表（`category/newlist/v`） |
+| GET | `/api/v1/category/daily-ranklist` | — | 同上 | P2 分类日榜（`category_daily_ranklist/v`） |
+| GET | `/api/v1/category/landing` | `category_id` | `gender` `category_tab` `offset` `count` | P2 新分类落地页（`new_category/landing/v`） |
+| GET | `/api/v1/category/cell` | `category_id` | `gender` `category_tab` `offset` `count` | P2 新分类 cell（`new_category/cell/v`） |
+| GET | `/api/v1/category/video-info` | — | `category_id` `gender` `category_tab` `offset` `count` | P2 分类短剧信息（`new_category/video/info/v`） |
+| GET | `/api/v1/category/booklist` | — | `category_id` `gender` `category_tab` `offset` `count` | P2 分类书单（`category/booklist/v`） |
+| GET | `/api/v1/rank/random` | — | `category_id` `gender` `category_tab` `algo_type` `genre_tab` `offset` `count` | P2 榜单随机（`ranklist/random/v`）；`random`/`sequence` 为保留段，不作 `rank_id` |
+| GET | `/api/v1/rank/sequence` | — | 同上 | P2 榜单顺序（`ranklist/sequence/v`） |
+| GET | `/api/v1/booklists/{booklist_id}` | — | `offset`(0) `count`(20) | P2 书单详情（`ugc/booklist/get/v`） |
+
+> P2 分类/榜单/书单/书籍辅助（下表标「P2」的行）：上游路径来自官方
+> 7.4.7.32 APK dex 字符串静态抽取（只取接口事实，未运行、未抄代码）；
+> 参数名按既有同类 handler 类推，**未真实探测验证**，响应原样透传。
+> 参数本地有界校验（id 纯数字 ≤19 位、`offset` 0–10000、`count` 1–100、
+> `gender` 0–2、`category_tab` 1–2、`algo_type` 0–1000、`genre_tab` 0–16），
+> 超界本地 `400` 不打上游。书单三条写面在账号节，默认关闭。
+
 
 分页用 `offset` + `passback` 双游标：`passback` 缺省时回落 `offset`。
 
@@ -110,6 +129,14 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/books/{book_id}/reviews` | — | `count`(20) `cursor` `sort`(1) `fold_type`(1) `offset` | 书评。comment/list 正常时分页靠 `cursor`；Code=110001 时自动回退 ugc novel_comment/book（2026-12-19 实测 code=0，`data.comment[]` 透传、分页靠 `offset`/`next_offset`）；`group_type=15` 段评形状改走段评 ugc 回退并归一信封（见段评正文行），缺 `item_version` 时保留主错误 |
 | GET | `/api/v1/books/{book_id}/comments` | — | `count` `offset` | 段评聚合（legacy） |
 | GET | `/api/v1/books/{book_id}/related` | — | — | 相关推荐 |
+| GET | `/api/v1/books/{book_id}/related-book` | — | `offset`(0) `count`(20) | P2 详情相关书（`detail/related_book/v`），与 `related` 是不同上游 |
+| GET | `/api/v1/books/{book_id}/rank` | — | — | P2 详情榜单（`detail/rank/v`） |
+| GET | `/api/v1/books/{book_id}/update-info` | — | — | P2 书籍更新查询（`book_update/query/v`） |
+| GET | `/api/v1/books/{book_id}/extra` | — | — | P2 书籍附加信息（`book_extra/v`） |
+| GET | `/api/v1/books/{book_id}/last-page` | — | — | P2 末页详情（`last_page/detail/`） |
+| GET | `/api/v1/books/{book_id}/good-comments` | — | `offset`(0) `count`(20) | P2 好评（`good_comment/book/`） |
+| GET | `/api/v1/books/{book_id}/widget` | — | — | P2 书籍小部件（`widgets/book/`） |
+| GET | `/api/v1/books/{book_id}/name` | — | — | P2 书名（`bookname/v`） |
 | GET | `/api/v1/books/{book_id}/tones` | — | — | 音色列表 |
 | GET | `/api/v1/books/{book_id}/video-match` | — | — | 阅读器「小说改编短剧」入口：本作是否已有短剧。需要设备签名，走 `reader/video/timepoint` |
 | GET | `/api/v1/books/{book_id}/share` | — | `mode`(both) | 分享信息。`mode=share`/`both` 返回分享信息，`mode=excerpt` 返回摘录列表，其余值返回 `{excerpts:null, share_info:null}` 不打上游 |
@@ -255,6 +282,9 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 | POST | `/api/v1/account/fanqie/comments/reply` | `cookie` `book_id` `item_id` `para_index` `para_content` `text` `reply_to_comment_id` `reply_to_user_id` | **默认关闭、会改账号状态**：段评回复，枚举服务端写死 group_type=15/data_type=1/commit_source=8、无 comment_type（配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）；可选 `reply_to_reply_id`（楼中楼）；带枚举字段本地 400 |
 | POST | `/api/v1/account/fanqie/recommend/channels` | `cookie` | **默认关闭、只读**：Cookie 个性化频道表（参数与 channel_tabs handler 一致，仅多 Cookie 头）；可选 `tab_type`；2026-12-19 实测跨条件 Jaccard 0.026 |
 | POST | `/api/v1/account/fanqie/recommend/series-feed` | `cookie` `cell_id` | **默认关闭、只读**：Cookie 个性化短剧 feed（参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 取首页/channels 的 cell）；可选 `tab_type`/`offset`；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
+| POST | `/api/v1/account/fanqie/booklist/add` | `cookie` | **默认关闭、会改账号状态**：P2 书单添加——`booklist_id`+`book_id` 加书，或 `title`（≤64 字）建单，可选 `description`（≤500 字）；转发 `bookapi/booklist/add/`，路径为 APK 静态事实、载荷字段未真实验证（仅 mock） |
+| POST | `/api/v1/account/fanqie/booklist/info/update` | `cookie` `booklist_id` | **默认关闭、会改账号状态**：P2 书单信息更新，`title`/`description` 至少其一（长度同上）；转发 `bookapi/booklist/info/update/`，未真实验证（仅 mock） |
+| POST | `/api/v1/account/fanqie/booklist/relation/update` | `cookie` `booklist_id` `book_id` `relation_type` | **默认关闭、会改账号状态**：P2 书单关系更新，`relation_type` 0–10；转发 `bookapi/booklist/relation/update/`，未真实验证（仅 mock） |
 | POST | `/api/v1/account/fanqie/recommend` | `cookie` | **默认关闭、只读**：Cookie 个性化首页推荐（参数与 homepage handler 一致，仅多 Cookie 头）；可选 `tab_type`/`tab_index`/`offset`（offset 仅 0 有效，session 分页未打通），超界本地拒绝；2026-12-19 多轮对照实测个性化成立（跨条件 id Jaccard 0.00–0.02） |
 
 `resource` 只能是 `history`、`shelf_list`、`shelf_info`、`progress_list`、
@@ -273,7 +303,7 @@ history 仍是实验性适配：`last_min_read_timestamp_ms` 虽为必填字段�
 这两个端点默认开启并转发用户自己的账号 Cookie；不需要时用
 `--account=off` 或 `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 关闭，关闭后返回 `403`。
 
-账号写九条（书架增删/分组、进度、评论/段评回复、个性化推荐三面）**默认关闭**，须显式
+账号写十二条（书架增删/分组、进度、评论/段评回复、个性化推荐三面、书单三面）**默认关闭**，须显式
 `--account=write` 或 `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效）；关时返回 `403`，
 `--account=off` 一并关闭，`--anonymous-read` 绝不放行。网站侧写要求 Cookie 含
 `passport_csrf_token`（提取进 `x-tt-passport-csrf-token` 头，2026-12-19 实测
