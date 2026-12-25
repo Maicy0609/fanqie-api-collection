@@ -24,7 +24,7 @@
 
 - **core 日志审计全修（P1+P2）**：上游业务码拒绝（110001/110/101144 等）此前透传无痕、账号三路由失败包成 `code:0` 且零日志、写面业务拒绝显示成功，现 dispatch 信封嗅探 + 账号路由补 warn（响应语义与 `code:0` 包装不变，只补观测）；错误串源头去 URL（reqwest `without_url`，device_id/iid/搜索词不再进日志与错误响应）、注册响应体改信封摘要、`{secret_key}` 占位代换告警；日志出口加固：消息 ESC/CR/LF 净化防注入、install 失败终端兜底不再全哑、轮换失败截断兜底防无界增长、文件/终端同时间戳、折叠摘要定时 flush；重试/换设备/评论·正文·漫画·听书·书旗回退全部留痕，取流 trace 降 debug（`RUST_LOG=debug` 可开，正常取流只剩 final 一行 info），400 warn/500 error 分级，healthz/favicon/admin 轮询成功行不进 `access.log`。新增 7 个上游偏离文件（identical 77→70、deviates 30→37，已登记 UPSTREAM §3.3）。
 
-- **网页登录保存后也探测 Cookie**：网页登录捕获、静默续期、「已登录，获取 Cookie」保存后此前只显示已保存、有效性未知；现与手动粘贴一致，保存后立即只读探测书架（`shelf_list`，单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），探测完成前登录状态保持 running 并显示「正在只读探测」，管理页单个状态横幅显示有效（书架 N 本）/失败（上游 code）/未确认，结果经 `cookie.probe` 持久展示。另新增「探测已保存 Cookie」按钮（`POST /admin/api/cookie/probe`，需管理页登录、未保存 400、捕获进行中 409）：不用重新登录或粘贴即可复验已保存的 `cookie.enc` 登录态。
+- **网页登录保存后也探测 Cookie**：网页登录捕获、静默续期、「已登录，获取 Cookie」保存后此前只显示已保存、有效性未知；现与手动粘贴一致，保存后立即只读探测书架（`shelf_list`，单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），探测完成前登录状态保持 running 并显示「正在只读探测」，管理页单个状态横幅显示有效（书架 N 本）/失败（上游 code）/未确认，结果经 `cookie.probe` 持久展示。另新增「探测已保存 Cookie」按钮（`POST /admin/api/cookie/probe`，需管理页登录、未保存 400、捕获进行中 409）：不用重新登录或粘贴即可复验已保存的 `cookie.enc` 登录态。网页登录全链（点击网页登录弹出浏览器登录、捕获保存后自动探测）已实机验证。
 - **手动粘贴 Cookie 保存后探测有效性**：此前保存只清空文本框、无任何提示，过期 Cookie 要等账号请求失败才发现。现保存后后端立即只读探测书架（`shelf_list`，官方形状、单次不重试、15 秒超时；`--no-account-routes` 时跳过并明示），管理页单个大状态横幅明确显示「Cookie 有效（书架 N 本）/ 探测失败（上游 code）/ 有效性未确认」，结果经 `/admin/api/state` 的 `cookie.probe` 持久展示、刷新不丢；探测失败/未确认保留文本框可修正重试，保存被拒（缺 session 等）就地显示原因。Cookie 无论探测结果都已加密保存，网络故障不丢粘贴。`account_library` origin 对齐 `account_origin_override` 测试接缝（identical 78→77、deviates 29→30，已登记 UPSTREAM §3.3）。
 
 - **出版书单章哨兵**：主链对出版书回 `content="Invalid"`+`crypt_status=2`（2026-12-20《活着》实测）此前直送解密报 `base64: Invalid padding` 500；现单章与 batch 同守卫走 full→DH 回退，`crypt_status=2` 明文直通，回退全失败报语义错误。出版书全文仍未验证（DH 只回预览）。
@@ -33,7 +33,7 @@
 
 ### Added
 
-- **短剧 `codec_fallback=1` 换 AVC**：解码失败的客户端带参重请求 `mode=stream&codec_fallback=1` 时，服务端强制 generic AVC ladder（fallback URL 改 `codec_type=3`、去 `encode_user_tag`）兼容性优先选流，`codec` 回 `h264`，AVC 档排 variants 前；拿不到 AVC 保持原选流。`variants[]` 每档新增固定字段 `codec`。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。
+- **短剧 `codec_fallback=1` 换 AVC**：解码失败的客户端带参重请求 `mode=stream&codec_fallback=1` 时，服务端强制 generic AVC ladder（fallback URL 改 `codec_type=3`、去 `encode_user_tag`）兼容性优先选流，`codec` 回 `h264`，AVC 档排 variants 前；拿不到 AVC 保持原选流。`variants[]` 每档新增固定字段 `codec`。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流。
 - **短剧 variants 可选字段**：`mode=stream` 的 `variants[]` 每档纯增可选 `backup_urls`（同档备用直链，仅主 URL 为 https 时下发，备用链仅 https、无 userinfo、无非默认端口、无 fragment、与主 URL 解析后不等价，原始签名串原样转发）、`bitrate_bps`、`size_bytes`（只认完整正整数，`1.6Mbps` 这类人读串不下发）；上游缺失或值不可用时整字段省略，旧客户端忽略即可。行为规格引 ui70/novel-core `30c3a69` + `3206f64`（2026-12-24 审计），独立实现（登记见 UPSTREAM §3.3）。未做真实上游探测验证字段命中率。
 - **批量只读 `chapters/infos`**：新增 `GET /api/v1/chapters/infos?item_ids=`（总上限 100 个 id、50 章/片顺序合并，可选 `book_id`），转发官方 `directory/all_infos/v`（DeviceSigned + reading724 参数袋 + Cronet 头 + cdid）。协议事实引 ui70/novel-core `8828951` 静态审计，实现独立重写：id 本地校验（纯数字、去重保序、超限 400 不打上游）、不发送 `klink_egdi`、部分片失败保留成功片并标记 `partial`/`failed_slices`。2026-12-24 实机 code=0 已验证，其余 mock 契约测试。同批试做的 `books/batch` 因上游空响应已砍除（见 Fixed）。文档路径 79→80，已登记 UPSTREAM §3.3。
 - **段评回复**：新增 `POST /api/v1/account/fanqie/comments/reply`（枚举写死 15/1/8、无 comment_type，配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）。文档路径 78→79。

@@ -146,7 +146,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/v1/videos/{video_id}` | — | `mode` `transcode` `codec_fallback` | 播放源。`mode=stream` 返回 `{video_url, key_hex, variants[]}`；`codec_fallback=1` 表示调用方解码失败带参重请求，服务端强制 generic AVC ladder（`codec_type=3`、去 `encode_user_tag`）兼容性优先选流，拿不到 AVC 时保持原选流；`transcode=1` 表示调用方自带 bytevc2 转码器，服务端放宽编码门禁返回 bytevc2 源，不传则保持严格门禁（bytevc2 档位被拒） |
+| GET | `/api/v1/videos/{video_id}` | — | `mode` `transcode` `codec_fallback` | 播放源。`mode=stream` 返回 `{video_url, key_hex, variants[]}`；`codec_fallback=1` 表示调用方解码失败带参重请求，服务端强制 generic AVC ladder（`codec_type=3`、去 `encode_user_tag`）兼容性优先选流，拿不到 AVC 时保持原选流（已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流）；`transcode=1` 表示调用方自带 bytevc2 转码器，服务端放宽编码门禁返回 bytevc2 源，不传则保持严格门禁（bytevc2 档位被拒） |
 | GET | `/api/v1/videos/{series_id}/detail` | — | `video_id_type`(1) `source`(5) `video_platform` | 剧集详情。**路径占位符实为 `series_id` 不是单集 vid**（传 vid 返回 code=101000）；与 `/series/{series_id}` 同一上游。响应透传上游：`data.video_data` 为剧集主体，另有 `video_relate_book`/`comment_cnt` 等字段（batch 列表级没有这两项）。`video_platform` 不传则不下发，勿写死 |
 | GET | `/api/v1/videos/{video_id}/danmaku` | `series_id` | `start_offset_time` `playlet_item_duration` `cursor` | 弹幕。`vid` 作 `group_id`，`series_id` 作 `book_id`；`playlet_item_duration` 单位是秒 |
 | POST | `/api/v1/videos/{video_id}/danmaku/add` | `text` `series_id` | `offset`(0) | 发弹幕（登录绑定写：须 `--account-write` + 已保存 Cookie，2026-12-20 真实验证 code=0；`offset` 毫秒 0..86400000，id 纯数字、text ≤500 字，超界本地 400；上游只尝试一次不自动重试） |
@@ -266,7 +266,7 @@ library 的部分上游失败仍返回 HTTP 200，此时 `payload` 为 `null` �
 客户端必须检查包装结构，不能只看 HTTP 状态。
 
 history 仍是实验性适配：`last_min_read_timestamp_ms` 虽为必填字段，当前转发上游时固定
-传 `0`，不要把它当成已生效的分页游标；网页登录态与 App 接口的兼容性也未完成真实账号验收。
+传 `0`，不要把它当成已生效的分页游标；history 资源本身未完成真实账号验收（网页 Cookie 用于书架/进度/个性化等其余账号面已真实验证）。
 
 凭证只允许出现在 **POST body**（≤16 KiB），query 必须为空，Cookie 必须含非空的
 `sessionid` / `sessionid_ss` / `sid_tt`。请求不跟随重定向，也不因失败换设备重试。

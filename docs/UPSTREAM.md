@@ -269,7 +269,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 重新生成 baseline 需要维护者本地的 `11f463a9` 快照。日常验证只依赖仓库内的
 `scripts/upstream-baseline.json` 与 `scripts/check_upstream_blobs.py`，不需要上游检出。
 
-**当前判断标准**：完整门禁通过，69 个登记为 identical 的文件仍与基线一致，偏离、
+**当前判断标准**：完整门禁通过，68 个登记为 identical 的文件仍与基线一致，偏离、
 未搬运与本地独有文件均已分类。`tests/` 已包含本地独有的 gzip 签名输入测试，
 不能再要求整个 `tests/` 与上游逐字节一致。
 
@@ -350,7 +350,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 
 | 独立维护 | `src/endpoints/book.rs`、`src/endpoints/router.rs` | 批量只读 `chapter_infos`（2026-12-24）：协议事实引 ui70/novel-core（GPL-3.0）提交 `8828951` 的静态审计——官方 `directory/all_infos/v` 50 章/片，DeviceSigned + reading724 参数袋 + Cronet 头 + cdid；实现独立重写，未抄上游代码或字面值。与上游有意不同：总上限 100 个 id（≤2 片、顺序请求，上游无总上限）、不发送 `klink_egdi`（实机 code=0 证明可省）、参数白名单本地校验（纯数字、去重保序、超限 400）、部分片失败保留成功片并标记 `partial`/`failed_slices`、`data` 非数组/对象或片间形状不一致显式记失败不静默丢。`infos` 为静态保留段先于 id 段拦截。契约测试为本地独有 `tests/batch_read_contract.rs`（mock 上游）。**实机状态**：`chapters/infos` 2026-12-24 code=0 已验证，capabilities 签名路由表暂不登记。同批的 `books/batch`（官方 `bookapi/multi-detail/v`）多配方（单数 `book_id`+五固定参数、params 三 host 回退、批准抄入的 `klink_egdi`）与已保存 Cookie 注入后上游仍空响应，已于 2026-12-25 砍除（路由显式 404、klink 常量与 stored-cookie 特殊处理一并移除，登录绑定写注入保留） | **有**：新增 `GET /api/v1/chapters/infos`；`books/batch` 不存在（404）；单本/单章路由不变 |
 
-| 独立维护 | `src/endpoints/video.rs` | 短剧 `codec_fallback=1` 换 AVC（2026-12-25）：解码失败客户端带参重请求时强制 generic AVC ladder（fallback URL 字段级改写 `codec_type=3`、去 `encode_user_tag`），兼容性优先选流，`variants[]` 每档新增固定字段 `codec`；拿不到 AVC 保持原选流。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。`video.rs` 本已是 deviates，基线计数不变 | **有**：新增可选参数与 variants 字段，不带参行为不变 |
+| 独立维护 | `src/endpoints/video.rs` | 短剧 `codec_fallback=1` 换 AVC（2026-12-25）：解码失败客户端带参重请求时强制 generic AVC ladder（fallback URL 字段级改写 `codec_type=3`、去 `encode_user_tag`），兼容性优先选流，`variants[]` 每档新增固定字段 `codec`；拿不到 AVC 保持原选流。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。`video.rs` 本已是 deviates，基线计数不变。已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流 | **有**：新增可选参数与 variants 字段，不带参行为不变 |
 
 ### 3.4 与上游一致的源文件（逐字节一致）
 
@@ -368,14 +368,14 @@ for p in $(git -C /path/to/fqapp ls-tree -r --name-only 11f463a9 rust/src rust/t
 done
 ```
 
-当前本地 `src/` 有 86 个文件：50 个 identical、32 个 deviates、4 个 local_only。
-`tests/` 有 34 个文件：13 个 identical、6 个 deviates、15 个 local_only；`testdata/` 6 个文件全部
-identical。identical 合计 69 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
+当前本地 `src/` 有 86 个文件：49 个 identical、33 个 deviates、4 个 local_only。
+`tests/` 有 35 个文件：13 个 identical、6 个 deviates、16 个 local_only；`testdata/` 6 个文件全部
+identical。identical 合计 68 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
 not_ported 文件未进入本地 `src/`。
 
 **这份一致性由 CI 强制。** `scripts/upstream-baseline.json` 按 blob 哈希钉住
 `11f463a9` 的 68 个一致文件，并登记 39 个偏离、5 个不搬、20 个本地独有
-（`src/runtime/mod.rs`、`src/endpoints/account_write.rs`、`tests/account_write_contract.rs`、`tests/batch_read_contract.rs`、`tests/related_cdid_contract.rs`、`tests/gzip_signature_input.rs`、`tests/series_batch_contract.rs`、`tests/paragraph_reviews_contract.rs`、`tests/book_series_comments_fallback.rs`、`tests/search_suggest_contract.rs`、`tests/sign_vectors.rs`、`src/endpoints/video/{cache_sweep,cenc_sample_entry}.rs`）；
+（`src/runtime/mod.rs`、`src/endpoints/account_write.rs`、`src/endpoints/video/{cache_sweep,cenc_sample_entry}.rs`、`tests/{account_write_contract,batch_read_contract,book_series_comments_fallback,gzip_signature_input,paragraph_reviews_contract,parser_fuzz,related_cdid_contract,response_fixtures,search_suggest_contract,series_batch_contract,sign_vectors}.rs` 与 `tests/fixtures/` 下 5 个 JSON）；
 `scripts/check_upstream_blobs.py` 只凭工作树复核（不需要网络，也不需要上游检出），
 在 CI 的 `api doc + client` job 里与文档契约检查并列运行。它会在四种情况下失败：
 应一致的文件被改动或消失、不搬清单里的文件出现、登记的偏离消失、以及
