@@ -11,6 +11,8 @@
 
 ### Changed
 
+- **管理页深色模式与分区导航**：主题三态（跟随系统/深色/浅色，手动选择存 localStorage，顶栏与登录卡均可切换）；分区改为一次只显示一个（桌面左侧菜单栏、手机/平板底部菜单栏，含安全区适配，hash 定位当前分区），不再一页塞全部内容。
+
 - **段评回退信封归一化（破坏性）**：comment/list 整面 110001 时段评 ugc 回退此前透传异形 `data.comments[]`、客户端须兼容两种形状；现归一为与主路由一致的 `data.data_list[].comment` + `data.common_list_info`（cursor 恒空、offset/next_offset 续页、total 仅 legacy 自带时透传、评论原始字段不丢），回退也失败时保留主错误信封，`/books/{id}/reviews?group_type=15` 走段评回退不再错落书评回退。行为规格参考 ui70/novel-core `a99b699`（GPL-3.0），独立实现；请求配方保持 2026-12-19 实测版。
 
 ### Fixed
