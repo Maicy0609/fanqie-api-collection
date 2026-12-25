@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- **书架列表/信息补 `count=5000`**：shelf list/info 此前不带 count，上游静默截断 1000 行（规格来源 ui70/novel-core `fc219f6`，GPL-3.0，可选 count 1–20000）；现保守带 5000，响应形状不变。未做真实账号探测验证截断行为。
 - **移除 `books/batch`**：2026-12-24/25 实机与沙箱多轮验证，官方 `bookapi/multi-detail/v` 在单数 `book_id`+c 机+五固定参数、params 排序编码三 host 有界回退、批准抄入 `klink_egdi`（来源 ui70/novel-core `8828951`，GPL-3.0）、已保存 Cookie 注入试登录态读法后，上游仍空响应（同批 chapters/infos code=0）；2026-12-25 砍除该路由及 klink 常量、stored-cookie 特殊处理，`GET /api/v1/books/batch` 现显式 404、不落单本详情。登录绑定写的 stored-cookie 注入不受影响。文档路径 81→80、注册 API 58→57。
 
 - **related 的 cdid 一直是假值**：`cdid={cdid}` 经参数袋编码后占位符未还原，`substitute_device` 匹配不到，上游一直收到百分号编码的 `%7Bcdid%7D`（签名自洽、不报错）；现 `restore_placeholders` 补齐 `{cdid}`/`{openudid}` 还原（缺口来源 ui70/novel-core `52254d9`，GPL-3.0；实现自写），related 改发池内设备真实 cdid，响应形状不变。新增 util 单测与 related mock 契约测试（identical 70→69、deviates 37→38、local_only 18→19，已登记 UPSTREAM §3.3）。
