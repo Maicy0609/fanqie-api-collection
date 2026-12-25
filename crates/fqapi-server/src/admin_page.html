@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>fqapi-server 管理</title>
+<script>
+  // 主题三态：跟随系统（默认）/ 深色 / 浅色，手动选择存 localStorage。
+  try {
+    const savedTheme = localStorage.getItem("fq-theme");
+    if (savedTheme === "dark" || savedTheme === "light") {
+      document.documentElement.dataset.theme = savedTheme;
+    }
+  } catch (e) { /* 隐私模式下 localStorage 可能不可用，退回跟随系统 */ }
+</script>
 <style>
   :root {
     color-scheme: light dark;
@@ -33,24 +42,42 @@
     --focus-ring: 0 0 0 3px var(--accent-soft), 0 0 0 1.5px var(--accent);
   }
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) { color-scheme: dark;
       --bg: #101317;
       --surface: #1a1f25;
       --surface-2: #21272f;
       --border: #2c333c;
       --text: #e8ebef;
-      --muted: #98a2b0;
-      --accent: #5b93ff;
-      --accent-soft: rgba(91, 147, 255, .14);
+      --muted: #a7b1bf;
+      --accent: #6ea8ff;
+      --accent-soft: rgba(110, 168, 255, .16);
       --ok: #3ecf9b;
       --ok-soft: rgba(62, 207, 155, .13);
-      --bad: #ff7a6e;
-      --bad-soft: rgba(255, 122, 110, .12);
+      --bad: #ff8a7d;
+      --bad-soft: rgba(255, 138, 125, .12);
       --warn: #ffb35c;
       --warn-soft: rgba(255, 179, 92, .13);
       --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 16px rgba(0, 0, 0, .3);
     }
   }
+  :root[data-theme="dark"] { color-scheme: dark;
+      --bg: #101317;
+      --surface: #1a1f25;
+      --surface-2: #21272f;
+      --border: #2c333c;
+      --text: #e8ebef;
+      --muted: #a7b1bf;
+      --accent: #6ea8ff;
+      --accent-soft: rgba(110, 168, 255, .16);
+      --ok: #3ecf9b;
+      --ok-soft: rgba(62, 207, 155, .13);
+      --bad: #ff8a7d;
+      --bad-soft: rgba(255, 138, 125, .12);
+      --warn: #ffb35c;
+      --warn-soft: rgba(255, 179, 92, .13);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 16px rgba(0, 0, 0, .3);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
   * { box-sizing: border-box; }
   .sr-only {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
@@ -305,7 +332,9 @@
     nav.tabs a { padding: 8px 11px 10px; }
     h1 { font-size: 16px; }
     h1 .sub { display: none; }
-    .topbar-inner button { min-height: 44px; padding: 5px 12px; }
+    .topbar-inner button { min-height: 44px; padding: 5px 10px; }
+    #theme-label { display: none; }
+    #theme-toggle { padding: 5px 10px; }
   }
 
   /* ---------- Dashboard 布局：侧边栏 + 网格 ---------- */
@@ -390,6 +419,46 @@
     html { scroll-behavior: auto; }
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
+
+  /* ---------- 主题切换 ---------- */
+  #theme-toggle, #theme-toggle-login {
+    display: inline-flex; align-items: center; gap: 7px; min-height: 44px;
+  }
+  #theme-toggle-login { padding: 7px 11px; }
+  /* ---------- 分区单页：一次只显示一个分区 ---------- */
+  #dashboard > section.panel[hidden] { display: none !important; }
+  @media (min-width: 1024px) {
+    #dashboard { display: block; max-width: 980px; }
+    #dashboard > section.panel { grid-column: auto; }
+    .grid { grid-template-columns: repeat(4, 1fr); }
+  }
+  /* ---------- 手机/平板：底部菜单栏 ---------- */
+  @media (max-width: 1023px) {
+    body:not(.logged-out) main {
+      padding-bottom: calc(92px + env(safe-area-inset-bottom));
+    }
+    nav.tabs.bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      max-width: none; margin: 0; overflow: visible;
+      display: flex; gap: 0;
+      padding: 6px calc(6px + env(safe-area-inset-right))
+               calc(6px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left));
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      box-shadow: 0 -4px 20px rgba(16, 24, 40, .08);
+    }
+    nav.tabs.bottom-nav a {
+      flex: 1 1 0; min-width: 0; min-height: 56px;
+      flex-direction: column; justify-content: center; gap: 3px;
+      padding: 6px 2px; border-radius: 10px;
+      font-size: 11px; font-weight: 600; text-align: center;
+    }
+    nav.tabs.bottom-nav a .icon { width: 22px; height: 22px; }
+    nav.tabs.bottom-nav a::after { display: none; }
+    nav.tabs.bottom-nav a.active { color: var(--accent); background: var(--accent-soft); }
+    body.logged-out nav.tabs.bottom-nav { display: none !important; }
+  }
 </style>
 </head>
 <body class="logged-out">
@@ -418,23 +487,27 @@
     <h1>fqapi-server<span class="sub">管理</span></h1>
     <span id="status" class="pill" role="status" aria-live="polite">未登录</span>
     <span class="spacer"></span>
+    <button id="theme-toggle" type="button" aria-label="切换主题：当前跟随系统"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a7 7 0 0 0 9.5 9.5Z"/></svg><span id="theme-label">跟随系统</span></button>
     <button id="refresh" hidden>刷新</button>
     <button id="logout" hidden>退出</button>
   </div>
-  <nav class="tabs" id="tabs" aria-label="分区" hidden>
-    <a href="#sec-overview">概览</a>
-    <a href="#sec-devices">设备池</a>
-    <a href="#sec-tokens">令牌</a>
-    <a href="#sec-cookie">番茄 Cookie</a>
-    <a href="#sec-history">最近请求</a>
-  </nav>
 </div>
+
+  <nav class="tabs bottom-nav" id="tabs" aria-label="分区" hidden>
+    <a href="#sec-overview"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
+    <a href="#sec-devices"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>设备池</a>
+    <a href="#sec-tokens"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16 7l3 3M13.5 9.5l2.5 2.5"/></svg>令牌</a>
+    <a href="#sec-cookie"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h.01M14.5 8h.01M8.5 14.5h.01M15 15h.01M12 11.5h.01"/></svg>番茄 Cookie</a>
+    <a href="#sec-history"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>最近请求</a>
+  </nav>
 
 <main id="main" tabindex="-1">
   <section class="panel" id="login">
     <div class="login-brand">
       <span class="logo" aria-hidden="true">番</span>
       <span><span class="name">fqapi-server</span><br><span class="tag">番茄 API 管理台</span></span>
+      <span class="spacer"></span>
+      <button id="theme-toggle-login" type="button" aria-label="切换主题：当前跟随系统"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a7 7 0 0 0 9.5 9.5Z"/></svg></button>
     </div>
     <div class="panel-head"><h2>登录</h2></div>
     <form id="login-form">
@@ -652,31 +725,65 @@
     if (!timer) timer = setInterval(load, 5000);
   }
 
-  // 分区导航：滚动时高亮当前分区
-  const tabLinks = [...document.querySelectorAll("nav.tabs a")];
-  const spy = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) {
-        for (const link of tabLinks) {
-          const current = link.getAttribute("href") === `#${entry.target.id}`;
-          link.classList.toggle("active", current);
-          if (current) link.setAttribute("aria-current", "true");
-          else link.removeAttribute("aria-current");
-        }
-      }
+  // 主题三态切换：跟随系统 → 深色 → 浅色，手动选择持久化。
+  const themeModes = ["system", "dark", "light"];
+  const themeNames = { system: "跟随系统", dark: "深色", light: "浅色" };
+  function currentTheme() {
+    const saved = document.documentElement.dataset.theme;
+    return saved === "dark" || saved === "light" ? saved : "system";
+  }
+  function applyTheme(mode) {
+    if (mode === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = mode;
+    try {
+      if (mode === "system") localStorage.removeItem("fq-theme");
+      else localStorage.setItem("fq-theme", mode);
+    } catch (e) { /* 存不了就只在本次会话生效 */ }
+    $("theme-label").textContent = themeNames[mode];
+    for (const id of ["theme-toggle", "theme-toggle-login"]) {
+      $(id).setAttribute("aria-label", `切换主题：当前${themeNames[mode]}`);
     }
-  }, { rootMargin: "-30% 0px -60% 0px" });
-  for (const link of tabLinks) {
-    const target = document.querySelector(link.getAttribute("href"));
-    if (target) spy.observe(target);
-    link.addEventListener("click", () => {
-      for (const other of tabLinks) {
-        other.classList.toggle("active", other === link);
-        if (other === link) other.setAttribute("aria-current", "true");
-        else other.removeAttribute("aria-current");
-      }
+  }
+  applyTheme(currentTheme());
+  for (const id of ["theme-toggle", "theme-toggle-login"]) {
+    $(id).addEventListener("click", () => {
+      const next = themeModes[(themeModes.indexOf(currentTheme()) + 1) % themeModes.length];
+      applyTheme(next);
     });
   }
+
+  // 分区导航：一次只显示一个分区（桌面左侧菜单 / 手机底部菜单共用）。
+  const tabLinks = [...document.querySelectorAll("nav.tabs a")];
+  const sections = [...document.querySelectorAll("#dashboard > section.panel")];
+  function showSection(id, focus) {
+    const target = sections.find((section) => section.id === id) || sections[0];
+    if (!target) return;
+    for (const section of sections) section.hidden = section !== target;
+    for (const link of tabLinks) {
+      const current = link.getAttribute("href") === `#${target.id}`;
+      link.classList.toggle("active", current);
+      if (current) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    if (location.hash !== `#${target.id}`) {
+      history.replaceState(null, "", `#${target.id}`);
+    }
+    window.scrollTo({ top: 0 });
+    if (focus) {
+      const heading = target.querySelector("h2");
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+    }
+  }
+  for (const link of tabLinks) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      showSection(link.getAttribute("href").slice(1), false);
+    });
+  }
+  window.addEventListener("hashchange", () => {
+    showSection(location.hash.slice(1), false);
+  });
+  showSection(location.hash.slice(1), false);
 
   async function load() {
     let response;
