@@ -5,10 +5,14 @@
 //! `GET /reading/reader/annotation/query_dictionary/v:version/`（词典）、
 //! `POST /reading/reader/annotation/get_bookcard/v:version/`（书卡）、
 //! `GET /reading/reader/book/highlight/v:version/`（高亮）。
-//! 参数名（`word`/`book_id`/`item_id`）为本地有界契约、按既有
-//! reading 接口的通用字段名映射，**未真实探测验证**；mock 契约
-//! 测试钉住路径/方法/参数形状。写面（correction/typo/unlock/
-//! read_end）不在这里，见 `account_write` 的账号门控路由。
+//! 参数名按 dex Request 模型（QueryDictionaryRequest:
+//! query_word/query_type/book_id/query_pre_context/
+//! query_post_context；GetBookcardRequest: book_id/item_id int64、
+//! reference_book_name/reference_book_ids）。首版猜的 `word` 名与
+//! 字符串 id 在 2026-12-26 实测分别 drew 101003 PARAM_INVALID 与
+//! json unmarshal error，已按模型修正。本地契约仍用 `word`。
+//! 写面（correction/typo/unlock/read_end）不在这里，见
+//! `account_write` 的账号门控路由。
 
 use futures::future::BoxFuture;
 use serde_json::{json, Value};
@@ -84,12 +88,25 @@ fn bag(business: &[(&str, String)]) -> Vec<(String, String)> {
 fn dictionary<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let word = word(params, true)?.expect("required word");
-        let mut business = vec![("word", word)];
+        // DictionaryQueryType NORMAL=0 (WITHTRANS=1).
+        let query_type = match params.get_str("query_type").trim() {
+            "" | "0" => "0",
+            "1" => "1",
+            _ => return Err(bad("query_type参数必须是0/1".to_string())),
+        };
+        let mut business = vec![("query_word", word), ("query_type", query_type.to_string())];
         if let Some(book_id) = optional_id(params, "book_id")? {
             business.push(("book_id", book_id));
         }
-        if let Some(item_id) = optional_id(params, "item_id")? {
-            business.push(("item_id", item_id));
+        for name in ["query_pre_context", "query_post_context"] {
+            let raw = params.get_str(name);
+            let raw = raw.trim();
+            if !raw.is_empty() {
+                if raw.chars().count() > 200 || raw.chars().any(|c| c.is_control()) {
+                    return Err(bad(format!("{name}参数不合法或过长")));
+                }
+                business.push((name, raw.to_string()));
+            }
         }
         Upstream::new(ctx.up.clone())
             .json(&UpstreamRequestSpec {
@@ -108,13 +125,20 @@ fn dictionary<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<V
 fn bookcard<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let book_id = required_id(params, "book_id")?;
-        let mut payload = json!({"book_id": book_id});
+        // Model ids are int64: a JSON string drew "json unmarshal
+        // error" live, so numbers go out as numbers.
+        let id_number = |id: &str, name: &str| -> ApiResult<Value> {
+            id.parse::<i64>()
+                .map(Value::from)
+                .map_err(|_| bad(format!("{name}参数超出int64范围")))
+        };
+        let mut payload = json!({"book_id": id_number(&book_id, "book_id")?});
         if let Some(item_id) = optional_id(params, "item_id")? {
-            payload["item_id"] = json!(item_id);
+            payload["item_id"] = id_number(&item_id, "item_id")?;
         }
-        if let Some(word) = word(params, false)? {
-            payload["word"] = json!(word);
-        }
+        // Upstream: "empty reference book name" without it.
+        let word = word(params, true)?.expect("required word");
+        payload["reference_book_name"] = json!(word);
         let body = serde_json::to_vec(&payload)
             .map_err(|e| ApiError::Internal(format!("bookcard body: {e}")))?;
         Upstream::new(ctx.up.clone())

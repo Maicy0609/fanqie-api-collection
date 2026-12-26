@@ -1,8 +1,9 @@
 //! P2 #16 漫画增强 + #17 听书/TTS 契约（独立维护新增，mock 上游）。
 //!
-//! 上游路径事实来自 fanqie.apk 7.4.7.32 静态逆向报告（2026-12-26），
-//! 参数配方未真实探测验证；本测试只钉住本地路由 → 上游路径/白名单
-//! 参数的映射与有界校验（超界 400 不打上游），不证明上游会接受。
+//! 上游方法/路径/参数名来自 fanqie.apk 7.4.7.32 dex 注解与
+//! Request 模型（2026-12-26；首版猜配方整组 404 后按模型重写）。
+//! 本测试钉住本地路由 → 上游方法/路径/白名单参数的映射与有界
+//! 校验（超界 400 不打上游）。
 
 mod common;
 
@@ -20,72 +21,93 @@ fn request(path: &str, query: &str) -> Request {
     }
 }
 
-/// (本地路径, query, 期望上游路径, 期望上游 query 子串)
-const CASES: &[(&str, &str, &str, &[&str])] = &[
+/// (本地路径, query, 期望上游方法, 期望上游路径, 期望 query/body 子串)
+const CASES: &[(&str, &str, &str, &str, &[&str])] = &[
     (
         "/api/v1/manga/books/123/detail",
         "",
-        "/reading/comic_tab/comic_detail/",
+        "GET",
+        "/reading/bookapi/comic_tab/comic_detail/v",
         &["book_id=123"],
     ),
     (
         "/api/v1/manga/conf",
         "book_id=123",
-        "/reading/reader/comic/conf/",
+        "GET",
+        "/reading/reader/comic/conf/v",
         &["book_id=123"],
     ),
     (
         "/api/v1/manga/multi-full-image",
         "item_ids=11,22&book_id=123",
-        "/reading/reader/multi_full_image/",
-        &["item_ids=11%2C22", "book_id=123"],
+        "GET",
+        "/reading/reader/multi_full_image/v",
+        &["item_id_list=11%2C22", "book_id=123"],
     ),
     (
         "/api/v1/manga/recommend",
-        "book_id=123&offset=5&count=10",
-        "/reading/reader/book/recommend_comic/",
-        &["book_id=123", "offset=5", "count=10"],
+        "book_id=123",
+        "GET",
+        "/reading/reader/book/recommend_comic/v",
+        &["book_id=123"],
     ),
     (
         "/api/v1/audio/batch-play",
         "book_id=123&item_ids=11,22&tone_id=7",
+        "POST",
         "/reading/bookapi/audio/batch_play/",
-        &["book_id=123", "item_ids=11%2C22", "tone_id=7"],
+        &[
+            "book_play_requests",
+            "\"book_id\":123",
+            "\"item_id\":22",
+            "\"tone_id\":7",
+        ],
     ),
     (
         "/api/v1/audio/playurl",
         "book_id=123&item_id=11",
+        "POST",
         "/reading/bookapi/audio/playurl/",
-        &["book_id=123", "item_id=11", "tone_id=0"],
+        &[
+            "\"book_id\":123",
+            "\"item_id\":11",
+            "\"tone_id\":0",
+            "\"req_type\":0",
+        ],
     ),
     (
         "/api/v1/audio/ttsinfo",
-        "book_id=123&item_id=11",
-        "/reading/reader/ttsinfo/",
-        &["book_id=123", "item_id=11"],
+        "item_id=11",
+        "GET",
+        "/reading/reader/ttsinfo/v",
+        &["item_id=11"],
     ),
     (
         "/api/v1/audio/streamtts/item",
         "item_id=11&book_id=123",
+        "POST",
         "/reading/media/streamtts/item/",
-        &["item_id=11", "book_id=123", "tone_id=0"],
+        &["\"item_id\":11", "\"book_id\":123", "\"tone_id\":0"],
     ),
     (
         "/api/v1/audio/streamtts/template",
         "tone_id=7",
+        "POST",
         "/reading/media/streamtts/template/",
-        &["tone_id=7"],
+        &["\"tone_id\":7"],
     ),
     (
         "/api/v1/reader/font",
         "font_id=3",
+        "GET",
         "/reading/reader/font/get/",
         &["font_id=3"],
     ),
     (
         "/api/v1/reader/font/types",
         "",
-        "/reading/reader/font/get_font_types/",
+        "GET",
+        "/reading/reader/font/get_font_types/v",
         &[],
     ),
 ];
@@ -97,7 +119,7 @@ async fn media_extra_routes_map_to_upstream_paths() {
     let dir = TempDir::new("media-extra");
     let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
 
-    for (path, query, _, _) in CASES {
+    for (path, query, _, _, _) in CASES {
         let resp = dispatch(&server, &request(path, query)).await;
         assert_eq!(resp.status, 200, "{path}");
         let bytes = resp.into_bytes().await.expect("body");
@@ -111,13 +133,14 @@ async fn media_extra_routes_map_to_upstream_paths() {
         .filter(|r| !is_identity_setup(r))
         .collect();
     assert_eq!(requests.len(), CASES.len(), "one upstream call per route");
-    for (req, (path, _, upstream_path, needles)) in requests.iter().zip(CASES) {
-        assert_eq!(req.method, "GET", "{path}");
+    for (req, (path, _, method, upstream_path, needles)) in requests.iter().zip(CASES) {
+        assert_eq!(&req.method, method, "{path}");
         assert_eq!(&req.path, upstream_path, "{path}");
+        let body = String::from_utf8_lossy(&req.body);
         for needle in *needles {
             assert!(
-                req.query.contains(needle),
-                "{path}: upstream query must carry {needle}: {}",
+                req.query.contains(needle) || body.contains(needle),
+                "{path}: upstream query/body must carry {needle}: {} {body}",
                 req.query
             );
         }
@@ -145,14 +168,8 @@ async fn media_extra_rejects_out_of_bounds_without_upstream() {
             "/api/v1/manga/multi-full-image",
             format!("item_ids={over_limit}"),
         ),
-        (
-            "/api/v1/manga/recommend",
-            "book_id=123&count=51".to_string(),
-        ),
-        (
-            "/api/v1/manga/recommend",
-            "book_id=123&offset=-1".to_string(),
-        ),
+        ("/api/v1/manga/conf", String::new()),
+        ("/api/v1/manga/multi-full-image", "item_ids=11".to_string()),
         ("/api/v1/audio/batch-play", "item_ids=11".to_string()),
         (
             "/api/v1/audio/batch-play",
@@ -204,11 +221,8 @@ async fn media_extra_batch_ids_dedupe_and_unknown_params_not_forwarded() {
         .filter(|r| !is_identity_setup(r))
         .collect();
     assert_eq!(requests.len(), 1);
-    assert!(
-        requests[0].query.contains("item_ids=11%2C22"),
-        "{}",
-        requests[0].query
-    );
+    let body = String::from_utf8_lossy(&requests[0].body);
+    assert_eq!(body.matches("\"item_id\"").count(), 2, "{body}");
     assert!(
         !requests[0].query.contains("evil"),
         "caller params are whitelisted: {}",

@@ -89,42 +89,44 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/search/suggest` | `q` | — | 搜索联想词（`keyword` 为回退别名，`q` 优先），`data.query_result[]` + `query_result_v2[]`（含高亮）。2026-12-13 候选试探命中上游 `search/suggest/v?q=` 后实现 |
 | GET | `/api/v1/search/hot` | — | `show_type`(472) | 热搜榜（官方 472 榜单） |
 | GET | `/api/v1/search/cue` | — | `cue_type` `tab_type` `tab_name` | 搜索框轮播提示 |
-| GET | `/api/v1/search/full-content` | `query` | `offset` `count` `tab_type` `passback` | 全文搜索（上游 `search/full_content/v:version/`）† |
-| GET | `/api/v1/search/reader-content` | `query` | `book_id` `item_id` `offset` `count` | 阅读器内搜索（上游 `search/reader_content/v:version/`，官方另有 POST 注解，本地只暴露 GET）† |
-| GET | `/api/v1/search/after-read` | `query`/`book_id` 至少一个 | `offset` `count` | 读后搜索面（上游 `search/after_read/v:version/`）† |
-| GET | `/api/v1/search/hot-tag` | — | `tab_type` `count` | 热门标签（上游 `search/hot-tag/v:version/`）† |
-| GET | `/api/v1/search/topic-suggest` | `query` | `offset` `count` | 话题联想（上游 `search/topic/suggest/v:version/`）† |
-| POST | `/api/v1/search/vision` | `image_url` | `query` | 以图搜索（上游 `search/vision/v:version/`）；`image_url` 须 http(s)、无 userinfo、≤2048 字符† |
-| GET | `/api/v1/search/baike-landing` | `query` | — | 百科落地（上游 `search/baike_landing/v:version/`）† |
-| GET | `/api/v1/search/user-info` | `user_id` | — | 搜索用户面（上游 `search/user-info/v:version/`）；`user_id` 纯数字 ≤19 位† |
-| GET | `/api/v1/search/ai/common` | — | `query` `scene` `tab_type` | AI 搜索公共面（上游 `ai_search_stream/common/v:version/`，方法推断为 GET）† |
+| GET | `/api/v1/search/full-content` | `query` | `offset` `search_id` | 全文搜索（上游 `GET search/full_content/v:version/`，`query`→`q`）。**2026-12-26 实测上游 404**（b/c 两 host、`/v` 与 `/v:version/` 均 404），疑上游已下线，保留路由如实透传错误† |
+| GET | `/api/v1/search/reader-content` | `query` | `book_id` `item_id` `offset` `count` | 阅读器内搜索（上游 `search/reader_content/v:version/`，`offset`→`nextOffset`；2026-12-26 实测 code=0）† |
+| GET | `/api/v1/search/after-read` | `book_id` `group_id` | `query` `server_channel`(38) | 读后搜索入口（上游 `search/after_read/v:version/`，`query`→`last_word`）。2026-12-26 实测 `book_id`+`group_id`（章节 id）+`server_channel=38` 为 code=0 必填组合，缺任一 `100103`† |
+| GET | `/api/v1/search/hot-tag` | — | `tab_type` `count` `scene` | 热门标签（上游 `search/hot-tag/v:version/`，`tab_type`→`bookstore_tab`、`count`→`limit`；2026-12-26 实测 code=0）† |
+| GET | `/api/v1/search/topic-suggest` | `query` | `book_id` | 话题联想（上游 `search/topic/suggest/v:version/`，`query`→`q`；2026-12-26 实测 code=0）† |
+| POST | `/api/v1/search/vision` | `tos_id` | `query` `offset` | 以图搜索（上游 `search/vision/v:version/`，`query`→`tag_name`；官方模型以 `tos_id` 为键，无合法 tos id 未实测）† |
+| GET | `/api/v1/search/baike-landing` | `query`/`doc_id` 至少一个 | — | 百科落地（上游 `search/baike_landing/v:version/`，`query`→`baike_title`、`doc_id`→`baike_docId`）。2026-12-26 实测标题、标题+真实 doc_id 均 `101116 SERVICE_ERROR`，上游疑似不可用† |
+| GET | `/api/v1/search/user-info` | `query` | `count` `offset` `passback` `search_id` | 搜索用户面（上游 `search/user-info/v:version/`；2026-12-26 实测 code=0）† |
+| GET | `/api/v1/search/ai/common` | — | `query` `scene` `tab_type` | AI 搜索公共面（上游 `GET @Streaming ai_search_stream/common/v:version/`，多行 JSON 流整包聚合；2026-12-26 实测 code=0、3 事件）† |
 | POST | `/api/v1/search/ai/conversation-info` | `conversation_id` | — | AI 会话信息（上游 `ai_search_stream/conversation_info/v:version/`）† |
-| POST | `/api/v1/search/ai/latest-messages` | `conversation_id` | `count` | AI 会话最新消息（上游 `ai_search_stream/get_latest_messages/v:version/`）† |
-| POST | `/api/v1/search/ai/load-more-messages` | `conversation_id` | `cursor` `count` | AI 会话历史消息翻页（上游 `ai_search_stream/load_more_messages/v:version/`）† |
-| POST | `/api/v1/search/ai/post-chat-event` | `text`/`query` 至少一个 | `conversation_id` `session_id` | AI 对话发送（上游 `ai_search_stream/post_chat_event/v:version/`，流式聚合，见下）† |
-| POST | `/api/v1/search/ai/im-chat-event` | `conversation_id` | `text` `event_type` | AI IM 对话事件（上游 `ai_search_stream/im_chat_event/v:version/`，方法推断为 POST，流式聚合）† |
+| POST | `/api/v1/search/ai/latest-messages` | `conversation_id` | `count` `scene` | AI 会话最新消息（上游 `ai_search_stream/get_latest_messages/v:version/`，`count`→`limit`；无合法会话 id 未实测）† |
+| POST | `/api/v1/search/ai/load-more-messages` | `conversation_id` | `cursor` `count` `scene` | AI 会话历史消息翻页（上游 `ai_search_stream/load_more_messages/v:version/`，`cursor`→`last_sync_msg_index`、`count`→`limit`；未实测）† |
+| POST | `/api/v1/search/ai/post-chat-event` | `text`/`query` 至少一个 | `conversation_id` `scene` `event_type` `search_id` | AI 对话发送（上游 `POST @Streaming ai_search_stream/post_chat_event/v:version/`，流式聚合）。2026-12-26 实测上游 HTTP 400（注入 Cookie、换 host、补 event/scene 均 400），必填组合未确证† |
+| POST | `/api/v1/search/ai/im-chat-event` | `conversation_id` | `text` `event_type` `scene` | AI IM 对话事件（上游 `POST @Streaming ai_search_stream/im_chat_event/v:version/`，流式聚合；无合法会话 id 未实测）† |
 | POST | `/api/v1/search/ai/clear-messages` | `conversation_id` | — | 清空 AI 会话消息（上游 `ai_search_stream/clear_messages/v:version/`）† |
-| POST | `/api/v1/search/ai/delete-message-range` | `conversation_id` `start_message_id` `end_message_id` | — | 删除 AI 消息区间（上游 `ai_search_stream/delete_chat_message_range/v:version/`）† |
-| POST | `/api/v1/search/ai/update-feedback` | `message_id` `feedback` | `conversation_id` | AI 消息反馈（上游 `ai_search_stream/update_chat_message_feedback/v:version/`）；`feedback` 本地限定 0..2† |
-| POST | `/api/v1/search/ai/answer-card` | `query` | `book_id` `item_id` `scene` | AI 答案卡（上游 `ai_answer_card_stream/v:version/`，方法推断为 POST，流式聚合）† |
+| POST | `/api/v1/search/ai/delete-message-range` | `start_message_id`/`end_message_id` 至少一个 | `conversation_id` | 删除 AI 消息区间（上游 `ai_search_stream/delete_chat_message_range/v:version/`，起止 id 合并为 `msg_id_list`；未实测，不可逆）† |
+| POST | `/api/v1/search/ai/update-feedback` | `message_id` `feedback` | `conversation_id` | AI 消息反馈（上游 `ai_search_stream/update_chat_message_feedback/v:version/`，`message_id`→`msg_id`、`feedback`→`feedback_type` 本地限定 0..2；未实测）† |
+| POST | `/api/v1/search/ai/answer-card` | `query` | `scene` `search_id` | AI 答案卡（上游 `POST @Streaming ai_answer_card_stream/v:version/`，`scene`→`ai_answer_card_scene`，流式聚合）。2026-12-26 实测上游 HTTP 400，必填组合未确证† |
 | GET | `/api/v1/search/ai-dict/guess-query` | `query` | `book_id` `item_id` | AI 词典猜词（上游 `ai_dict/guess_your_query/v:version/`）† |
-| POST | `/api/v1/search/ai-dict/content-feedback` | `feedback`，且 `query`/`book_id` 至少一个 | `item_id` | AI 词典内容反馈（上游 `ai_dict/content_feedback/v:version/`）；`feedback` 本地限定 0..2† |
+| POST | `/api/v1/search/ai-dict/content-feedback` | `feedback` | `req_id` | AI 词典内容反馈（上游 `ai_dict/content_feedback/v:version/`，官方模型仅 `feedback`/`req_id`；`feedback` 本地限定 0..2，2026-12-26 实测 code=0）† |
 | GET | `/api/v1/category` | — | `category_tab`(1) | 分类首页（1 男频 / 2 女频） |
 | GET | `/api/v1/category/list` | — | `category_id` `gender` `category_tab` `offset`(0) `count`(20) | P2 分类列表（`category/list/v`） |
 | GET | `/api/v1/category/newbooklist` | — | 同上 | P2 分类新书单（`category/newbooklist/v`） |
-| GET | `/api/v1/category/newlist` | — | 同上 | P2 分类新列表（`category/newlist/v`） |
+| GET | `/api/v1/category/newlist` | — | `gender` | P2 分类新列表（`category/newlist/v`，`gender`→`category_gender`、`genre_type=0`）。2026-12-26 实测 `101101 REQ_ID_GET_ERROR`（版本/host 变体均同），上游疑似不可用 |
 | GET | `/api/v1/category/daily-ranklist` | — | 同上 | P2 分类日榜（`category_daily_ranklist/v`） |
 | GET | `/api/v1/category/landing` | `category_id` | `gender` `category_tab` `offset` `count` | P2 新分类落地页（`new_category/landing/v`） |
-| GET | `/api/v1/category/cell` | `category_id` | `gender` `category_tab` `offset` `count` | P2 新分类 cell（`new_category/cell/v`） |
+| GET | `/api/v1/category/cell` | `category_id` | `gender` `category_tab` | P2 新分类 cell（`new_category/cell/v`，`category_id`→`rank_category_id`、`category_tab`→`new_category_tab`）。2026-12-26 实测真实分类 id 仍 `100103 PARAM_INVALID`，必填组合未确证 |
 | GET | `/api/v1/category/video-info` | — | `category_id` `gender` `category_tab` `offset` `count` | P2 分类短剧信息（`new_category/video/info/v`） |
 | GET | `/api/v1/category/booklist` | — | `category_id` `gender` `category_tab` `offset` `count` | P2 分类书单（`category/booklist/v`） |
-| GET | `/api/v1/rank/random` | — | `category_id` `gender` `category_tab` `algo_type` `genre_tab` `offset` `count` | P2 榜单随机（`ranklist/random/v`）；`random`/`sequence` 为保留段，不作 `rank_id` |
-| GET | `/api/v1/rank/sequence` | — | 同上 | P2 榜单顺序（`ranklist/sequence/v`） |
+| GET | `/api/v1/rank/random` | — | — | P2 榜单随机（`ranklist/random/v`，官方请求模型为空）；`random`/`sequence` 为保留段，不作 `rank_id`。2026-12-26 实测 `100103` |
+| GET | `/api/v1/rank/sequence` | — | — | P2 榜单顺序（`ranklist/sequence/v`，模型为空）。2026-12-26 实测 `100103` |
 | GET | `/api/v1/booklists/{booklist_id}` | — | `offset`(0) `count`(20) | P2 书单详情（`ugc/booklist/get/v`） |
 
-> P2 分类/榜单/书单/书籍辅助（下表标「P2」的行）：上游路径来自官方
-> 7.4.7.32 APK dex 字符串静态抽取（只取接口事实，未运行、未抄代码）；
-> 参数名按既有同类 handler 类推，**未真实探测验证**，响应原样透传。
+> P2 分类/榜单/书单/书籍辅助（下表标「P2」的行）：上游路径与请求模型
+> 来自官方 7.4.7.32 APK dex 注解/模型静态抽取（只取接口事实，未运行、
+> 未抄代码）；2026-12-26 已真实探测复核：list/daily-ranklist/landing/
+> video-info/name 等 code=0，newlist/cell/rank-random/rank-sequence/
+> good-comments 仍为上游业务错误（见各行），响应原样透传。
 > 参数本地有界校验（id 纯数字 ≤19 位、`offset` 0–10000、`count` 1–100、
 > `gender` 0–2、`category_tab` 1–2、`algo_type` 0–1000、`genre_tab` 0–16），
 > 超界本地 `400` 不打上游。书单三条写面在账号节，默认关闭。
@@ -132,11 +134,14 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 
 分页用 `offset` + `passback` 双游标：`passback` 缺省时回落 `offset`。
 
-† P2 搜索增强/AI 搜索 20 条（2026-12-26 新增，文档路径 80→100）：上游路径与
-方法来自 fanqie.apk 7.4.7.32 静态注解字符串（`common`/`im_chat_event`/
-`ai_answer_card_stream` 三条无方法注解，本地方法为推断）；**参数名为本地契约
-同名转发（本地参数一律走 query；转发上游时 GET 走 query、POST 走 JSON
-body），未经真实上游探测验证**，白名单外
+† P2 搜索增强/AI 搜索 20 条（2026-12-26 新增，文档路径 80→100）：上游路径、
+方法与请求模型字段来自 fanqie.apk 7.4.7.32 dex 注解/模型静态抽取；
+2026-12-26 真实探测：reader-content/after-read/hot-tag/topic-suggest/
+user-info/ai-common/guess-query/content-feedback code=0，
+full-content 上游 404、baike `101116`、answer-card/post-chat-event
+上游 HTTP 400（见各行），会话类无合法 id 未测。本地 POST 参数可走
+JSON body 或 query（body 优先）；转发上游 GET 走 query、POST 走 JSON
+body。白名单外
 参数不转发，数值/长度本地有界（`query` ≤200 字符、`text` ≤2000、`count` 1..100、
 `offset` 0..100000、id 纯数字 ≤19 位、会话/消息 id `[A-Za-z0-9_-]{1,128}`），
 超界 400 且不打上游。不注入 Cookie，需要登录态的 AI 会话面可能被上游拒绝，
@@ -147,7 +152,7 @@ delete-message-range、update-feedback、answer-card、content-feedback）
 但不须 `--account=write`；其中写面上游只尝试一次不重试。流式三面为**整包聚合**而非增量透传：
 上游 JSON 信封原样返回，SSE/NDJSON 解析为
 `data.{stream_aggregated:true, format, event_count, events[]}`；首字节延迟等于
-整包完成，超上游 body 上限的流会报错。真实参数名/必填组合待批准后探测复核。
+整包完成，超上游 body 上限的流会报错。
 
 **搜索结果的真实容器是 `search_tabs[]`**（每个 tab 有 `tab_type` / `title` / `data[]` /
 `passback` / `next_offset`）。上游现在不再返回顶层的 `data.books`：`data` 常为空对象，
@@ -172,9 +177,9 @@ delete-message-range、update-feedback、answer-card、content-feedback）
 | GET | `/api/v1/books/{book_id}/update-info` | — | — | P2 书籍更新查询（`book_update/query/v`） |
 | GET | `/api/v1/books/{book_id}/extra` | — | — | P2 书籍附加信息（`book_extra/v`） |
 | GET | `/api/v1/books/{book_id}/last-page` | — | — | P2 末页详情（`last_page/detail/`） |
-| GET | `/api/v1/books/{book_id}/good-comments` | — | `offset`(0) `count`(20) | P2 好评（`good_comment/book/`） |
+| GET | `/api/v1/books/{book_id}/good-comments` | — | `offset`(0) `count`(20) `session_id` | P2 好评（`good_comment/book/`，官方模型仅 offset/limit/session_id、不带 book_id）。2026-12-26 实测 `101116 SERVICE_ERROR`（含首页 session） |
 | GET | `/api/v1/books/{book_id}/widget` | — | — | P2 书籍小部件（`widgets/book/`） |
-| GET | `/api/v1/books/{book_id}/name` | — | — | P2 书名（`bookname/v`） |
+| GET | `/api/v1/books/{book_id}/name` | — | — | P2 书名（上游 `POST bookname/v`，body `book_info_list[{bookid}]`；2026-12-26 实测 code=0） |
 | GET | `/api/v1/books/{book_id}/tones` | — | — | 音色列表 |
 | GET | `/api/v1/books/{book_id}/video-match` | — | — | 阅读器「小说改编短剧」入口：本作是否已有短剧。需要设备签名，走 `reader/video/timepoint` |
 | GET | `/api/v1/books/{book_id}/share` | — | `mode`(both) | 分享信息。`mode=share`/`both` 返回分享信息，`mode=excerpt` 返回摘录列表，其余值返回 `{excerpts:null, share_info:null}` 不打上游 |
@@ -241,26 +246,28 @@ https 时下发；备用链仅 https、无 userinfo、无非默认端口、无 f
 
 ## 互动小说与短剧增强
 
-上游路径来自 7.4.7.32 APK 静态字符串审计（2026-12-26，P2 #19/#20）；
-参数名为有界推断、**未真实验证**（仅 mock 契约测试，未用账号 Cookie 探测），
-响应原样透传上游信封。所有参数本地白名单校验（id 纯数字、`offset` 0–10000、
+上游路径与请求模型来自 7.4.7.32 APK dex 注解/模型审计（2026-12-26，
+P2 #19/#20）；2026-12-26 真实探测：interact-novels 列表/conf/multi-info、
+continue-watch-ab、recommend-book、related-video code=0；普通（非互动）
+剧集的 interactive/point/backpack/ad-strategy 为 `101116`/`100103`，
+无合法互动剧集 id，互动剧成功路径未验证。响应原样透传上游信封。所有参数本地白名单校验（id 纯数字、`offset` 0–10000、
 `count` 1–50、`book_ids` 去重后 ≤20 个），超界本地 `400` 不打上游。
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
 | GET | `/api/v1/interact-novels` | — | `offset`(0) `count`(20) | 互动小说列表（上游 `interact_novel/list/v`） |
-| GET | `/api/v1/interact-novels/conf` | — | `book_id` | 互动小说配置（上游 `interact_novel/conf/v`） |
+| GET | `/api/v1/interact-novels/conf` | `book_id` | `source`(1) | 互动小说配置（上游 `interact_novel/conf/v`，`source` 1 阅读器/2 退出/3 结尾；2026-12-26 实测 code=0） |
 | GET | `/api/v1/interact-novels/multi-info` | `book_ids` | — | 互动小说批量信息（上游 `interact_novel/multi_info/v`），逗号分隔、去重保序 |
-| GET | `/api/v1/series/{series_id}/interactive` | — | `item_id` | 互动剧集信息（上游 `interactive/series/v`，id 同时以 `series_id`/`book_id` 下发） |
-| GET | `/api/v1/series/{series_id}/interactive/point` | — | `item_id` | 互动节点（上游 `interactive/series/point/v`） |
-| GET | `/api/v1/series/{series_id}/interactive/backpack` | — | `item_id` | 背包面板（上游 `interactive/series/backpack_panel/v`） |
-| GET | `/api/v1/series/{series_id}/interactive/ad-strategy` | — | `item_id` | 广告策略（上游 `interactive/series/ad_strategy/v`） |
-| POST | `/api/v1/series/{series_id}/interactive/action` | — | `action_type`(0) `point_id` `item_id` | 互动动作（登录绑定写：须 `--account=write` + 已保存 Cookie，`action_type` 0–100，上游只尝试一次不自动重试；上游 `interactive/series/action/v`） |
-| POST | `/api/v1/series/{series_id}/interactive/progress/reset` | — | `item_id` | 重置互动进度（登录绑定写，同上；上游 `interactive/series/progress/reset/v`） |
-| GET | `/api/v1/videos/continue-watch-ab` | — | `series_id` | 续看 AB 配置（上游 `video_tab/continue_watch_ab/v`；保留段，不落取流） |
-| GET | `/api/v1/videos/{video_id}/recommend-book` | — | `series_id` | 短剧关联推荐书（上游 `video_tab/video_recommend_book/v`） |
-| GET | `/api/v1/books/{book_id}/related-video` | — | `item_id` `offset`(0) `count`(20) | 阅读器相关短剧（上游 `reader/related_video/v`） |
-| GET | `/api/v1/videos/{video_id}/feedback-info` | — | `series_id` | 短剧反馈入口信息（上游 `feedback/video_info/v`） |
+| GET | `/api/v1/series/{series_id}/interactive` | — | `preview_version` | 互动剧集信息（上游 `interactive/series/v`） |
+| GET | `/api/v1/series/{series_id}/interactive/point` | — | `point_id` | 互动节点（上游 `POST interactive/series/point/v` JSON 数值 id） |
+| GET | `/api/v1/series/{series_id}/interactive/backpack` | — | — | 背包面板（上游 `POST interactive/series/backpack_panel/v`） |
+| GET | `/api/v1/series/{series_id}/interactive/ad-strategy` | — | — | 广告策略（上游 `interactive/series/ad_strategy/v`） |
+| POST | `/api/v1/series/{series_id}/interactive/action` | — | `action_type`(0) `point_id` `choose_id` | 互动动作（登录绑定写：须 `--account=write` + 已保存 Cookie，`action_type`→`interactive_type` 0–100，上游 `POST interactive/series/action/v` JSON，只尝试一次） |
+| POST | `/api/v1/series/{series_id}/interactive/progress/reset` | — | — | 重置互动进度（登录绑定写，同上；上游 `POST interactive/series/progress/reset/v`） |
+| GET | `/api/v1/videos/continue-watch-ab` | — | `last_tab_type`(0) | 续看 AB 配置（上游 `video_tab/continue_watch_ab/v`；保留段，不落取流；2026-12-26 实测 code=0） |
+| GET | `/api/v1/videos/{video_id}/recommend-book` | — | — | 短剧关联推荐书（上游 `video_tab/video_recommend_book/v`，路径 id→`video_series_id`；2026-12-26 实测 code=0） |
+| GET | `/api/v1/books/{book_id}/related-video` | — | `video_version_id` | 阅读器相关短剧（上游 `reader/related_video/v`） |
+| GET | `/api/v1/videos/{video_id}/feedback-info` | — | `video_tos_key` | 短剧反馈入口信息（上游 `feedback/video_info/v`，带 `aid=1967`）。2026-12-26 实测 `101116` |
 
 互动写两条与剧评/弹幕同为**登录绑定写路由**：须 `--account=write` 显式开启并在
 管理页保存 Cookie（服务端自动注入，调用方不传 Cookie），即使开了
@@ -287,18 +294,18 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 |---|---|---|---|---|
 | GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。优先经 novel DH 路取 picInfos+encrypt_key 解密落地，返回 `images: ["/src/img_<sha256>.<ext>", ...]`；解密路失败才回退 materials 明文远程 URL（2026-12-20 实测主路正文已变 materials 形状、novel 路 picInfos 解密验证通过） |
 | GET | `/api/v1/manga/videos/{pseries_id}` | — | — | 漫剧的剧集目录。返回形状与 `/books/{id}/directory` 相同（`data.item_data_list[]`）；分页参数 `offset`/`count`/`total`/`pseries_type` 上游已不再读取 |
-| GET | `/api/v1/manga/books/{book_id}/detail` | — | — | 漫画详情，转发官方 `comic_tab/comic_detail/`（P2 #16 新增，**未真实探测验证**，见下） |
-| GET | `/api/v1/manga/conf` | — | `book_id` | 漫画阅读配置，转发官方 `reader/comic/conf/`（未验证） |
-| GET | `/api/v1/manga/multi-full-image` | `item_ids` | `book_id` | 漫画多图正文，转发官方 `reader/multi_full_image/`，响应原样透传不解密落地（未验证）；`item_ids` 逗号分隔、去重保序、≤20 个 |
-| GET | `/api/v1/manga/recommend` | `book_id` | `offset`(0) `count`(20) | 相关漫画推荐，转发官方 `reader/book/recommend_comic/`（未验证）；`offset` 0–10000、`count` 1–50 |
+| GET | `/api/v1/manga/books/{book_id}/detail` | — | `lite` | 漫画详情，转发官方 `GET bookapi/comic_tab/comic_detail/v`（2026-12-26 实测 code=0） |
+| GET | `/api/v1/manga/conf` | `book_id` | — | 漫画阅读配置，转发官方 `GET reader/comic/conf/v`（2026-12-26 实测 code=0、data 为空对象） |
+| GET | `/api/v1/manga/multi-full-image` | `book_id` `item_ids` | — | 漫画多图正文，转发官方 `GET reader/multi_full_image/v`（`item_ids`→`item_id_list`），响应原样透传不解密落地（2026-12-26 实测 code=0，样本图片列表为空）；`item_ids` 逗号分隔、去重保序、≤20 个 |
+| GET | `/api/v1/manga/recommend` | `book_id` | `source`(0) `novel_book_id` `audio_book_id` | 相关漫画推荐，转发官方 `GET reader/book/recommend_comic/v`（`source` 0–4；2026-12-26 实测 code=0） |
 
 `show_html=1` 时返回 `{content: "<img ...>"}`，不与 `images` 同时返回。
 
-漫画增强四面（P2 #16，2026-12-26）上游路径来自 fanqie.apk 7.4.7.32
-静态逆向报告，参数名按既有漫画/听书面同名约定推断、**未真实探测
-验证**：上游是否读取这些参数、响应形状如何均待实测，客户端按信封
-`code` 判断。本地有界校验：id 纯数字 ≤19 位、批量 ≤20 个、分页有界，
-超界 400 不打上游；调用方参数白名单转发，不注入 Cookie。
+漫画增强四面（P2 #16，2026-12-26）上游路径与请求模型来自
+fanqie.apk 7.4.7.32 dex 注解/模型，2026-12-26 真实探测均 code=0
+（conf 的 data 为空对象、multi-full-image 样本图片列表为空）。
+本地有界校验：id 纯数字 ≤19 位、批量 ≤20 个，超界 400 不打上游；
+调用方参数白名单转发，不注入 Cookie。
 
 ## 听书
 
@@ -308,18 +315,20 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 | GET | `/api/v1/audio/books/{book_id}/chapters/{chapter_id}` | — | — | 章节播放信息 |
 | GET | `/api/v1/audio/play` | `item_ids` `book_id` | `tone_id`(0) | 播放源。`tone_id` 是音色 id，取 `/books/{book_id}/tones` 列表；缺省 0 为默认音色。timeline/wkcontent 的 `tone_id` 缺省 99 与此处不同，勿混用 |
 | GET | `/api/v1/audio/wkcontent/{item_ids}` | — | `genre` `tone_id` | 文稿 |
-| GET | `/api/v1/audio/batch-play` | `book_id` `item_ids` | `tone_id`(0) | 批量听书播放，转发官方 `bookapi/audio/batch_play/`（P2 #17 新增，**未真实探测验证**，见下）；`item_ids` ≤20 个去重保序；已知 video_model 嵌套形状补 `key_hex` |
-| GET | `/api/v1/audio/playurl` | `book_id` `item_id` | `tone_id`(0) | 听书播放地址，转发官方 `bookapi/audio/playurl/`（未验证）；同上补 `key_hex` |
-| GET | `/api/v1/audio/ttsinfo` | `book_id` | `item_id` `tone_id` | TTS 信息，转发官方 `reader/ttsinfo/`（未验证） |
-| GET | `/api/v1/audio/streamtts/item` | `item_id` | `book_id` `tone_id`(0) | 流式 TTS 单条，转发官方 `media/streamtts/item/`（未验证）；同上补 `key_hex` |
-| GET | `/api/v1/audio/streamtts/template` | — | `tone_id` | 流式 TTS 模板，转发官方 `media/streamtts/template/`（未验证） |
+| GET | `/api/v1/audio/batch-play` | `book_id` `item_ids` | `tone_id`(0) | 批量听书播放，转发官方 `POST bookapi/audio/batch_play/`（JSON `book_play_requests[]` 数值 id；2026-12-26 实测 code=0）；`item_ids` ≤20 个去重保序；已知 video_model 嵌套形状补 `key_hex` |
+| GET | `/api/v1/audio/playurl` | `book_id` `item_id` | `tone_id`(0) | 听书播放地址，转发官方 `POST bookapi/audio/playurl/`。2026-12-26 实测 `101139 NO_THIS_TONE`（同条目 batch-play code=0），单条面音色语义未确证，优先用 batch-play；同上补 `key_hex` |
+| GET | `/api/v1/audio/ttsinfo` | `item_id` | `tone_id`(0) | TTS 信息，转发官方 `GET reader/ttsinfo/v`（2026-12-26 实测 code=0） |
+| GET | `/api/v1/audio/streamtts/item` | `book_id` `item_id` | `tone_id`(0) | 流式 TTS 单条，转发官方 `POST media/streamtts/item/`。2026-12-26 实测真实 tone 返回 code `102034` 带 stream/off 音频信息，tone=0 上游空 body；同上补 `key_hex` |
+| GET | `/api/v1/audio/streamtts/template` | — | `tone_id`(0) `sentence_template`(1) | 流式 TTS 模板，转发官方 `POST media/streamtts/template/`（2026-12-26 实测 code=0） |
 | GET | `/api/v1/reader/font` | — | `font_id` | 阅读器字体，转发官方 `reader/font/get/`（未验证；不带 `font_id` 的上游语义待实测） |
-| GET | `/api/v1/reader/font/types` | — | — | 阅读器字体类型，转发官方 `reader/font/get_font_types/`（未验证） |
+| GET | `/api/v1/reader/font/types` | — | — | 阅读器字体类型，转发官方 `GET reader/font/get_font_types/v`（2026-12-26 实测 code=0，47 种） |
 
 听书/TTS 增强七面（P2 #17，2026-12-26）与漫画增强同源同口径：
-路径来自 APK 静态逆向、参数推断、**未真实探测验证**，响应透传信封
-（batch-play/playurl/streamtts/item 额外对已知 video_model 嵌套形状
-补 `key_hex`，形状不符不改）。本地有界校验与白名单同漫画增强。
+路径与请求模型来自 APK dex 注解/模型，2026-12-26 真实探测
+batch-play/ttsinfo/streamtts-template/font-types code=0，playurl 与
+streamtts/item 见各行标注。响应透传信封（batch-play/playurl/
+streamtts/item 额外对已知 video_model 嵌套形状补 `key_hex`，形状
+不符不改）。本地有界校验与白名单同漫画增强。
 
 ## 作者与榜单
 
@@ -339,14 +348,14 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 
 ## 阅读器工具
 
-只读三面走设备签名、不带账号 Cookie；上游路径/方法来自 fanqie.apk 7.4.7.32
-静态字符串，参数名为本地有界契约映射，**未真实探测验证**（mock 契约测试钉住
-形状）。写四面（correction/typo/unlock/read-end）在账号节，默认关闭。
+只读三面走设备签名、不带账号 Cookie；上游路径/方法/请求模型来自
+fanqie.apk 7.4.7.32 dex 注解/模型，2026-12-26 真实探测三面均 code=0。
+写四面（correction/typo/unlock/read-end）在账号节，默认关闭。
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
 | GET | `/api/v1/reader/dictionary` | `word` | `book_id` `item_id` | 词典查询，转发官方 `GET /reading/reader/annotation/query_dictionary/v:version/`。`word` 去空白后 1–64 字、无控制字符；可选 id 须纯数字正数，超界本地 400 不打上游 |
-| GET | `/api/v1/reader/bookcard` | `book_id` | `item_id` `word` | 书卡，转发官方 `POST /reading/reader/annotation/get_bookcard/v:version/`（JSON body 只带给了的字段）。id/word 校验同上 |
+| GET | `/api/v1/reader/bookcard` | `book_id` `word` | `item_id` | 书卡，转发官方 `POST /reading/reader/annotation/get_bookcard/v:version/`（JSON 数值 id、`word`→`reference_book_name` 必填，缺失上游 `101003`；2026-12-26 实测 code=0）。id/word 校验同上 |
 | GET | `/api/v1/reader/highlight` | `book_id` | `item_id` | 章节高亮，转发官方 `GET /reading/reader/book/highlight/v:version/`。id 校验同上 |
 
 ## 书旗
@@ -382,14 +391,14 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 | POST | `/api/v1/account/fanqie/comments/reply` | `cookie` `book_id` `item_id` `para_index` `para_content` `text` `reply_to_comment_id` `reply_to_user_id` | **默认关闭、会改账号状态**：段评回复，枚举服务端写死 group_type=15/data_type=1/commit_source=8、无 comment_type（配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）；可选 `reply_to_reply_id`（楼中楼）；带枚举字段本地 400 |
 | POST | `/api/v1/account/fanqie/recommend/channels` | `cookie` | **默认关闭、只读**：Cookie 个性化频道表（参数与 channel_tabs handler 一致，仅多 Cookie 头）；可选 `tab_type`；2026-12-19 实测跨条件 Jaccard 0.026 |
 | POST | `/api/v1/account/fanqie/recommend/series-feed` | `cookie` `cell_id` | **默认关闭、只读**：Cookie 个性化短剧 feed（参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 取首页/channels 的 cell）；可选 `tab_type`/`offset`；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
-| POST | `/api/v1/account/fanqie/booklist/add` | `cookie` | **默认关闭、会改账号状态**：P2 书单添加——`booklist_id`+`book_id` 加书，或 `title`（≤64 字）建单，可选 `description`（≤500 字）；转发 `bookapi/booklist/add/`，路径为 APK 静态事实、载荷字段未真实验证（仅 mock） |
-| POST | `/api/v1/account/fanqie/booklist/info/update` | `cookie` `booklist_id` | **默认关闭、会改账号状态**：P2 书单信息更新，`title`/`description` 至少其一（长度同上）；转发 `bookapi/booklist/info/update/`，未真实验证（仅 mock） |
-| POST | `/api/v1/account/fanqie/booklist/relation/update` | `cookie` `booklist_id` `book_id` `relation_type` | **默认关闭、会改账号状态**：P2 书单关系更新，`relation_type` 0–10；转发 `bookapi/booklist/relation/update/`，未真实验证（仅 mock） |
+| POST | `/api/v1/account/fanqie/booklist/add` | `cookie` | **默认关闭、会改账号状态**：P2 书单添加——`booklist_id`+`book_id` 加书，或 `title`（≤64 字）建单（`description` 官方模型无此字段，带了本地 400）；转发 `POST bookapi/booklist/add/`（模型 `group_name`/`book_list[]`/`booklist_ids[]`）。2026-12-26 实测上游 404，疑已下线 |
+| POST | `/api/v1/account/fanqie/booklist/info/update` | `cookie` `booklist_id` `title` | **默认关闭、会改账号状态**：P2 书单改名（`req_type=1`）；转发 `POST bookapi/booklist/info/update/`，无合法书单 id 未实测 |
+| POST | `/api/v1/account/fanqie/booklist/relation/update` | `cookie` `booklist_id` `book_id` `relation_type` | **默认关闭、会改账号状态**：P2 书单关系更新，`relation_type` 只允许 1 加/2 删；转发 `POST bookapi/booklist/relation/update/`，未实测 |
 | POST | `/api/v1/account/fanqie/recommend` | `cookie` | **默认关闭、只读**：Cookie 个性化首页推荐（参数与 homepage handler 一致，仅多 Cookie 头）；可选 `tab_type`/`tab_index`/`offset`（offset 仅 0 有效，session 分页未打通），超界本地拒绝；2026-12-19 多轮对照实测个性化成立（跨条件 id Jaccard 0.00–0.02） |
-| POST | `/api/v1/account/fanqie/reader/correction` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：章节纠错，转发官方 `POST /reading/reader/book/chapter/correction/v:version/`（设备签名 + Cookie）；可选 `para_index`（≤100000），`text` ≤500 字。路径/方法引 APK 静态字符串，字段名未真实验证（mock only） |
-| POST | `/api/v1/account/fanqie/reader/typo` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：错别字反馈，转发官方 `POST /reading/reader/feedback/typo/`；可选 `para_index`，校验同 correction。未真实验证（mock only） |
-| POST | `/api/v1/account/fanqie/reader/unlock` | `cookie` `book_id` `item_id` | **默认关闭、可能消耗账号权益**：内容解锁，转发官方 `POST /reading/bookapi/item/content/unlock/v:version/`；不接受 `text`/`para_index`（带了本地 400）。未真实验证（mock only），开启前请确认愿意消耗权益 |
-| POST | `/api/v1/account/fanqie/reader/read-end` | `cookie` `book_id` `item_id` | **默认关闭、会改账号状态**：读完权限上报，转发官方 `POST /reading/bookapi/permission/read_end/v:version/`；不接受 `text`/`para_index`。未真实验证（mock only） |
+| POST | `/api/v1/account/fanqie/reader/correction` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：章节纠错，转发官方 `POST /reading/reader/book/chapter/correction/v:version/`（设备签名 + Cookie）；可选 `para_index`（≤100000）、`correct_type`、`wrong_words`/`correct_words`/`context_content`，`text` ≤500 字。载荷按官方模型（数值 id + `written_report_data`）；不可逆未实测 |
+| POST | `/api/v1/account/fanqie/reader/typo` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：错别字反馈，转发官方 `POST /reading/reader/feedback/typo/`（嵌套 `feedback_data.written_report_data`）；可选 `para_index`/`wrong_words`/`correct_words`/`context_content`。2026-12-26 实测 code=0 |
+| POST | `/api/v1/account/fanqie/reader/unlock` | `cookie` `book_id` `item_id` | **默认关闭、可能消耗账号权益**：内容解锁，转发官方 `POST /reading/bookapi/item/content/unlock/v:version/`；可选 `chapter_num`；不接受 `text`/`para_index`（带了本地 400）。载荷按官方模型数值 id；可能消耗权益未实测，开启前请确认 |
+| POST | `/api/v1/account/fanqie/reader/read-end` | `cookie` `book_id` `item_id` `duration` | **默认关闭、会改账号状态**：读完权限上报，转发官方 `POST /reading/bookapi/permission/read_end/v:version/`，`duration` 秒数必填为正（0 上游 `100103`）；不接受 `text`/`para_index`。2026-12-26 实测 `101115 PERMISSION_NOT_SATISFIED`（配方已达业务层，账号权限不足） |
 
 `resource` 只能是 `history`、`shelf_list`、`shelf_info`、`progress_list`、
 `progress_batch`、`folder_list`、`folder_detail`、`topping`、`tabs`。library 还接受

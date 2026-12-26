@@ -1,7 +1,8 @@
 //! P2 #19 互动小说 + #20 短剧增强契约（独立维护新增）。
 //!
-//! 上游路径来自 7.4.7.32 APK 静态字符串审计（2026-12-26）；参数名是
-//! 有界推断、未真实验证。本测试只用 mock 上游钉住本地路由、参数
+//! 上游路径/方法/参数名来自 7.4.7.32 APK dex 注解与 Request 模型
+//! （2026-12-26 实测后按模型修正）。本测试只用 mock 上游钉住本地
+//! 路由、参数
 //! 白名单/边界与写面门控，不使用任何真实 Cookie、不打真实上游。
 
 mod common;
@@ -45,37 +46,37 @@ async fn read_routes_forward_to_audited_upstream_paths() {
             "/api/v1/interact-novels",
             "offset=40&count=10",
             "/reading/bookapi/interact_novel/list/v",
-            &["offset=40", "count=10"],
+            &["aid=1967"],
         ),
         (
             "/api/v1/interact-novels/conf",
             "book_id=123",
             "/reading/bookapi/interact_novel/conf/v",
-            &["book_id=123"],
+            &["book_id=123", "source=1"],
         ),
         (
             "/api/v1/interact-novels/multi-info",
             "book_ids=123,456,123",
             "/reading/bookapi/interact_novel/multi_info/v",
-            &["book_ids=123%2C456"],
+            &["book_id=123%2C456"],
         ),
         (
             "/api/v1/series/789/interactive",
             "",
             "/reading/bookapi/interactive/series/v",
-            &["series_id=789", "book_id=789"],
+            &["series_id=789"],
         ),
         (
             "/api/v1/series/789/interactive/point",
-            "item_id=111",
+            "point_id=111",
             "/reading/bookapi/interactive/series/point/v",
-            &["series_id=789", "item_id=111"],
+            &["\"series_id\":789", "\"point_id\":111"],
         ),
         (
             "/api/v1/series/789/interactive/backpack",
             "",
             "/reading/bookapi/interactive/series/backpack_panel/v",
-            &["series_id=789"],
+            &["\"series_id\":789"],
         ),
         (
             "/api/v1/series/789/interactive/ad-strategy",
@@ -85,27 +86,27 @@ async fn read_routes_forward_to_audited_upstream_paths() {
         ),
         (
             "/api/v1/videos/continue-watch-ab",
-            "series_id=789",
+            "last_tab_type=2",
             "/reading/bookapi/video_tab/continue_watch_ab/v",
-            &["series_id=789"],
+            &["last_tab_type=2"],
         ),
         (
             "/api/v1/videos/456/recommend-book",
-            "series_id=789",
+            "",
             "/reading/bookapi/video_tab/video_recommend_book/v",
-            &["video_id=456", "series_id=789"],
+            &["video_series_id=456"],
         ),
         (
             "/api/v1/books/123/related-video",
-            "item_id=111&count=5",
+            "video_version_id=111",
             "/reading/reader/related_video/v",
-            &["book_id=123", "item_id=111", "count=5"],
+            &["book_id=123", "video_version_id=111"],
         ),
         (
             "/api/v1/videos/456/feedback-info",
             "",
             "/reading/bookapi/feedback/video_info/v",
-            &["video_id=456"],
+            &["video_id=456", "aid=1967"],
         ),
     ];
     for (path, query, _, _) in cases {
@@ -121,12 +122,18 @@ async fn read_routes_forward_to_audited_upstream_paths() {
         .collect();
     assert_eq!(requests.len(), cases.len(), "one upstream call per route");
     for (recorded, (path, _, upstream_path, fragments)) in requests.iter().zip(cases) {
-        assert_eq!(recorded.method, "GET", "{path}");
+        let want = if path.contains("/point") || path.contains("/backpack") {
+            "POST"
+        } else {
+            "GET"
+        };
+        assert_eq!(recorded.method, want, "{path}");
         assert_eq!(&recorded.path, upstream_path, "{path}");
+        let body = String::from_utf8_lossy(&recorded.body);
         for fragment in *fragments {
             assert!(
-                recorded.query.contains(fragment),
-                "{path}: upstream query {} must contain {fragment}",
+                recorded.query.contains(fragment) || body.contains(fragment),
+                "{path}: upstream query {} body {body} must contain {fragment}",
                 recorded.query
             );
         }
@@ -152,10 +159,10 @@ async fn out_of_bounds_params_are_rejected_locally() {
         ("/api/v1/interact-novels/multi-info", ""),
         ("/api/v1/interact-novels/multi-info", "book_ids=1,x"),
         ("/api/v1/series/abc/interactive", ""),
-        ("/api/v1/series/789/interactive/point", "item_id=-1"),
+        ("/api/v1/series/789/interactive/point", "point_id=-1"),
         ("/api/v1/videos/abc/recommend-book", ""),
         ("/api/v1/books/123/related-video", "count=999"),
-        ("/api/v1/videos/continue-watch-ab", "series_id=0"),
+        ("/api/v1/videos/continue-watch-ab", "last_tab_type=-1"),
     ] {
         let resp = dispatch(&server, &req("GET", path, query, false)).await;
         assert_eq!(resp.status, 400, "GET {path}?{query}");
@@ -276,8 +283,10 @@ async fn interactive_writes_are_login_bound_and_post_only() {
         requests[0].path,
         "/reading/bookapi/interactive/series/action/v"
     );
-    assert!(requests[0].query.contains("action_type=2"));
-    assert!(requests[0].query.contains("point_id=55"));
+    let action_body: Value = serde_json::from_slice(&requests[0].body).expect("json");
+    assert_eq!(action_body["series_id"], json!(789));
+    assert_eq!(action_body["interactive_type"], json!(2));
+    assert_eq!(action_body["point_id"], json!(55));
     assert_eq!(
         requests[1].path,
         "/reading/bookapi/interactive/series/progress/reset/v"

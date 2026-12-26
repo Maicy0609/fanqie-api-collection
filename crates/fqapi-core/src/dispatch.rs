@@ -163,10 +163,76 @@ pub fn request_body_limit(path: &str) -> Option<usize> {
         || path == ACCOUNT_LIBRARY_PATH
         || crate::endpoints::account_write::Action::from_path(path).is_some()
     {
-        Some(ACCOUNT_REQUEST_BODY_LIMIT)
-    } else {
-        None
+        return Some(ACCOUNT_REQUEST_BODY_LIMIT);
     }
+    // Search/AI POST surfaces accept their parameters as a JSON body
+    // as well as query (2026-12-26 live test: a JSON body was silently
+    // ignored and the route answered "missing parameter"). Comment /
+    // interactive writes keep the query-only contract.
+    if path.starts_with("/api/v1/search/") {
+        let params = Params::parse("");
+        return match router::match_rest_path(path, &params) {
+            Some(m) if DEVICE_BOUND_POST_APIS.contains(&m.api) => Some(ACCOUNT_REQUEST_BODY_LIMIT),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Merge a JSON-object POST body into route params for search/AI
+/// POST surfaces. Scalar values only (string/number/bool); body wins
+/// over query on the same key. Anything else is a local 400 so a
+/// malformed body never turns into a half-empty upstream call.
+// Response is the crate-wide error type; boxing it here only for
+// clippy would churn every caller of the dispatch helpers.
+#[allow(clippy::result_large_err)]
+fn merge_json_body(params: &mut Params, body: &[u8]) -> Result<(), Response> {
+    if body.is_empty() {
+        return Ok(());
+    }
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| {
+        Response::json(
+            400,
+            &json!({ "success": false, "error": "请求 body 不是合法 JSON" }),
+        )
+    })?;
+    let Some(object) = value.as_object() else {
+        return Err(Response::json(
+            400,
+            &json!({ "success": false, "error": "请求 body 必须是 JSON 对象" }),
+        ));
+    };
+    if object.len() > 64 {
+        return Err(Response::json(
+            400,
+            &json!({ "success": false, "error": "请求 body 字段过多" }),
+        ));
+    }
+    for (key, value) in object {
+        if key.len() > 64 || key.starts_with('_') {
+            continue;
+        }
+        let text = match value {
+            serde_json::Value::String(v) => v.clone(),
+            serde_json::Value::Number(v) => v.to_string(),
+            serde_json::Value::Bool(v) => v.to_string(),
+            serde_json::Value::Null => continue,
+            _ => {
+                return Err(Response::json(
+                    400,
+                    &json!({ "success": false, "error": "请求 body 字段必须是标量" }),
+                ))
+            }
+        };
+        if text.len() > 8192 {
+            return Err(Response::json(
+                400,
+                &json!({ "success": false, "error": "请求 body 字段过长" }),
+            ));
+        }
+        params.set(key, text);
+    }
+    Ok(())
 }
 
 /// APIs whose handler submits an upstream POST under the device identity:
@@ -331,6 +397,15 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
             .headers
             .push(("allow".to_string(), "POST".to_string()));
         return response;
+    }
+
+    if DEVICE_BOUND_POST_APIS.contains(&m.api) && req.path.starts_with("/api/v1/search/") {
+        if let Err(response) = merge_json_body(&mut params, &req.body) {
+            return response;
+        }
+        // Body must not smuggle internal keys either (search surfaces
+        // never receive the stored cookie).
+        params.set(crate::endpoints::INTERNAL_COOKIE_KEY, "");
     }
 
     // HTML page endpoints write their own response and bypass the envelope.

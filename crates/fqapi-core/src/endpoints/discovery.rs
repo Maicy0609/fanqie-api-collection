@@ -1,22 +1,27 @@
 //! Category / ranklist / booklist / book-auxiliary read endpoints
 //! (independent maintenance, P2 #13-#15).
 //!
-//! Upstream paths are facts from static string extraction of the official
-//! 7.4.7.32 APK (`com.dragon.read`, dex strings only; no code copied, the
-//! app was not run). Only path existence is evidenced that way: request
-//! parameter names below follow the analogous existing handlers
-//! (category front / rank / related) and are NOT live-verified. Every
-//! caller parameter is bounded locally before anything is forwarded;
-//! out-of-range values get a local 400 and no upstream call. Responses
-//! pass through unchanged. Booklist writes live in `account_write`
-//! (default off, `--account=write`).
+//! Upstream paths are facts from static extraction of the official
+//! 7.4.7.32 APK (`com.dragon.read`, dex annotations/models only; no
+//! code copied, the app was not run). The 2026-12-26 live test split
+//! this group: list/daily-ranklist/landing/video-info and books
+//! rank/widget/extra answered code=0 with the inferred bag, while
+//! newlist/cell/rank/good-comments/name failed on parameter names or
+//! method. Those five now follow the dex Request models
+//! (GetCategoryNewListRequest, GetCategoryCellDataRequest,
+//! GetGoodCommentBookRequest, ReportBookInfoRequest; the ranklist
+//! requests are empty models, so only the common bag is sent).
+//! Every caller parameter is bounded locally before anything is
+//! forwarded; out-of-range values get a local 400 and no upstream
+//! call. Responses pass through unchanged. Booklist writes live in
+//! `account_write` (default off, `--account=write`).
 
 use futures::future::BoxFuture;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::endpoints::base::{
-    dragon_read_headers, reading724_params, Upstream, UpstreamMode, UpstreamRequestSpec,
-    HOST_FQNOVEL,
+    dragon_read_headers, dragon_read_json_headers, reading724_params, Upstream, UpstreamMode,
+    UpstreamRequestSpec, HOST_FQNOVEL,
 };
 use crate::endpoints::{Ctx, Params, Server};
 use crate::error::{ApiError, ApiResult};
@@ -155,6 +160,33 @@ async fn run(ctx: &Ctx, params: &Params, spec: Spec) -> ApiResult<Value> {
         .await
 }
 
+/// GET with an explicit business-parameter set (Request-model fields),
+/// for the surfaces whose model names differ from the generic bag.
+async fn get_model(ctx: &Ctx, path: &str, business: Vec<(&str, String)>) -> ApiResult<Value> {
+    let mut query = reading724_params();
+    for (key, value) in business {
+        set_param(&mut query, key, &value);
+    }
+    Upstream::new(ctx.up.clone())
+        .json(&UpstreamRequestSpec {
+            mode: UpstreamMode::DeviceSigned,
+            host: HOST_FQNOVEL.to_string(),
+            path: path.to_string(),
+            params: query,
+            headers: dragon_read_headers(),
+            ..Default::default()
+        })
+        .await
+}
+
+fn opt_int(params: &Params, name: &str, min: i64, max: i64) -> ApiResult<Option<String>> {
+    let raw = params.get_str(name);
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    bounded_int(&raw, min, max, name).map(Some)
+}
+
 macro_rules! handler {
     ($name:ident, $spec:expr) => {
         fn $name<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
@@ -207,13 +239,20 @@ handler!(
         ..CATEGORY
     }
 );
-handler!(
-    category_newlist,
-    Spec {
-        path: "/reading/bookapi/category/newlist/v",
-        ..CATEGORY
-    }
-);
+/// GetCategoryNewListRequest: category_gender (short) + genre_type
+/// (GenreTypeEnum, NOVEL=0). The generic category bag drew
+/// 101101 REQ_ID_GET_ERROR live; only model fields are sent now.
+fn category_newlist<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let mut business = Vec::new();
+        if let Some(v) = opt_int(params, "category_gender", 0, 2)? {
+            business.push(("category_gender", v));
+        }
+        let genre = opt_int(params, "genre_type", 0, 10_000)?.unwrap_or_else(|| "0".into());
+        business.push(("genre_type", genre));
+        get_model(ctx, "/reading/bookapi/category/newlist/v", business).await
+    })
+}
 handler!(
     category_daily_ranklist,
     Spec {
@@ -221,24 +260,23 @@ handler!(
         ..CATEGORY
     }
 );
-handler!(
-    ranklist_random,
-    Spec {
-        path: "/reading/bookapi/ranklist/random/v",
-        algo_type: true,
-        genre_tab: true,
-        ..CATEGORY
-    }
-);
-handler!(
-    ranklist_sequence,
-    Spec {
-        path: "/reading/bookapi/ranklist/sequence/v",
-        algo_type: true,
-        genre_tab: true,
-        ..CATEGORY
-    }
-);
+/// ReadingBookapiRanklist{Random,Sequence}Request are empty models:
+/// the official client sends only the common bag. The inferred
+/// algo/genre/paging params drew 100103 live, so nothing extra is
+/// forwarded; caller params are still bounded if supplied.
+macro_rules! rank_handler {
+    ($name:ident, $path:literal) => {
+        fn $name<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+            Box::pin(async move {
+                let _ = opt_int(params, "algo_type", 0, 1000)?;
+                let _ = opt_int(params, "genre_tab", 0, 16)?;
+                get_model(ctx, $path, Vec::new()).await
+            })
+        }
+    };
+}
+rank_handler!(ranklist_random, "/reading/bookapi/ranklist/random/v");
+rank_handler!(ranklist_sequence, "/reading/bookapi/ranklist/sequence/v");
 handler!(
     book_rank,
     Spec {
@@ -254,14 +292,34 @@ handler!(
         ..CATEGORY
     }
 );
-handler!(
-    category_cell,
-    Spec {
-        path: "/reading/bookapi/new_category/cell/v",
-        require_category_id: true,
-        ..CATEGORY
-    }
-);
+/// GetCategoryCellDataRequest: rank_category_id + req_type
+/// (CategoryCellReqType RankList=0) + new_category_tab
+/// (NewCategoryTabType Male=1/Female=0) + client_req_type +
+/// distinct_style + query_weekly_rank_list + rank_algo_type.
+/// Local `category_id` maps to `rank_category_id` (the name the
+/// landing surface accepts is not the one cell reads; cell drew
+/// 100103 with it live).
+fn category_cell<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let category_id = params.get_str("category_id");
+        if !valid_id(&category_id) {
+            return Err(bad("缺少参数 category_id 或不是数字 id"));
+        }
+        let tab = opt_int(params, "new_category_tab", 0, 11)?.unwrap_or_else(|| "1".into());
+        let mut business = vec![
+            ("rank_category_id", category_id),
+            ("req_type", "0".to_string()),
+            ("new_category_tab", tab),
+            ("client_req_type", "3".to_string()),
+            ("distinct_style", "0".to_string()),
+            ("query_weekly_rank_list", "false".to_string()),
+        ];
+        if let Some(v) = opt_int(params, "rank_algo_type", 0, 1000)? {
+            business.push(("rank_algo_type", v));
+        }
+        get_model(ctx, "/reading/bookapi/new_category/cell/v", business).await
+    })
+}
 handler!(
     category_video_info,
     Spec {
@@ -316,13 +374,35 @@ handler!(
         ..BOOK
     }
 );
-handler!(
-    book_good_comments,
-    Spec {
-        path: "/reading/bookapi/good_comment/book/",
-        ..BOOK_PAGED
-    }
-);
+/// GetGoodCommentBookRequest has no book_id at all: limit/offset/
+/// session_id only. It is a session-bound feed; without a session_id
+/// from a homepage/recommend response upstream answered 101116
+/// live. Local book_id stays in the path for contract stability but
+/// is not forwarded (the model has no such field).
+fn book_good_comments<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let book_id = params.get_str("book_id");
+        if !valid_id(&book_id) {
+            return Err(bad("缺少参数 book_id 或不是数字 id"));
+        }
+        let offset = opt_int(params, "offset", 0, 10_000)?.unwrap_or_else(|| "0".into());
+        let count = opt_int(params, "count", 1, 100)?.unwrap_or_else(|| "20".into());
+        let mut business = vec![("offset", offset), ("limit", count)];
+        let session_id = params.get_str("session_id");
+        let session_id = session_id.trim();
+        if !session_id.is_empty() {
+            if session_id.len() > 128
+                || session_id
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(bad("session_id 参数不合法"));
+            }
+            business.push(("session_id", session_id.to_string()));
+        }
+        get_model(ctx, "/reading/bookapi/good_comment/book/", business).await
+    })
+}
 handler!(
     book_widget,
     Spec {
@@ -330,13 +410,33 @@ handler!(
         ..BOOK
     }
 );
-handler!(
-    book_name,
-    Spec {
-        path: "/reading/bookapi/bookname/v",
-        ..BOOK
-    }
-);
+/// ReportBookInfoRequest: POST bookname/v with
+/// book_info_list[] (BookInfo: bookid/bookname/poster_id strings).
+/// The GET form drew upstream 404 live; method and body now follow
+/// the dex annotation/model. Local route stays GET (read surface).
+fn book_name<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let book_id = params.get_str("book_id");
+        if !valid_id(&book_id) {
+            return Err(bad("缺少参数 book_id 或不是数字 id"));
+        }
+        let payload = json!({"book_info_list": [{"bookid": book_id}]});
+        let body = serde_json::to_vec(&payload)
+            .map_err(|e| crate::error::ApiError::Internal(format!("bookname body: {e}")))?;
+        Upstream::new(ctx.up.clone())
+            .json(&UpstreamRequestSpec {
+                mode: UpstreamMode::DeviceSigned,
+                method: Some("POST".to_string()),
+                host: HOST_FQNOVEL.to_string(),
+                path: "/reading/bookapi/bookname/v".to_string(),
+                params: reading724_params(),
+                body: Some(body),
+                headers: dragon_read_json_headers(),
+                ..Default::default()
+            })
+            .await
+    })
+}
 handler!(
     book_related_book,
     Spec {

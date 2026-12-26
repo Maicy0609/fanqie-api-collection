@@ -3,7 +3,7 @@
 > **状态：已实现、默认关闭（会改账号状态，须显式开启）。**
 > 书架增删/分组、进度同步、评论发表/段评回复、Cookie 个性化推荐
 > （首页/channels/series-feed）、书单增改与阅读器工具写四面
-> （correction/typo/unlock/read-end，未真实验证、mock only）共 16 条路由，须 `--account=write` /
+> （correction/typo/unlock/read-end，typo 2026-12-26 实测 code=0、read-end 达业务层 101115，其余未测）共 16 条路由，须 `--account=write` /
 > `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 显式开启；`--account=off`
 > 一并关闭，`--anonymous-read` 绝不放行。书架 add/delete/update 与
 > 进度同步已于 2026-12-19 经 Maicy 批准真实账号验证并恢复原样，
@@ -92,10 +92,10 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 | `POST /api/v1/account/fanqie/recommend` | App 侧 bookmall/tab/v（只读） | 参数与现有 homepage handler 完全一致（reading724 参数袋 + 首页字段），仅多 Cookie 头这一个变量；放账号域而非给公开 homepage 加可选 cookie，保持「带 cookie 的路由都在 /account/*、永远要 token、可整族关闭」的隔离原则 |
 | `POST /api/v1/account/fanqie/recommend/channels` | App 侧 bookmall/tab/v（只读） | 参数与 channel_tabs handler 一致，仅多 Cookie 头；2026-12-19 实测跨条件 Jaccard 0.026 |
 | `POST /api/v1/account/fanqie/recommend/series-feed` | App 侧 bookmall/cell/change/v（只读） | 参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 必填；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
-| `POST /api/v1/account/fanqie/reader/correction` | App 侧 reader/book/chapter/correction/v:version/ | 阅读器纠错（P2 #18）；`book_id`/`item_id`/`text` 必填、`para_index` 可选 ≤100000、text ≤500 字。路径/方法引 fanqie.apk 7.4.7.32 静态字符串，**未真实验证**（mock only） |
-| `POST /api/v1/account/fanqie/reader/typo` | App 侧 reader/feedback/typo/ | 错别字反馈，校验同 correction。未真实验证（mock only） |
-| `POST /api/v1/account/fanqie/reader/unlock` | App 侧 bookapi/item/content/unlock/v:version/ | 内容解锁，**可能消耗账号权益**；只接受 `book_id`/`item_id`。未真实验证（mock only） |
-| `POST /api/v1/account/fanqie/reader/read-end` | App 侧 bookapi/permission/read_end/v:version/ | 读完权限上报；只接受 `book_id`/`item_id`。未真实验证（mock only） |
+| `POST /api/v1/account/fanqie/reader/correction` | App 侧 reader/book/chapter/correction/v:version/ | 阅读器纠错（P2 #18）；`book_id`/`item_id`/`text` 必填，`para_index`/`correct_type`/`wrong_words`/`correct_words`/`context_content` 可选。载荷按官方模型（数值 id + `written_report_data`），不可逆未实测 |
+| `POST /api/v1/account/fanqie/reader/typo` | App 侧 reader/feedback/typo/ | 错别字反馈（嵌套 `feedback_data.written_report_data`）。2026-12-26 实测 code=0 |
+| `POST /api/v1/account/fanqie/reader/unlock` | App 侧 bookapi/item/content/unlock/v:version/ | 内容解锁，**可能消耗账号权益**；`book_id`/`item_id` 必填、`chapter_num` 可选，数值 id。未实测 |
+| `POST /api/v1/account/fanqie/reader/read-end` | App 侧 bookapi/permission/read_end/v:version/ | 读完权限上报；`book_id`/`item_id`/`duration`（秒，正数）必填。2026-12-26 实测 101115 PERMISSION_NOT_SATISFIED |
 
 **合规要求（硬约束）**：发送任何与真实 Cookie 账号关联的数据包前必须
 合规校验——参数与官方客户端正常请求一致、数值有界，绝不为了测试发
@@ -161,10 +161,11 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
 `POST /api/v1/account/fanqie/booklist/add|info/update|relation/update`
 转发 App 侧 `reading/bookapi/booklist/add/`、`info/update/`、
 `relation/update/`（签名 POST + Cookie 头 + 真实 device/iid，与段评
-发表同形）。上游路径为官方 7.4.7.32 APK dex 字符串静态事实；载荷
-字段（`booklist_id`/`book_id`/`title`/`description`/`relation_type`）
-按读侧命名类推，**未真实探测、未用真实 Cookie 验证**，仅 mock 契约
-测试。本地有界：id 纯数字、`title` ≤64 字、`description` ≤500 字、
-`relation_type` 0–10；add 须 `booklist_id`+`book_id`（加书）或
-`title`（建单），info/update 须 `title`/`description` 至少其一。
-真实写测试须另行批准并测后恢复。
+发表同形）。上游路径与载荷模型为官方 7.4.7.32 APK dex 注解/模型
+静态事实（add=`group_name`/`book_list[]`/`booklist_ids[]`、
+info/update=`list_id`/`list_name`/`req_type=1`、
+relation/update=`target_list_id`/`books[]`/`req_type` 1 加 2 删；
+`description` 模型无此字段，带了本地 400）。2026-12-26 实测 add
+上游 404（疑已下线），info/relation 无合法书单 id 未测。本地有界：
+id 纯数字、`title` ≤64 字；add 须 `booklist_id`+`book_id`（加书）
+或 `title`（建单），info/update 须 `title`。

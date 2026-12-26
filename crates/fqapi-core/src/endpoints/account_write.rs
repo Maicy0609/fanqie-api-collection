@@ -2,10 +2,12 @@
 //! recommendation. Shelf add/delete/update and progress sync were
 //! live-verified against a real account on 2026-12-19 and restored;
 //! paragraph comment add and reply were live-verified 2026-12-19/20.
-//! Reader-tool writes (correction/typo/unlock/read-end, P2 #18) follow
-//! the same gate; their upstream paths/methods come from fanqie.apk
-//! 7.4.7.32 static strings and are mock-verified only, never probed
-//! with a real account. The cookie arrives in the POST body, is
+//! Reader-tool writes (correction/typo/unlock/read-end, P2 #18) and
+//! booklist writes follow the same gate; their upstream
+//! paths/methods/body fields come from fanqie.apk 7.4.7.32 dex
+//! annotations + Request models (2026-12-26; the first cut guessed
+//! field names and drew 100103/101003/404 live). The cookie
+//! arrives in the POST body, is
 //! forwarded once, and is never logged or echoed.
 
 use serde::Deserialize;
@@ -115,6 +117,12 @@ struct AccountWriteRequest {
     title: Option<String>,
     description: Option<String>,
     relation_type: Option<i64>,
+    duration: Option<u64>,
+    wrong_words: Option<String>,
+    correct_words: Option<String>,
+    context_content: Option<String>,
+    correct_type: Option<i64>,
+    chapter_num: Option<u64>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -275,6 +283,19 @@ fn reader_text(input: &AccountWriteRequest) -> Result<&str, Response> {
 fn reader_para_index(input: &AccountWriteRequest) -> Result<Option<u64>, Response> {
     match input.para_index {
         Some(para) if para > 100_000 => Err(failure(400, "para_index 超出允许范围")),
+        other => Ok(other),
+    }
+}
+
+/// Optional bounded feedback word/context (typo/correction).
+#[allow(clippy::result_large_err)]
+fn reader_bounded_text(value: Option<&str>, max: usize) -> Result<Option<&str>, Response> {
+    let text = value.map(str::trim).filter(|t| !t.is_empty());
+    match text {
+        Some(t) if t.chars().count() > max => Err(failure(400, "反馈文本过长")),
+        Some(t) if t.chars().any(|c| c.is_control() && c != '\n') => {
+            Err(failure(400, "反馈文本含控制字符"))
+        }
         other => Ok(other),
     }
 }
@@ -522,54 +543,104 @@ fn build_call(
             ))
         }
         Action::ReaderCorrection | Action::ReaderTypo => {
-            // Reader feedback writes (P2 #18). Upstream path/method from
-            // fanqie.apk 7.4.7.32 static strings
-            // (`POST /reading/reader/book/chapter/correction/v:version/`,
-            // `POST /reading/reader/feedback/typo/`); body field names
-            // mirror the local contract and are unverified against a
-            // real account (mock only). Signed App call + Cookie, same
-            // envelope as paragraph comment add.
+            // Reader feedback writes (P2 #18), body per dex models:
+            // typo = TyposFeedbackRequest{feedback_data:{book_id,
+            // item_id, written_report_data:{wrong_words,
+            // correct_words, context_content, paragraph_index}}};
+            // correction = ChapterCorrectionRequest{book_id, item_id,
+            // correct_type, correct_info, written_report_data}.
+            // Ids are int64 in both models (strings drew 101003).
             let id = book_id()?;
             let item = numeric(input.item_id.as_deref())
                 .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
-            let mut payload = json!({
-                "book_id": id.to_string(),
-                "item_id": item.to_string(),
-                "text": reader_text(input)?,
-            });
-            if let Some(para) = reader_para_index(input)? {
-                payload["para_index"] = json!(para);
+            let wrong = reader_bounded_text(input.wrong_words.as_deref(), 200)?;
+            let correct = reader_bounded_text(input.correct_words.as_deref(), 200)?;
+            let context = reader_bounded_text(input.context_content.as_deref(), 1000)?;
+            let mut report = json!({});
+            if let Some(w) = wrong {
+                report["wrong_words"] = json!(w);
             }
-            let path = if action == Action::ReaderCorrection {
-                "/reading/reader/book/chapter/correction/v:version/"
+            if let Some(c) = correct {
+                report["correct_words"] = json!(c);
+            }
+            if let Some(c) = context {
+                report["context_content"] = json!(c);
+            }
+            if let Some(para) = reader_para_index(input)? {
+                report["paragraph_index"] = json!(para);
+            }
+            let (path, payload) = if action == Action::ReaderTypo {
+                if wrong.is_none() && correct.is_none() {
+                    // Local text is the correction the caller wants
+                    // recorded; without either word there is nothing
+                    // for upstream to file.
+                    report["correct_words"] = json!(reader_text(input)?);
+                }
+                (
+                    "/reading/reader/feedback/typo/",
+                    json!({"feedback_data": {
+                        "book_id": id,
+                        "item_id": item,
+                        "written_report_data": report,
+                    }}),
+                )
             } else {
-                "/reading/reader/feedback/typo/"
+                let correct_type = input.correct_type.unwrap_or(0);
+                if !(0..=100).contains(&correct_type) {
+                    return Err(failure(400, "correct_type 超出允许范围"));
+                }
+                (
+                    "/reading/reader/book/chapter/correction/v:version/",
+                    json!({
+                        "book_id": id,
+                        "item_id": item,
+                        "correct_type": correct_type,
+                        "correct_info": reader_text(input)?,
+                        "written_report_data": report,
+                    }),
+                )
             };
             Ok(app_signed_post(app_origin, path, cookie, &payload, device))
         }
         Action::ReaderUnlock | Action::ReaderReadEnd => {
-            // Entitlement-adjacent writes (P2 #18): unlock can spend the
-            // account's reading entitlement and read_end reports under
-            // the account, so both stay behind `--account=write` with
-            // the shared serialization/pacing. Upstream path/method
-            // from fanqie.apk 7.4.7.32 static strings
-            // (`POST /reading/bookapi/item/content/unlock/v:version/`,
-            // `POST /reading/bookapi/permission/read_end/v:version/`);
-            // body field names unverified (mock only).
+            // Entitlement-adjacent writes (P2 #18): unlock can spend
+            // the account's reading entitlement and read_end reports
+            // under the account, so both stay behind
+            // `--account=write` with the shared serialization/pacing.
+            // Bodies per dex models: AddReadEndPermissionRequest
+            // {book_id, item_id, duration} and
+            // BookItemContentUnlockRequest{book_id, item_id,
+            // chapter_num, source, unlock_mode}; ids int64 (the
+            // string form drew 100103 live for read-end).
             if input.text.is_some() || input.para_index.is_some() {
                 return Err(failure(400, "unlock/read-end 不接受 text/para_index"));
             }
             let id = book_id()?;
             let item = numeric(input.item_id.as_deref())
                 .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
-            let payload = json!({
-                "book_id": id.to_string(),
-                "item_id": item.to_string(),
-            });
-            let path = if action == Action::ReaderUnlock {
-                "/reading/bookapi/item/content/unlock/v:version/"
+            let (path, payload) = if action == Action::ReaderReadEnd {
+                let duration = input
+                    .duration
+                    .ok_or_else(|| failure(400, "duration 参数必填"))?;
+                if duration == 0 {
+                    return Err(failure(400, "duration 必须为正"));
+                }
+                if duration > 86_400 {
+                    return Err(failure(400, "duration 超出允许范围"));
+                }
+                (
+                    "/reading/bookapi/permission/read_end/v:version/",
+                    json!({"book_id": id, "item_id": item, "duration": duration}),
+                )
             } else {
-                "/reading/bookapi/permission/read_end/v:version/"
+                let mut payload = json!({"book_id": id, "item_id": item});
+                if let Some(chapter_num) = input.chapter_num {
+                    if chapter_num > 100_000 {
+                        return Err(failure(400, "chapter_num 超出允许范围"));
+                    }
+                    payload["chapter_num"] = json!(chapter_num);
+                }
+                ("/reading/bookapi/item/content/unlock/v:version/", payload)
             };
             Ok(app_signed_post(app_origin, path, cookie, &payload, device))
         }
@@ -799,12 +870,16 @@ fn build_call(
             ))
         }
         Action::BooklistAdd | Action::BooklistInfoUpdate | Action::BooklistRelationUpdate => {
-            // P2 #14 writes. Upstream paths are APK 7.4.7.32 static
-            // string facts; payload field names follow the read-side
-            // naming and are NOT live-verified (mock contract only).
-            // Bounded locally like every account write: ids numeric,
-            // text capped, enum small; nothing absurd is forwarded
-            // under the operator's account.
+            // P2 #14 writes, bodies per dex models:
+            // AddBooklistRequest{group_name, book_list: BookUnit[],
+            // booklist_ids: Long[]}; UpdateBooklistInfoRequest
+            // {list_id, list_name, req_type (UpdateMetaInfo=1/
+            // DeleteBookList=2)}; UpdateBooklistRelationRequest
+            // {target_list_id, src_list_ids, books: BookUnit[],
+            // req_type (AddBookRelation=1/DeleteBookRelation=2)}.
+            // The guessed title/booklist_id shape drew upstream 404
+            // for add live; whether the model shape reaches a live
+            // route is retested and recorded in docs/API.md.
             let booklist_id = match input.booklist_id.as_deref() {
                 Some(v) => Some(
                     numeric(Some(v)).ok_or_else(|| failure(400, "booklist_id 必须是数字 id"))?,
@@ -819,64 +894,68 @@ fn build_call(
             if title.is_some_and(|s| s.chars().count() > 64) {
                 return Err(failure(400, "title 过长"));
             }
-            let description = input
-                .description
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            if description.is_some_and(|s| s.chars().count() > 500) {
-                return Err(failure(400, "description 过长"));
+            if input.description.is_some() {
+                // No model field carries a description; refuse
+                // locally instead of silently dropping caller data.
+                return Err(failure(400, "description 上游模型无此字段，不接受"));
             }
-            let mut payload = json!({});
-            if let Some(id) = booklist_id {
-                payload["booklist_id"] = json!(id.to_string());
-            }
-            if let Some(title) = title {
-                payload["title"] = json!(title);
-            }
-            if let Some(description) = description {
-                payload["description"] = json!(description);
-            }
-            let path = match action {
+            let book_unit = || -> Result<Value, Response> {
+                Ok(
+                    json!({"book_id": book_id()?.to_string(), "book_type": 0, "modify_time": now_ms}),
+                )
+            };
+            let (path, payload) = match action {
                 Action::BooklistAdd => {
-                    // Either add a book to an existing list, or create
-                    // a list with a title; a bare call does neither.
-                    match (booklist_id, input.book_id.as_deref(), title) {
-                        (Some(_), Some(_), _) => {
-                            payload["book_id"] = json!(book_id()?.to_string());
-                        }
-                        (_, _, Some(_)) => {}
-                        _ => {
-                            return Err(failure(
-                                400,
-                                "booklist/add 需要 booklist_id+book_id（加书）或 title（建单）",
-                            ))
-                        }
+                    // Create (title -> group_name) and/or add a book
+                    // to existing lists (booklist_ids + book_list).
+                    let mut payload = json!({});
+                    if let Some(title) = title {
+                        payload["group_name"] = json!(title);
                     }
-                    "/reading/bookapi/booklist/add/"
+                    if input.book_id.is_some() {
+                        payload["book_list"] = json!([book_unit()?]);
+                    }
+                    if let Some(id) = booklist_id {
+                        payload["booklist_ids"] = json!([id]);
+                    }
+                    if title.is_none() && !(booklist_id.is_some() && input.book_id.is_some()) {
+                        return Err(failure(
+                            400,
+                            "booklist/add 需要 title（建单）或 booklist_id+book_id（加书）",
+                        ));
+                    }
+                    ("/reading/bookapi/booklist/add/", payload)
                 }
                 Action::BooklistInfoUpdate => {
-                    if booklist_id.is_none() {
+                    let Some(id) = booklist_id else {
                         return Err(failure(400, "booklist_id 必须是数字 id"));
-                    }
-                    if title.is_none() && description.is_none() {
-                        return Err(failure(400, "缺少 title 或 description"));
-                    }
-                    "/reading/bookapi/booklist/info/update/"
+                    };
+                    let Some(title) = title else {
+                        return Err(failure(400, "缺少 title"));
+                    };
+                    (
+                        "/reading/bookapi/booklist/info/update/",
+                        json!({"list_id": id, "list_name": title, "req_type": 1}),
+                    )
                 }
                 _ => {
-                    if booklist_id.is_none() {
+                    let Some(id) = booklist_id else {
                         return Err(failure(400, "booklist_id 必须是数字 id"));
-                    }
-                    payload["book_id"] = json!(book_id()?.to_string());
+                    };
                     let relation_type = input
                         .relation_type
                         .ok_or_else(|| failure(400, "缺少 relation_type"))?;
-                    if !(0..=10).contains(&relation_type) {
-                        return Err(failure(400, "relation_type 超出允许范围"));
+                    if !(1..=2).contains(&relation_type) {
+                        return Err(failure(400, "relation_type 必须是 1（加书）或 2（删书）"));
                     }
-                    payload["relation_type"] = json!(relation_type);
-                    "/reading/bookapi/booklist/relation/update/"
+                    (
+                        "/reading/bookapi/booklist/relation/update/",
+                        json!({
+                            "target_list_id": id,
+                            "books": [book_unit()?],
+                            "req_type": relation_type,
+                        }),
+                    )
                 }
             };
             Ok(app_signed_post(app_origin, path, cookie, &payload, device))

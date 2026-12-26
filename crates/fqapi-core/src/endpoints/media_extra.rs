@@ -1,29 +1,27 @@
 //! 漫画增强 + 听书/TTS 增强（P2 #16/#17，独立维护新增，local_only）。
 //!
-//! 上游路径事实来源：Maicy 本机 fanqie.apk（7.4.7.32）静态逆向对照报告
-//! （2026-12-26，只抽 dex 字符串路径、未运行、未抄代码）——
-//! `comic_tab/comic_detail/`、`reader/comic/conf/`、
-//! `reader/multi_full_image/`、`reader/book/recommend_comic/`、
-//! `bookapi/audio/batch_play|playurl/`、`reader/ttsinfo/`、
-//! `media/streamtts/item|template/`、`reader/font/get|get_font_types/`，
-//! 均在 `reading/` 前缀下。
-//!
-//! **未真实探测验证**：报告只有路径事实，没有参数配方。业务参数名按既有
-//! 漫画/听书面的同名约定推断（`book_id` / `item_id(s)` / `tone_id`），
-//! 请求袋复用 reading724 + DeviceSigned + fqnovel b 域（与
-//! `audio_book_detail` 同款）。参数是否被上游读取、响应形状如何，须真实
-//! 探测后才能确认；在此之前响应原样透传上游信封，客户端看 body 的
-//! `code`。本地只做有界校验：id 纯数字 ≤19 位、批量 id 去重保序且
-//! ≤20 个、分页参数有界，超界本地 400、绝不透传。调用方任意参数不
-//! 转发（白名单），也不注入 Cookie。
+//! 上游配方事实来源：Maicy 本机 fanqie.apk（7.4.7.32）dex 注解与
+//! Request 模型静态抽取（2026-12-26，只抽注解/字段名、未运行、未抄
+//! 代码）：`RpcOperation` 给出方法+路径（如
+//! `$GET /reading/bookapi/comic_tab/comic_detail/v:version/`、
+//! `$POST /reading/bookapi/audio/batch_play/`），模型
+//! `SerializedName` 给出参数名与类型（id 为 int64、
+//! `item_id_list` 为逗号串、`book_play_requests` 为嵌套列表）。
+//! 首版按路径字符串猜配方整组上游 404（漏 `/v` 段、POST 面误用
+//! GET、comic_detail 漏 `bookapi` 段），2026-12-26 真实账号实测
+//! 证伪后按注解重写；复测结论见 docs/API.md 本组说明。
+//! 请求袋复用 reading724 + DeviceSigned + fqnovel b 域。本地只做
+//! 有界校验：id 纯数字 ≤19 位、批量 id 去重保序且 ≤20 个，超界
+//! 本地 400、绝不透传。调用方任意参数不转发（白名单），不注入
+//! Cookie。本地路由保持 GET（读面），上游方法按注解。
 
 use futures::future::BoxFuture;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::endpoints::audio::{patch_encrypted_audio_keys, patch_playinfo_keys, set_param};
 use crate::endpoints::base::{
-    dragon_read_headers, reading724_params, Upstream, UpstreamMode, UpstreamRequestSpec,
-    HOST_FQNOVEL,
+    dragon_read_headers, dragon_read_json_headers, reading724_params, Upstream, UpstreamMode,
+    UpstreamRequestSpec, HOST_FQNOVEL,
 };
 use crate::endpoints::{Ctx, Params, Server};
 use crate::error::{ApiError, ApiResult};
@@ -87,23 +85,6 @@ fn id_list(raw: &str, param: &str, max: usize) -> ApiResult<Vec<String>> {
     Ok(ids)
 }
 
-/// 有界整数：空取默认，非整数或超界本地 400。
-fn bounded_int(raw: &str, param: &str, default: i64, min: i64, max: i64) -> ApiResult<String> {
-    let value = raw.trim();
-    if value.is_empty() {
-        return Ok(default.to_string());
-    }
-    let parsed: i64 = value
-        .parse()
-        .map_err(|_| ApiError::BadRequest(format!("{param}参数必须是{min}..={max}的整数")))?;
-    if !(min..=max).contains(&parsed) {
-        return Err(ApiError::BadRequest(format!(
-            "{param}参数必须是{min}..={max}的整数"
-        )));
-    }
-    Ok(parsed.to_string())
-}
-
 /// tone_id：数字 id 形状（含 0=默认音色），空取 `default`（`None` 表示
 /// 不下发）。与既有听书面一致，真实音色 id 取 `/books/{book_id}/tones`。
 fn tone_id(raw: &str, default: Option<&str>) -> ApiResult<Option<String>> {
@@ -113,26 +94,52 @@ fn tone_id(raw: &str, default: Option<&str>) -> ApiResult<Option<String>> {
     }
 }
 
+/// 数字 id 转 JSON 数值（模型 int64；≤19 位但可能超 i64，超界本地
+/// 400 而不是发一个上游必然 unmarshal 失败的包）。
+fn id_number(id: &str, param: &str) -> ApiResult<Value> {
+    id.parse::<i64>()
+        .map(Value::from)
+        .map_err(|_| ApiError::BadRequest(format!("{param}参数超出int64范围")))
+}
+
 /// 统一上游 GET：reading724 参数袋 + 白名单业务参数，DeviceSigned。
-/// `patch_keys` 时对两种已知 video_model 嵌套形状补 `key_hex`
-/// （形状不符即 no-op，见 audio.rs 同款处理）。
-async fn upstream_get(
-    ctx: &Ctx,
-    path: &str,
-    business: Vec<(&str, String)>,
-    patch_keys: bool,
-) -> ApiResult<Value> {
+async fn upstream_get(ctx: &Ctx, path: &str, business: Vec<(&str, String)>) -> ApiResult<Value> {
     let mut p = reading724_params();
     for (key, value) in business {
         set_param(&mut p, key, value);
     }
-    let mut payload = Upstream::new(ctx.up.clone())
+    Upstream::new(ctx.up.clone())
         .json(&UpstreamRequestSpec {
             mode: UpstreamMode::DeviceSigned,
             host: HOST_FQNOVEL.to_string(),
             path: path.to_string(),
             params: p,
             headers: dragon_read_headers(),
+            ..Default::default()
+        })
+        .await
+}
+
+/// 统一上游 POST（JSON body 按 Request 模型字段、数值 id）：
+/// reading724 参数袋走 query。`patch_keys` 时对两种已知
+/// video_model 嵌套形状补 `key_hex`（形状不符即 no-op）。
+async fn upstream_post(
+    ctx: &Ctx,
+    path: &str,
+    payload: Value,
+    patch_keys: bool,
+) -> ApiResult<Value> {
+    let body =
+        serde_json::to_vec(&payload).map_err(|e| ApiError::Internal(format!("media body: {e}")))?;
+    let mut payload = Upstream::new(ctx.up.clone())
+        .json(&UpstreamRequestSpec {
+            mode: UpstreamMode::DeviceSigned,
+            method: Some("POST".to_string()),
+            host: HOST_FQNOVEL.to_string(),
+            path: path.to_string(),
+            params: reading724_params(),
+            body: Some(body),
+            headers: dragon_read_json_headers(),
             ..Default::default()
         })
         .await?;
@@ -158,67 +165,88 @@ fn push_optional(
 // ---------------------------------------------------------------------
 
 /// 漫画详情：GET /api/v1/manga/books/{book_id}/detail
-/// → 上游 `reading/comic_tab/comic_detail/`。
+/// → 上游 `GET reading/bookapi/comic_tab/comic_detail/v`
+/// （ComicDetailRequest: book_id int64, lite bool）。
 fn handle_comic_detail<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let book_id = required_id(&params.get_str("book_id"), "book_id")?;
+        let mut business = vec![("book_id", book_id)];
+        let lite = params.get_str("lite");
+        if !lite.trim().is_empty() {
+            let lite = match lite.trim() {
+                "0" | "false" => "false",
+                "1" | "true" => "true",
+                _ => return Err(ApiError::BadRequest("lite参数必须是0/1".to_string())),
+            };
+            business.push(("lite", lite.to_string()));
+        }
+        upstream_get(ctx, "/reading/bookapi/comic_tab/comic_detail/v", business).await
+    })
+}
+
+/// 漫画阅读配置：GET /api/v1/manga/conf?book_id=
+/// → 上游 `GET reading/reader/comic/conf/v`（GetComicConfRequest
+/// 只有 book_id，必填）。
+fn handle_comic_conf<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let book_id = required_id(&params.get_str("book_id"), "book_id")?;
         upstream_get(
             ctx,
-            "/reading/comic_tab/comic_detail/",
+            "/reading/reader/comic/conf/v",
             vec![("book_id", book_id)],
-            false,
         )
         .await
     })
 }
 
-/// 漫画阅读配置：GET /api/v1/manga/conf?book_id=
-/// → 上游 `reading/reader/comic/conf/`。book_id 可选（全局配置可能不带）。
-fn handle_comic_conf<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
-    Box::pin(async move {
-        let mut business = Vec::new();
-        push_optional(
-            &mut business,
-            "book_id",
-            optional_id(&params.get_str("book_id"), "book_id")?,
-        );
-        upstream_get(ctx, "/reading/reader/comic/conf/", business, false).await
-    })
-}
-
 /// 漫画多图正文：GET /api/v1/manga/multi-full-image?item_ids=&book_id=
-/// → 上游 `reading/reader/multi_full_image/`。响应原样透传（不做图片
-/// 解密落地，那是 `/manga/{item_ids}` 的职责）。
+/// → 上游 `GET reading/reader/multi_full_image/v`
+/// （MultiFullImageRequest: book_id/item_id_list 均为字符串）。
+/// 响应原样透传（不做图片解密落地，那是 `/manga/{item_ids}` 的职责）。
 fn handle_comic_multi_full_image<'a>(
     ctx: &'a Ctx,
     params: &'a Params,
 ) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let item_ids = id_list(&params.get_str("item_ids"), "item_ids", MAX_BATCH_IDS)?;
-        let mut business = vec![("item_ids", item_ids.join(","))];
-        push_optional(
-            &mut business,
-            "book_id",
-            optional_id(&params.get_str("book_id"), "book_id")?,
-        );
-        upstream_get(ctx, "/reading/reader/multi_full_image/", business, false).await
+        let book_id = required_id(&params.get_str("book_id"), "book_id")?;
+        upstream_get(
+            ctx,
+            "/reading/reader/multi_full_image/v",
+            vec![("item_id_list", item_ids.join(",")), ("book_id", book_id)],
+        )
+        .await
     })
 }
 
-/// 相关漫画推荐：GET /api/v1/manga/recommend?book_id=&offset=&count=
-/// → 上游 `reading/reader/book/recommend_comic/`。
+/// 相关漫画推荐：GET /api/v1/manga/recommend?book_id=
+/// → 上游 `GET reading/reader/book/recommend_comic/v`
+/// （GetBookRecommendComicRequest: book_id/novel_book_id/
+/// audio_book_id/source；source 枚举值未抽到，不下发）。
 fn handle_comic_recommend<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let book_id = required_id(&params.get_str("book_id"), "book_id")?;
-        let offset = bounded_int(&params.get_str("offset"), "offset", 0, 0, 10_000)?;
-        let count = bounded_int(&params.get_str("count"), "count", 20, 1, 50)?;
-        upstream_get(
-            ctx,
-            "/reading/reader/book/recommend_comic/",
-            vec![("book_id", book_id), ("offset", offset), ("count", count)],
-            false,
-        )
-        .await
+        // BookRecommendComicSource: last_page=0/quit_retain=1/
+        // directory=2/audio_detail=3/audio_player=4.
+        let source = match params.get_str("source").trim() {
+            "" => "0",
+            "0" | "1" | "2" | "3" | "4" => {
+                params.get_str("source").trim().to_string().leak() as &str
+            }
+            _ => return Err(ApiError::BadRequest("source参数必须是0-4".to_string())),
+        };
+        let mut business = vec![("book_id", book_id), ("source", source.to_string())];
+        push_optional(
+            &mut business,
+            "novel_book_id",
+            optional_id(&params.get_str("novel_book_id"), "novel_book_id")?,
+        );
+        push_optional(
+            &mut business,
+            "audio_book_id",
+            optional_id(&params.get_str("audio_book_id"), "audio_book_id")?,
+        );
+        upstream_get(ctx, "/reading/reader/book/recommend_comic/v", business).await
     })
 }
 
@@ -226,8 +254,20 @@ fn handle_comic_recommend<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a,
 // #17 听书 / TTS
 // ---------------------------------------------------------------------
 
+/// 单条听书请求体（AudioPlayURLRequest 的本地子集：req_type
+/// PLAY=0；tone_quality/is_local_book 等不下发走上游默认）。
+fn audio_play_entry(book_id: &str, item_id: &str, tone: &str) -> ApiResult<Value> {
+    Ok(json!({
+        "book_id": id_number(book_id, "book_id")?,
+        "item_id": id_number(item_id, "item_id")?,
+        "tone_id": id_number(tone, "tone_id")?,
+        "req_type": 0,
+    }))
+}
+
 /// 批量听书播放：GET /api/v1/audio/batch-play?book_id=&item_ids=&tone_id=
-/// → 上游 `reading/bookapi/audio/batch_play/`。
+/// → 上游 `POST reading/bookapi/audio/batch_play/`
+/// （BatchAudioPlayURLRequest: book_play_requests[]）。
 fn handle_audio_batch_play<'a>(
     ctx: &'a Ctx,
     params: &'a Params,
@@ -235,92 +275,112 @@ fn handle_audio_batch_play<'a>(
     Box::pin(async move {
         let book_id = required_id(&params.get_str("book_id"), "book_id")?;
         let item_ids = id_list(&params.get_str("item_ids"), "item_ids", MAX_BATCH_IDS)?;
-        let mut business = vec![("book_id", book_id), ("item_ids", item_ids.join(","))];
-        push_optional(
-            &mut business,
-            "tone_id",
-            tone_id(&params.get_str("tone_id"), Some("0"))?,
-        );
-        upstream_get(ctx, "/reading/bookapi/audio/batch_play/", business, true).await
+        let tone = tone_id(&params.get_str("tone_id"), Some("0"))?.expect("default tone");
+        let mut entries = Vec::new();
+        for item_id in &item_ids {
+            entries.push(audio_play_entry(&book_id, item_id, &tone)?);
+        }
+        upstream_post(
+            ctx,
+            "/reading/bookapi/audio/batch_play/",
+            json!({"book_play_requests": entries}),
+            true,
+        )
+        .await
     })
 }
 
 /// 听书播放地址：GET /api/v1/audio/playurl?book_id=&item_id=&tone_id=
-/// → 上游 `reading/bookapi/audio/playurl/`。
+/// → 上游 `POST reading/bookapi/audio/playurl/`（AudioPlayURLRequest）。
 fn handle_audio_playurl<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let book_id = required_id(&params.get_str("book_id"), "book_id")?;
         let item_id = required_id(&params.get_str("item_id"), "item_id")?;
-        let mut business = vec![("book_id", book_id), ("item_id", item_id)];
-        push_optional(
-            &mut business,
-            "tone_id",
-            tone_id(&params.get_str("tone_id"), Some("0"))?,
-        );
-        upstream_get(ctx, "/reading/bookapi/audio/playurl/", business, true).await
+        let tone = tone_id(&params.get_str("tone_id"), Some("0"))?.expect("default tone");
+        upstream_post(
+            ctx,
+            "/reading/bookapi/audio/playurl/",
+            audio_play_entry(&book_id, &item_id, &tone)?,
+            true,
+        )
+        .await
     })
 }
 
-/// TTS 信息：GET /api/v1/audio/ttsinfo?book_id=&item_id=&tone_id=
-/// → 上游 `reading/reader/ttsinfo/`。
+/// TTS 信息：GET /api/v1/audio/ttsinfo?item_id=&tone_id=
+/// → 上游 `GET reading/reader/ttsinfo/v`
+/// （TtsInfoRequest 只有 item_id/tone_id，无 book_id）。
 fn handle_audio_ttsinfo<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
-    Box::pin(async move {
-        let book_id = required_id(&params.get_str("book_id"), "book_id")?;
-        let mut business = vec![("book_id", book_id)];
-        push_optional(
-            &mut business,
-            "item_id",
-            optional_id(&params.get_str("item_id"), "item_id")?,
-        );
-        push_optional(
-            &mut business,
-            "tone_id",
-            tone_id(&params.get_str("tone_id"), None)?,
-        );
-        upstream_get(ctx, "/reading/reader/ttsinfo/", business, false).await
-    })
-}
-
-/// 流式 TTS 单条：GET /api/v1/audio/streamtts/item?item_id=&book_id=&tone_id=
-/// → 上游 `reading/media/streamtts/item/`。
-fn handle_streamtts_item<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let item_id = required_id(&params.get_str("item_id"), "item_id")?;
         let mut business = vec![("item_id", item_id)];
         push_optional(
             &mut business,
-            "book_id",
-            optional_id(&params.get_str("book_id"), "book_id")?,
-        );
-        push_optional(
-            &mut business,
             "tone_id",
-            tone_id(&params.get_str("tone_id"), Some("0"))?,
+            tone_id(&params.get_str("tone_id"), None)?,
         );
-        upstream_get(ctx, "/reading/media/streamtts/item/", business, true).await
+        upstream_get(ctx, "/reading/reader/ttsinfo/v", business).await
+    })
+}
+
+/// 流式 TTS 单条：GET /api/v1/audio/streamtts/item?item_id=&book_id=&tone_id=
+/// → 上游 `POST reading/media/streamtts/item/`
+/// （StreamTtsItemRequest: book_id/item_id/tone_id int64）。
+fn handle_streamtts_item<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let item_id = required_id(&params.get_str("item_id"), "item_id")?;
+        let book_id = required_id(&params.get_str("book_id"), "book_id")?;
+        let tone = tone_id(&params.get_str("tone_id"), Some("0"))?.expect("default tone");
+        upstream_post(
+            ctx,
+            "/reading/media/streamtts/item/",
+            json!({
+                "book_id": id_number(&book_id, "book_id")?,
+                "item_id": id_number(&item_id, "item_id")?,
+                "tone_id": id_number(&tone, "tone_id")?,
+            }),
+            true,
+        )
+        .await
     })
 }
 
 /// 流式 TTS 模板：GET /api/v1/audio/streamtts/template?tone_id=
-/// → 上游 `reading/media/streamtts/template/`。
+/// → 上游 `POST reading/media/streamtts/template/`
+/// （StreamTtsTemplateRequest: tone_id/sentence_template/params；
+/// sentence_template 是枚举、值未抽全，本地只下发 tone_id，
+/// 上游是否接受待复测，见 docs/API.md）。
 fn handle_streamtts_template<'a>(
     ctx: &'a Ctx,
     params: &'a Params,
 ) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
-        let mut business = Vec::new();
-        push_optional(
-            &mut business,
-            "tone_id",
-            tone_id(&params.get_str("tone_id"), None)?,
-        );
-        upstream_get(ctx, "/reading/media/streamtts/template/", business, false).await
+        let tone = tone_id(&params.get_str("tone_id"), Some("0"))?.expect("default tone");
+        // SentenceTemplate enum (GoldCoinPrompt=1, ...); without it
+        // upstream answered 102000 PARAM_INVALID live.
+        let template = match params.get_str("sentence_template").trim() {
+            "" => 1i64,
+            raw => raw
+                .parse::<i64>()
+                .ok()
+                .filter(|v| (0..=1000).contains(v))
+                .ok_or_else(|| {
+                    ApiError::BadRequest("sentence_template参数必须是0-1000整数".to_string())
+                })?,
+        };
+        upstream_post(
+            ctx,
+            "/reading/media/streamtts/template/",
+            json!({"tone_id": id_number(&tone, "tone_id")?, "sentence_template": template}),
+            false,
+        )
+        .await
     })
 }
 
 /// 阅读器字体：GET /api/v1/reader/font?font_id=
 /// → 上游 `reading/reader/font/get/`。font_id 可选（不带取默认/列表，
-/// 上游语义未验证）。
+/// 2026-12-26 实测不带 code=0 回 font_size）。
 fn handle_reader_font<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let mut business = Vec::new();
@@ -329,25 +389,21 @@ fn handle_reader_font<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, Api
             "font_id",
             optional_id(&params.get_str("font_id"), "font_id")?,
         );
-        upstream_get(ctx, "/reading/reader/font/get/", business, false).await
+        upstream_get(ctx, "/reading/reader/font/get/", business).await
     })
 }
 
 /// 阅读器字体类型：GET /api/v1/reader/font/types
-/// → 上游 `reading/reader/font/get_font_types/`。
+/// → 上游 `GET reading/reader/font/get_font_types/v`
+/// （GetReaderFontTypesRequest: font_order_key/
+/// require_variable_fonts，均可选不下发）。
 fn handle_reader_font_types<'a>(
     ctx: &'a Ctx,
     params: &'a Params,
 ) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let _ = params;
-        upstream_get(
-            ctx,
-            "/reading/reader/font/get_font_types/",
-            Vec::new(),
-            false,
-        )
-        .await
+        upstream_get(ctx, "/reading/reader/font/get_font_types/v", Vec::new()).await
     })
 }
 
@@ -392,19 +448,19 @@ mod tests {
     }
 
     #[test]
-    fn bounded_int_defaults_and_rejects_out_of_range() {
-        assert_eq!(bounded_int("", "count", 20, 1, 50).unwrap(), "20");
-        assert_eq!(bounded_int("50", "count", 20, 1, 50).unwrap(), "50");
-        assert!(bounded_int("0", "count", 20, 1, 50).is_err());
-        assert!(bounded_int("51", "count", 20, 1, 50).is_err());
-        assert!(bounded_int("1.5", "count", 20, 1, 50).is_err());
-    }
-
-    #[test]
     fn tone_id_allows_zero_and_optional_absence() {
         assert_eq!(tone_id("", Some("0")).unwrap(), Some("0".to_string()));
         assert_eq!(tone_id("", None).unwrap(), None);
         assert_eq!(tone_id("99", None).unwrap(), Some("99".to_string()));
         assert!(tone_id("abc", None).is_err());
+    }
+
+    #[test]
+    fn id_number_rejects_beyond_i64() {
+        assert_eq!(
+            id_number("7432893789598911512", "book_id").unwrap(),
+            json!(7432893789598911512i64)
+        );
+        assert!(id_number("9999999999999999999", "book_id").is_err());
     }
 }

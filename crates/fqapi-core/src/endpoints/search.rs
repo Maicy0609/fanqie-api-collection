@@ -275,18 +275,21 @@ pub fn register(s: &mut Server) {
 // ---------------------------------------------------------------------------
 // P2 #11 AI 搜索 + #12 搜索增强（独立维护新增，2026-12-26）
 //
-// 上游路径与方法来自 fanqie.apk 7.4.7.32 静态字符串（Retrofit 注解
-// `$GET/$POST /reading/.../v:version/`），只取接口事实、未抄代码。
-// 例外三条注解字符串未带方法：`ai_search_stream/common`（本地按 GET）、
-// `ai_search_stream/im_chat_event` 与 `ai_answer_card_stream`（本地按
-// POST）；方法为推断，未真实探测。
+// 上游路径/方法/参数名来自 fanqie.apk 7.4.7.32 dex 注解与
+// Request 模型静态抽取（RpcOperation/Retrofit 注解 +
+// SerializedName，只取接口事实、未抄代码）：ai/common 是
+// @GET @Streaming，im_chat_event/answer_card 是 @POST @Streaming
+// TypedOutput body，AI 会话面共用 AiSearchEventRequest /
+// LoadConversationMessageRequest 等模型。首版同名转发在
+// 2026-12-26 实测：full-content 404、after-read 100103、
+// baike 101116、ai/common 流式多行 JSON 本地解析失败、
+// answer-card/post-chat-event 上游 400；本版按模型字段映射
+// （Field.upstream）并把 ai/common 纳入流式聚合。
 //
-// 参数名同样无静态证据：本地契约参数同名转发（GET 走 query、POST 走
-// JSON body），白名单外参数不转发、数值/长度本地有界校验，超界 400
-// 且不打上游。真实上游参数名/必填组合须后续批准的真实探测复核，
-// 在此之前本组路由的可用性未验证（仅 mock 契约测试），且不注入
-// Cookie——需要登录态的 AI 会话面在匿名设备身份下可能被上游拒绝，
-// 业务码信封原样透传。
+// 本地参数白名单有界校验，超界 400 且不打上游；POST 面本地
+// 参数可走 query 或 JSON body（dispatch 合并，body 优先）。
+// 不注入 Cookie——需要登录态的 AI 会话面在匿名设备身份下可能
+// 被上游拒绝，业务码信封原样透传。
 //
 // 流式面（post_chat_event / im_chat_event / answer_card）：现有架构
 // 的 handler 返回单个 JSON Value、上游客户端整包缓冲（有 body 上限），
@@ -310,31 +313,50 @@ enum FieldKind {
     Int(i64, i64),
     /// 分页游标：≤512 字符、无空白/控制字符。
     Cursor,
-    /// http(s) URL：≤2048 字符、无 userinfo。
-    Url,
 }
 
 #[derive(Clone, Copy)]
 struct Field {
     name: &'static str,
+    /// Upstream Request-model field name (SerializedName); often
+    /// differs from the local contract name.
+    upstream: &'static str,
     kind: FieldKind,
     required: bool,
+    /// Sent when the caller omits the field (verified defaults).
+    default: Option<&'static str>,
 }
 
 const fn req(name: &'static str, kind: FieldKind) -> Field {
     Field {
         name,
+        upstream: name,
         kind,
         required: true,
+        default: None,
     }
 }
 
 const fn opt(name: &'static str, kind: FieldKind) -> Field {
     Field {
         name,
+        upstream: name,
         kind,
         required: false,
+        default: None,
     }
+}
+
+const fn with_default(field: Field, default: &'static str) -> Field {
+    Field {
+        default: Some(default),
+        ..field
+    }
+}
+
+/// Local name -> upstream model name.
+const fn map(field: Field, upstream: &'static str) -> Field {
+    Field { upstream, ..field }
 }
 
 struct Surface {
@@ -346,9 +368,11 @@ struct Surface {
     fields: &'static [Field],
     /// 至少提供其一的参数组（组内字段在 fields 中均为可选）。
     one_of: &'static [&'static str],
+    /// start/end_message_id 合并为上游 msg_id_list 数组。
+    msg_id_list: bool,
 }
 
-use FieldKind::{Cursor, Int, NumericId, Query, Text, TokenId, Url};
+use FieldKind::{Cursor, Int, NumericId, Query, Text, TokenId};
 
 const OFFSET: Field = opt("offset", Int(0, 100_000));
 const COUNT: Field = opt("count", Int(1, 100));
@@ -356,20 +380,24 @@ const TAB_TYPE: Field = opt("tab_type", Int(0, 100));
 const BOOK_ID: Field = opt("book_id", NumericId);
 const ITEM_ID: Field = opt("item_id", NumericId);
 const CONVERSATION_ID: Field = req("conversation_id", TokenId);
+const SCENE: Field = opt("scene", TokenId);
+const CONV_APP_ID: Field = opt("conv_app_id", Int(0, 1_000_000));
+const CONV_USER_ID: Field = opt("conv_user_id", TokenId);
+const EVENT: Field = opt("event", TokenId);
 
 const SURFACE_FULL_CONTENT: Surface = Surface {
     upstream_path: "/reading/bookapi/search/full_content/v:version/",
     method: "GET",
     stream: false,
     no_retry: false,
+    // SearchRequest: q/offset/search_id (all strings upstream).
     fields: &[
-        req("query", Query),
+        map(req("query", Query), "q"),
         OFFSET,
-        COUNT,
-        TAB_TYPE,
-        opt("passback", Cursor),
+        opt("search_id", TokenId),
     ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_READER_CONTENT: Surface = Surface {
     // APK 同时有 GET 与 POST 注解；本地只暴露 GET 读面。
@@ -377,101 +405,174 @@ const SURFACE_READER_CONTENT: Surface = Surface {
     method: "GET",
     stream: false,
     no_retry: false,
-    fields: &[req("query", Query), BOOK_ID, ITEM_ID, OFFSET, COUNT],
+    // SearchContentRequest: query/book_id/item_id/count/nextOffset.
+    fields: &[
+        req("query", Query),
+        BOOK_ID,
+        ITEM_ID,
+        map(OFFSET, "nextOffset"),
+        COUNT,
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AFTER_READ: Surface = Surface {
     upstream_path: "/reading/bookapi/search/after_read/v:version/",
     method: "GET",
     stream: false,
     no_retry: false,
-    fields: &[opt("query", Query), BOOK_ID, OFFSET, COUNT],
-    one_of: &["query", "book_id"],
+    // GetSearchAfterReadEntranceRequest: book_id/group_id/
+    // last_word/server_channel.
+    // Verified 2026-12-26: book_id+group_id+server_channel=38
+    // is the working combination; any subset drew 100103.
+    fields: &[
+        map(opt("query", Query), "last_word"),
+        req("book_id", NumericId),
+        req("group_id", NumericId),
+        with_default(opt("server_channel", Int(0, 100_000)), "38"),
+    ],
+    one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_HOT_TAG: Surface = Surface {
     upstream_path: "/reading/bookapi/search/hot-tag/v:version/",
     method: "GET",
     stream: false,
     no_retry: false,
-    fields: &[TAB_TYPE, COUNT],
+    // GetHotSearchRequest: bookstore_tab/limit/scene.
+    fields: &[
+        map(TAB_TYPE, "bookstore_tab"),
+        map(COUNT, "limit"),
+        opt("scene", Int(0, 1000)),
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_TOPIC_SUGGEST: Surface = Surface {
     upstream_path: "/reading/bookapi/search/topic/suggest/v:version/",
     method: "GET",
     stream: false,
     no_retry: false,
-    fields: &[req("query", Query), OFFSET, COUNT],
+    // TopicSuggestRequest: q/book_id.
+    fields: &[map(req("query", Query), "q"), BOOK_ID],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_VISION: Surface = Surface {
     upstream_path: "/reading/bookapi/search/vision/v:version/",
     method: "POST",
     stream: false,
     no_retry: false,
-    fields: &[req("image_url", Url), opt("query", Query)],
+    // GetSearchVisionRequest keys on tos_id (uploaded image id),
+    // not an image URL; query maps to tag_name.
+    fields: &[
+        req("tos_id", TokenId),
+        map(opt("query", Query), "tag_name"),
+        OFFSET,
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_BAIKE_LANDING: Surface = Surface {
     upstream_path: "/reading/bookapi/search/baike_landing/v:version/",
     method: "GET",
     stream: false,
     no_retry: false,
-    fields: &[req("query", Query)],
+    // GetBaikeLandingPageRequest: baike_title/baike_docId.
+    fields: &[
+        map(req("query", Query), "baike_title"),
+        map(opt("doc_id", NumericId), "baike_docId"),
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_USER_INFO: Surface = Surface {
     upstream_path: "/reading/bookapi/search/user-info/v:version/",
     method: "GET",
     stream: false,
     no_retry: false,
-    fields: &[req("user_id", NumericId)],
+    // GetSearchUserInfoRequest: query/count/offset/passback/
+    // search_id (no user_id field exists upstream).
+    fields: &[
+        req("query", Query),
+        COUNT,
+        OFFSET,
+        opt("passback", Cursor),
+        opt("search_id", TokenId),
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_COMMON: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/common/v:version/",
     method: "GET",
-    stream: false,
+    // @Streaming upstream: multi-line JSON, must aggregate.
+    stream: true,
     no_retry: false,
-    fields: &[opt("query", Query), opt("scene", Int(0, 1000)), TAB_TYPE],
+    fields: &[opt("query", Query), SCENE, TAB_TYPE],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_CONVERSATION_INFO: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/conversation_info/v:version/",
     method: "POST",
     stream: false,
     no_retry: false,
-    fields: &[CONVERSATION_ID],
+    fields: &[CONVERSATION_ID, SCENE, CONV_APP_ID, CONV_USER_ID, EVENT],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_LATEST_MESSAGES: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/get_latest_messages/v:version/",
     method: "POST",
     stream: false,
     no_retry: false,
-    fields: &[CONVERSATION_ID, COUNT],
+    // LoadConversationMessageRequest: limit/scene/conv_*.
+    fields: &[
+        CONVERSATION_ID,
+        map(COUNT, "limit"),
+        SCENE,
+        CONV_APP_ID,
+        CONV_USER_ID,
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_LOAD_MORE_MESSAGES: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/load_more_messages/v:version/",
     method: "POST",
     stream: false,
     no_retry: false,
-    fields: &[CONVERSATION_ID, opt("cursor", Cursor), COUNT],
+    fields: &[
+        CONVERSATION_ID,
+        map(opt("cursor", Cursor), "last_sync_msg_index"),
+        map(COUNT, "limit"),
+        SCENE,
+        CONV_APP_ID,
+        CONV_USER_ID,
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_POST_CHAT_EVENT: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/post_chat_event/v:version/",
     method: "POST",
     stream: true,
     no_retry: true,
+    // AiSearchEventRequest: query/conversation_id/scene/event/
+    // conv_app_id/conv_user_id/search_id.
     fields: &[
-        opt("text", Text),
+        map(opt("text", Text), "query"),
         opt("query", Query),
         opt("conversation_id", TokenId),
-        opt("session_id", TokenId),
+        SCENE,
+        EVENT,
+        CONV_APP_ID,
+        CONV_USER_ID,
+        opt("search_id", TokenId),
     ],
     one_of: &["text", "query"],
+    msg_id_list: false,
 };
 const SURFACE_AI_IM_CHAT_EVENT: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/im_chat_event/v:version/",
@@ -480,76 +581,109 @@ const SURFACE_AI_IM_CHAT_EVENT: Surface = Surface {
     no_retry: true,
     fields: &[
         CONVERSATION_ID,
-        opt("text", Text),
-        opt("event_type", Int(0, 1000)),
+        map(opt("text", Text), "query"),
+        opt("query", Query),
+        SCENE,
+        EVENT,
+        CONV_APP_ID,
+        CONV_USER_ID,
     ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_CLEAR_MESSAGES: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/clear_messages/v:version/",
     method: "POST",
     stream: false,
     no_retry: true,
-    fields: &[CONVERSATION_ID],
+    fields: &[
+        CONVERSATION_ID,
+        SCENE,
+        CONV_APP_ID,
+        CONV_USER_ID,
+        opt("current_msg_index", TokenId),
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_DELETE_MESSAGE_RANGE: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/delete_chat_message_range/v:version/",
     method: "POST",
     stream: false,
     no_retry: true,
+    // DeleteChatMessageRangeRequest: msg_id_list[] + conv_*.
     fields: &[
         CONVERSATION_ID,
         req("start_message_id", TokenId),
         req("end_message_id", TokenId),
+        CONV_APP_ID,
+        CONV_USER_ID,
     ],
     one_of: &[],
+    msg_id_list: true,
 };
 const SURFACE_AI_UPDATE_FEEDBACK: Surface = Surface {
     upstream_path: "/reading/ai_search_stream/update_chat_message_feedback/v:version/",
     method: "POST",
     stream: false,
     no_retry: true,
+    // UpdateChatMessageFeedbackRequest: msg_id/feedback_type/
+    // action_type/conversation_id/conv_*.
     fields: &[
-        req("message_id", TokenId),
-        req("feedback", Int(0, 2)),
+        map(req("message_id", TokenId), "msg_id"),
+        map(req("feedback", Int(0, 100)), "feedback_type"),
+        opt("action_type", Int(0, 100)),
         opt("conversation_id", TokenId),
+        CONV_APP_ID,
+        CONV_USER_ID,
     ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_ANSWER_CARD: Surface = Surface {
     upstream_path: "/reading/ai_answer_card_stream/v:version/",
     method: "POST",
     stream: true,
     no_retry: true,
+    // AiSearchEventRequest again; scene maps to the
+    // AIAnswerCardScene enum field.
     fields: &[
         req("query", Query),
-        BOOK_ID,
-        ITEM_ID,
-        opt("scene", Int(0, 1000)),
+        map(opt("scene", Int(0, 1000)), "ai_answer_card_scene"),
+        opt("conversation_id", TokenId),
+        EVENT,
+        CONV_APP_ID,
+        CONV_USER_ID,
+        opt("search_id", TokenId),
     ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_DICT_GUESS_QUERY: Surface = Surface {
     upstream_path: "/reading/bookapi/ai_dict/guess_your_query/v:version/",
     method: "GET",
     stream: false,
     no_retry: false,
-    fields: &[req("query", Query), BOOK_ID, ITEM_ID],
+    // AIGuessYourQueryRequest: query/book_id/item_id/req_id/session_id.
+    fields: &[
+        req("query", Query),
+        BOOK_ID,
+        ITEM_ID,
+        opt("req_id", TokenId),
+        opt("session_id", TokenId),
+    ],
     one_of: &[],
+    msg_id_list: false,
 };
 const SURFACE_AI_DICT_CONTENT_FEEDBACK: Surface = Surface {
     upstream_path: "/reading/bookapi/ai_dict/content_feedback/v:version/",
     method: "POST",
     stream: false,
     no_retry: true,
-    fields: &[
-        req("feedback", Int(0, 2)),
-        opt("query", Query),
-        BOOK_ID,
-        ITEM_ID,
-    ],
-    one_of: &["query", "book_id"],
+    // AIContentFeedbackRequest: feedback + req_id only.
+    fields: &[req("feedback", Int(0, 100)), opt("req_id", TokenId)],
+    one_of: &[],
+    msg_id_list: false,
 };
 
 /// 本组全部本地参数名，逐个字面读取（文档契约检查靠字面量扫描）。
@@ -564,7 +698,6 @@ fn surface_param(params: &Params, name: &str) -> String {
         "book_id" => params.get_str("book_id"),
         "item_id" => params.get_str("item_id"),
         "user_id" => params.get_str("user_id"),
-        "image_url" => params.get_str("image_url"),
         "scene" => params.get_str("scene"),
         "conversation_id" => params.get_str("conversation_id"),
         "session_id" => params.get_str("session_id"),
@@ -574,6 +707,17 @@ fn surface_param(params: &Params, name: &str) -> String {
         "end_message_id" => params.get_str("end_message_id"),
         "message_id" => params.get_str("message_id"),
         "feedback" => params.get_str("feedback"),
+        "group_id" => params.get_str("group_id"),
+        "server_channel" => params.get_str("server_channel"),
+        "doc_id" => params.get_str("doc_id"),
+        "tos_id" => params.get_str("tos_id"),
+        "event" => params.get_str("event"),
+        "conv_app_id" => params.get_str("conv_app_id"),
+        "conv_user_id" => params.get_str("conv_user_id"),
+        "search_id" => params.get_str("search_id"),
+        "req_id" => params.get_str("req_id"),
+        "action_type" => params.get_str("action_type"),
+        "current_msg_index" => params.get_str("current_msg_index"),
         _ => String::new(),
     }
 }
@@ -612,7 +756,6 @@ fn validate_field(field: &Field, raw: &str) -> ApiResult<Option<Value>> {
         {
             value.to_string()
         }
-        Url if valid_image_url(value) => value.to_string(),
         Int(lo, hi) => {
             let n: i64 = value.parse().map_err(|_| bad("必须是整数"))?;
             if !(lo..=hi).contains(&n) {
@@ -623,21 +766,6 @@ fn validate_field(field: &Field, raw: &str) -> ApiResult<Option<Value>> {
         _ => return Err(bad("不合法或超出允许范围")),
     };
     Ok(Some(Value::String(text)))
-}
-
-fn valid_image_url(value: &str) -> bool {
-    if value.len() > 2048 || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return false;
-    }
-    let rest = match value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-    {
-        Some(rest) => rest,
-        None => return false,
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !authority.is_empty() && !authority.contains('@')
 }
 
 /// 整包流式响应聚合：JSON 信封原样；SSE/NDJSON 逐事件解析。
@@ -729,15 +857,36 @@ fn aggregate_stream(raw: &[u8]) -> ApiResult<Value> {
 async fn run_surface(ctx: &Ctx, params: &Params, surface: &'static Surface) -> ApiResult<Value> {
     let mut fields: Vec<(&'static str, Value)> = Vec::new();
     for field in surface.fields {
-        if let Some(value) = validate_field(field, &surface_param(params, field.name))? {
-            fields.push((field.name, value));
+        let raw = surface_param(params, field.name);
+        let raw = if raw.trim().is_empty() {
+            field.default.unwrap_or("")
+        } else {
+            &raw
+        };
+        if let Some(value) = validate_field(field, raw)? {
+            // text/query both map to upstream `query`: first wins.
+            if !fields.iter().any(|(sent, _)| *sent == field.upstream) {
+                fields.push((field.upstream, value));
+            }
         }
+    }
+    if surface.msg_id_list {
+        let mut ids: Vec<Value> = Vec::new();
+        fields.retain(|(name, value)| {
+            if matches!(*name, "start_message_id" | "end_message_id") {
+                ids.push(value.clone());
+                false
+            } else {
+                true
+            }
+        });
+        fields.push(("msg_id_list", Value::Array(ids)));
     }
     if !surface.one_of.is_empty()
         && !surface
             .one_of
             .iter()
-            .any(|name| fields.iter().any(|(sent, _)| sent == name))
+            .any(|name| !surface_param(params, name).trim().is_empty())
     {
         return Err(ApiError::BadRequest(format!(
             "缺少{}参数（{} 至少提供一个）",

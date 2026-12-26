@@ -1,8 +1,9 @@
 //! P2 #13/#14/#15 分类/榜单/书单/书籍辅助契约（独立维护新增）。
 //!
-//! 上游路径来自官方 7.4.7.32 APK dex 字符串静态抽取（只取接口事实，
-//! 未运行、未抄代码）；参数名按既有同类 handler 类推，未真实探测、
-//! 未用 Cookie。mock 钉住每条本地路由的上游 path 与有界参数转发；
+//! 上游路径/参数名来自官方 7.4.7.32 APK dex 注解与 Request 模型
+//! 静态抽取（只取接口事实，未运行、未抄代码）；2026-12-26 实测
+//! 后坏面已按模型修正。mock 钉住每条本地路由的上游 path 与有界
+//! 参数转发；
 //! 超界本地 400 且不打上游。书单三条写面随 `--account=write` 门控
 //! （默认关 403），测试 cookie 是假值。
 
@@ -63,9 +64,9 @@ fn read_cases() -> Vec<(String, String, &'static str, Vec<&'static str>)> {
         ),
         (
             "/api/v1/category/newlist".into(),
-            cat_q.clone(),
+            "category_gender=1&genre_type=0".into(),
             "/reading/bookapi/category/newlist/v",
-            cat_frags.clone(),
+            vec!["category_gender=1", "genre_type=0"],
         ),
         (
             "/api/v1/category/daily-ranklist".into(),
@@ -81,9 +82,9 @@ fn read_cases() -> Vec<(String, String, &'static str, Vec<&'static str>)> {
         ),
         (
             "/api/v1/category/cell".into(),
-            cat_q.clone(),
+            "category_id=123".into(),
             "/reading/bookapi/new_category/cell/v",
-            cat_frags.clone(),
+            vec!["rank_category_id=123", "req_type=0", "new_category_tab=1"],
         ),
         (
             "/api/v1/category/video-info".into(),
@@ -99,15 +100,15 @@ fn read_cases() -> Vec<(String, String, &'static str, Vec<&'static str>)> {
         ),
         (
             "/api/v1/rank/random".into(),
-            "algo_type=101&genre_tab=2&offset=0&count=20".into(),
+            "algo_type=101&genre_tab=2".into(),
             "/reading/bookapi/ranklist/random/v",
-            vec!["algo_type=101", "genre_tab=2"],
+            vec!["aid=1967"],
         ),
         (
             "/api/v1/rank/sequence".into(),
-            "algo_type=101&genre_tab=2".into(),
+            "".into(),
             "/reading/bookapi/ranklist/sequence/v",
-            vec!["algo_type=101", "genre_tab=2"],
+            vec!["aid=1967"],
         ),
         (
             "/api/v1/booklists/987654321".into(),
@@ -121,9 +122,7 @@ fn read_cases() -> Vec<(String, String, &'static str, Vec<&'static str>)> {
         ("update-info", "/reading/bookapi/book_update/query/v"),
         ("extra", "/reading/bookapi/book_extra/v"),
         ("last-page", "/reading/bookapi/last_page/detail/"),
-        ("good-comments", "/reading/bookapi/good_comment/book/"),
         ("widget", "/reading/bookapi/widgets/book/"),
-        ("name", "/reading/bookapi/bookname/v"),
         ("related-book", "/reading/bookapi/detail/related_book/v"),
     ] {
         cases.push((
@@ -133,6 +132,18 @@ fn read_cases() -> Vec<(String, String, &'static str, Vec<&'static str>)> {
             vec!["book_id=7052671314246503454"],
         ));
     }
+    cases.push((
+        format!("/api/v1/books/{BOOK}/good-comments"),
+        "offset=0&count=20&session_id=42".into(),
+        "/reading/bookapi/good_comment/book/",
+        vec!["limit=20", "session_id=42"],
+    ));
+    cases.push((
+        format!("/api/v1/books/{BOOK}/name"),
+        "".into(),
+        "/reading/bookapi/bookname/v",
+        vec!["book_info_list", "7052671314246503454"],
+    ));
     cases
 }
 
@@ -151,12 +162,32 @@ async fn discovery_reads_forward_to_pinned_upstream_paths() {
     let calls = upstream_calls(&upstream);
     assert_eq!(calls.len(), cases.len(), "one upstream call per route");
     for (call, (path, _, upstream_path, frags)) in calls.iter().zip(&cases) {
-        assert_eq!(call.method, "GET", "{path}");
+        let want_method = if path.ends_with("/name") {
+            "POST"
+        } else {
+            "GET"
+        };
+        assert_eq!(call.method, want_method, "{path}");
         assert_eq!(&call.path, upstream_path, "{path}");
+        let body = String::from_utf8_lossy(&call.body);
         for frag in frags {
             assert!(
-                call.query.contains(frag),
-                "{path} query {} lacks {frag}",
+                call.query.contains(frag) || body.contains(frag),
+                "{path} query {} body {body} lacks {frag}",
+                call.query
+            );
+        }
+        if path.ends_with("/good-comments") {
+            assert!(
+                !call.query.contains("book_id="),
+                "good_comment model has no book_id: {}",
+                call.query
+            );
+        }
+        if path.contains("/rank/") {
+            assert!(
+                !call.query.contains("algo_type="),
+                "ranklist models are empty: {}",
                 call.query
             );
         }
@@ -268,8 +299,17 @@ async fn booklist_writes_are_gated_and_bounded() {
         assert_eq!(call.method, "POST");
         assert_eq!(call.header("cookie"), Some(FAKE_COOKIE));
         let body: Value = serde_json::from_slice(&call.body).expect("json body");
-        assert_eq!(body["booklist_id"], json!("7"));
         assert!(body.get("cookie").is_none(), "cookie never in body");
+        assert!(body.get("booklist_id").is_none(), "model field names only");
     }
+    let add: Value = serde_json::from_slice(&calls[0].body).expect("json");
+    assert_eq!(add["booklist_ids"], json!([7]));
+    assert_eq!(add["book_list"][0]["book_id"], json!(BOOK));
+    let info: Value = serde_json::from_slice(&calls[1].body).expect("json");
+    assert_eq!(info["list_id"], json!(7));
+    assert_eq!(info["req_type"], json!(1));
+    let relation: Value = serde_json::from_slice(&calls[2].body).expect("json");
+    assert_eq!(relation["target_list_id"], json!(7));
+    assert_eq!(relation["req_type"], json!(1));
     upstream.shutdown();
 }

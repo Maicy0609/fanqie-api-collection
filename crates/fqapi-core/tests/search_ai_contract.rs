@@ -1,8 +1,9 @@
 //! P2 #11 AI 搜索 + #12 搜索增强契约（独立维护新增，2026-12-26）。
 //!
-//! 上游路径/方法来自 fanqie.apk 7.4.7.32 静态注解字符串；参数名为
-//! 本地契约同名转发，未真实探测。mock 钉住：路径、方法、白名单转发、
-//! 本地有界校验（超界 400 不打上游）、上游 POST 面 GET 405、流式整包聚合。
+//! 上游路径/方法/参数名来自 fanqie.apk 7.4.7.32 dex 注解与
+//! Request 模型（2026-12-26 实测后按模型映射）。mock 钉住：路径、
+//! 方法、白名单转发、本地有界校验（超界 400 不打上游）、上游
+//! POST 面 GET 405、流式整包聚合、JSON body 参数。
 
 mod common;
 
@@ -30,7 +31,7 @@ const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
     (
         "GET",
         "/api/v1/search/full-content",
-        "query=x&offset=0&count=20",
+        "query=x&offset=0",
         "GET",
         "/reading/bookapi/search/full_content/v:version/",
     ),
@@ -44,7 +45,7 @@ const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
     (
         "GET",
         "/api/v1/search/after-read",
-        "book_id=123",
+        "book_id=123&group_id=456",
         "GET",
         "/reading/bookapi/search/after_read/v:version/",
     ),
@@ -65,7 +66,7 @@ const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
     (
         "POST",
         "/api/v1/search/vision",
-        "image_url=https%3A%2F%2Fexample.com%2Fa.jpg",
+        "tos_id=tos123",
         "POST",
         "/reading/bookapi/search/vision/v:version/",
     ),
@@ -79,14 +80,14 @@ const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
     (
         "GET",
         "/api/v1/search/user-info",
-        "user_id=123",
+        "query=x",
         "GET",
         "/reading/bookapi/search/user-info/v:version/",
     ),
     (
         "GET",
         "/api/v1/search/ai/common",
-        "scene=1",
+        "query=x",
         "GET",
         "/reading/ai_search_stream/common/v:version/",
     ),
@@ -163,7 +164,7 @@ const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
     (
         "POST",
         "/api/v1/search/ai-dict/content-feedback",
-        "feedback=1&query=x",
+        "feedback=1",
         "POST",
         "/reading/bookapi/ai_dict/content_feedback/v:version/",
     ),
@@ -191,13 +192,20 @@ async fn all_surfaces_hit_their_upstream_path_and_method() {
     // POST 面参数走 JSON body，不进 query；GET 面走 query。
     let vision = &requests[5];
     let sent: Value = serde_json::from_slice(&vision.body).expect("vision json body");
-    assert_eq!(sent["image_url"], json!("https://example.com/a.jpg"));
-    assert!(!vision.query.contains("image_url"), "{}", vision.query);
+    assert_eq!(sent["tos_id"], json!("tos123"));
+    assert!(!vision.query.contains("tos_id"), "{}", vision.query);
     assert!(
-        requests[0].query.contains("query=x"),
-        "{}",
+        requests[0].query.contains("q=x"),
+        "full_content model field is q: {}",
         requests[0].query
     );
+    // delete-message-range merges the pair into msg_id_list.
+    let delete: Value = serde_json::from_slice(&requests[15].body).expect("json");
+    assert_eq!(delete["msg_id_list"], json!(["m1", "m2"]));
+    // update-feedback maps to model names.
+    let feedback: Value = serde_json::from_slice(&requests[16].body).expect("json");
+    assert_eq!(feedback["msg_id"], json!("m1"));
+    assert_eq!(feedback["feedback_type"], json!(1));
     upstream.shutdown();
 }
 
@@ -246,7 +254,7 @@ async fn bounded_validation_rejects_without_upstream_call() {
         ),
         (
             "GET",
-            "/api/v1/search/full-content",
+            "/api/v1/search/reader-content",
             "query=x&count=101".into(),
         ),
         (
@@ -254,18 +262,10 @@ async fn bounded_validation_rejects_without_upstream_call() {
             "/api/v1/search/full-content",
             "query=x&offset=-1".into(),
         ),
-        ("GET", "/api/v1/search/user-info", "user_id=abc".into()),
-        ("GET", "/api/v1/search/after-read", "count=10".into()),
-        (
-            "POST",
-            "/api/v1/search/vision",
-            "image_url=ftp%3A%2F%2Fexample.com%2Fa.jpg".into(),
-        ),
-        (
-            "POST",
-            "/api/v1/search/vision",
-            "image_url=https%3A%2F%2Fuser%40example.com%2Fa.jpg".into(),
-        ),
+        ("GET", "/api/v1/search/user-info", String::new()),
+        ("GET", "/api/v1/search/after-read", "book_id=123".into()),
+        ("POST", "/api/v1/search/vision", String::new()),
+        ("POST", "/api/v1/search/vision", "tos_id=bad%20id".into()),
         (
             "POST",
             "/api/v1/search/ai/latest-messages",
@@ -274,7 +274,7 @@ async fn bounded_validation_rejects_without_upstream_call() {
         (
             "POST",
             "/api/v1/search/ai/update-feedback",
-            "message_id=m1&feedback=3".into(),
+            "message_id=m1&feedback=101".into(),
         ),
         (
             "POST",
@@ -284,7 +284,7 @@ async fn bounded_validation_rejects_without_upstream_call() {
         (
             "POST",
             "/api/v1/search/ai-dict/content-feedback",
-            "feedback=1".into(),
+            String::new(),
         ),
     ];
     for (method, path, query) in &cases {
@@ -405,4 +405,33 @@ async fn extra_path_segments_are_404() {
         let resp = dispatch(&server, &request("GET", path, "query=x")).await;
         assert_eq!(resp.status, 404, "GET {path}");
     }
+}
+
+#[tokio::test]
+async fn post_surfaces_accept_json_body_params() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0, "data": {}}))).await;
+    let dir = TempDir::new("search-ai-json-body");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+    // JSON body (the 2026-12-26 live test found it was ignored).
+    let mut req = request("POST", "/api/v1/search/ai/answer-card", "");
+    req.body = serde_json::to_vec(&json!({"query": "x", "scene": 1})).expect("json");
+    let resp = dispatch(&server, &req).await;
+    assert_eq!(resp.status, 200);
+    // Malformed / nested bodies are local 400, never upstream.
+    for bad in [b"not json".to_vec(), b"{\"query\":{\"a\":1}}".to_vec()] {
+        let mut req = request("POST", "/api/v1/search/ai/answer-card", "");
+        req.body = bad;
+        let resp = dispatch(&server, &req).await;
+        assert_eq!(resp.status, 400);
+    }
+    let requests: Vec<_> = upstream
+        .requests()
+        .into_iter()
+        .filter(|r| !is_identity_setup(r))
+        .collect();
+    assert_eq!(requests.len(), 1, "only the valid body reaches upstream");
+    let sent: Value = serde_json::from_slice(&requests[0].body).expect("json");
+    assert_eq!(sent["query"], json!("x"));
+    assert_eq!(sent["ai_answer_card_scene"], json!(1));
+    upstream.shutdown();
 }

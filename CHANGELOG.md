@@ -9,6 +9,29 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **P2 实测坏面修复（2026-12-26）**：按官方 7.4.7.32 APK dex 注解/请求
+  模型（只取接口事实、未运行未抄代码）重写 P2 猜测配方：漫画/听书/
+  TTS/字体补 `/v` 段与 `bookapi` 段、batch-play/playurl/streamtts/
+  bookname/interactive-point/backpack 改上游 POST JSON 数值 id；搜索/
+  AI/互动/阅读器工具字段按模型映射（after-read 必填
+  book_id+group_id+server_channel=38、vision 改 `tos_id`、user-info
+  改 `query`、bookcard `word` 必填、ttsinfo 改 `item_id` 必填等）；
+  AI common 流式多行 JSON 整包聚合；本地 POST 接受 JSON body 参数
+  （body 优先，≤16KiB/64 字段/标量）。真实探测 code=0：漫画四面、
+  batch-play、ttsinfo、streamtts-template、font/types、books/name、
+  dictionary、bookcard、reader-content、after-read、hot-tag、
+  topic-suggest、user-info、ai/common、interact conf/multi-info、
+  recommend-book、typo。仍坏如实标注（保留路由）：full-content 与
+  booklist/add 上游 404、newlist 101101、cell/rank 100103、
+  good-comments/baike/feedback-info/普通剧互动面 101116、
+  answer-card/post-chat-event 上游 HTTP 400、playurl 101139、
+  read-end 101115。本地契约变更：vision/user-info/ttsinfo/
+  streamtts-item/manga-conf/multi-full-image/interact-conf/
+  after-read/bookcard/read-end 必填项按上调整，`description` 书单
+  参数本地拒绝。
+
 ### Added
 
 - **P2 分类/榜单 + 书单 + 书籍辅助**：新增 19 条只读路由（`category/list|newbooklist|newlist|daily-ranklist|landing|cell|video-info|booklist`、`rank/random|sequence`、`booklists/{id}`、`books/{id}/rank|related-book|update-info|extra|last-page|good-comments|widget|name`）与 3 条默认关闭的书单账号写（`account/fanqie/booklist/add|info/update|relation/update`，随 `--account=write` 门控）。上游路径来自官方 7.4.7.32 APK dex 字符串静态抽取（只取接口事实，未运行、未抄代码）；参数名按既有同类 handler 类推、本地有界校验（超界 400 不打上游），**未真实探测、未用 Cookie**，仅 mock 契约测试。文档路径 80→102、注册 API 57→76，local_only 20→22，已登记 UPSTREAM §3.3。

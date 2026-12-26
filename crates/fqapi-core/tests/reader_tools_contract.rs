@@ -2,9 +2,9 @@
 //!
 //! 只读三面（词典/书卡/高亮）走公开路由 + 设备签名；写四面
 //! （correction/typo/unlock/read-end）走账号域，默认关 403、
-//! `--account=write` 才放行。上游路径/方法来自 fanqie.apk
-//! 7.4.7.32 静态字符串；全部 mock 验证，未真实探测、未用真实
-//! Cookie（测试 cookie 为假值）。
+//! `--account=write` 才放行。上游路径/方法/字段来自 fanqie.apk
+//! 7.4.7.32 dex 注解与 Request 模型（2026-12-26 实测后修正）；
+//! mock 验证，未用真实 Cookie（测试 cookie 为假值）。
 
 mod common;
 
@@ -55,7 +55,7 @@ async fn dictionary_bookcard_highlight_pin_upstream_paths() {
         &server,
         &get(
             "/api/v1/reader/dictionary",
-            &format!("word=%E4%BF%AE%E4%BB%99&book_id={BOOK}&item_id={ITEM}"),
+            &format!("word=%E4%BF%AE%E4%BB%99&book_id={BOOK}"),
         ),
     )
     .await;
@@ -88,12 +88,13 @@ async fn dictionary_bookcard_highlight_pin_upstream_paths() {
         "/reading/reader/annotation/query_dictionary/v:version/"
     );
     assert!(
-        calls[0].query.contains("word=%E4%BF%AE%E4%BB%99") || calls[0].query.contains("word=修仙"),
-        "dictionary query must carry word: {}",
+        calls[0].query.contains("query_word=%E4%BF%AE%E4%BB%99")
+            || calls[0].query.contains("query_word=修仙"),
+        "dictionary query must carry query_word: {}",
         calls[0].query
     );
+    assert!(calls[0].query.contains("query_type=0"));
     assert!(calls[0].query.contains(&format!("book_id={BOOK}")));
-    assert!(calls[0].query.contains(&format!("item_id={ITEM}")));
 
     assert_eq!(calls[1].method, "POST");
     assert_eq!(
@@ -101,9 +102,9 @@ async fn dictionary_bookcard_highlight_pin_upstream_paths() {
         "/reading/reader/annotation/get_bookcard/v:version/"
     );
     let body: Value = serde_json::from_slice(&calls[1].body).expect("bookcard json body");
-    assert_eq!(body["book_id"], json!(BOOK));
-    assert_eq!(body["item_id"], json!(ITEM));
-    assert_eq!(body["word"], json!("修仙"));
+    assert_eq!(body["book_id"], json!(7052671314246503454i64));
+    assert_eq!(body["item_id"], json!(7052671314246503455i64));
+    assert_eq!(body["reference_book_name"], json!("修仙"));
 
     assert_eq!(calls[2].method, "GET");
     assert_eq!(calls[2].path, "/reading/reader/book/highlight/v:version/");
@@ -122,7 +123,7 @@ async fn read_surfaces_reject_out_of_bounds_locally() {
     for (path, query) in [
         ("/api/v1/reader/dictionary", ""),
         ("/api/v1/reader/dictionary", "word=x&book_id=abc"),
-        ("/api/v1/reader/dictionary", "word=x&item_id=0"),
+        ("/api/v1/reader/dictionary", "word=x&query_type=9"),
         ("/api/v1/reader/bookcard", ""),
         ("/api/v1/reader/bookcard", "book_id=12345678901234567890"),
         ("/api/v1/reader/highlight", "item_id=1"),
@@ -197,7 +198,7 @@ async fn write_surfaces_pin_upstream_paths_and_cookie() {
         ),
         (
             "/api/v1/account/fanqie/reader/read-end",
-            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "item_id": ITEM}),
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "item_id": ITEM, "duration": 60}),
         ),
     ] {
         let resp = dispatch(&server, &post(path, body)).await;
@@ -225,12 +226,27 @@ async fn write_surfaces_pin_upstream_paths_and_cookie() {
             "cookie forwarded once for {expected}"
         );
         let body: Value = serde_json::from_slice(&call.body).expect("json body");
-        assert_eq!(body["book_id"], json!(BOOK), "{expected}");
-        assert_eq!(body["item_id"], json!(ITEM), "{expected}");
+        let ids = if expected.contains("typo") {
+            &body["feedback_data"]
+        } else {
+            &body
+        };
+        assert_eq!(ids["book_id"], json!(7052671314246503454i64), "{expected}");
+        assert_eq!(ids["item_id"], json!(7052671314246503455i64), "{expected}");
     }
     let correction: Value = serde_json::from_slice(&calls[0].body).expect("json");
-    assert_eq!(correction["text"], json!("此处应为「的」"));
-    assert_eq!(correction["para_index"], json!(3));
+    assert_eq!(correction["correct_info"], json!("此处应为「的」"));
+    assert_eq!(
+        correction["written_report_data"]["paragraph_index"],
+        json!(3)
+    );
+    let typo: Value = serde_json::from_slice(&calls[1].body).expect("json");
+    assert_eq!(
+        typo["feedback_data"]["written_report_data"]["correct_words"],
+        json!("错别字")
+    );
+    let read_end: Value = serde_json::from_slice(&calls[3].body).expect("json");
+    assert_eq!(read_end["duration"], json!(60));
     let unlock: Value = serde_json::from_slice(&calls[2].body).expect("json");
     assert!(unlock.get("text").is_none(), "unlock carries no text");
 
