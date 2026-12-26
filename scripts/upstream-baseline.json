@@ -128,6 +128,7 @@
   ],
   "local_only": [
     "src/endpoints/account_write.rs",
+    "src/endpoints/media_extra.rs",
     "src/endpoints/video/cache_sweep.rs",
     "src/endpoints/video/cenc_sample_entry.rs",
     "src/runtime/mod.rs",
@@ -140,6 +141,7 @@
     "tests/fixtures/ugc_paragraph_comments.json",
     "tests/fixtures/upstream_error_envelope.json",
     "tests/gzip_signature_input.rs",
+    "tests/media_extra_contract.rs",
     "tests/paragraph_reviews_contract.rs",
     "tests/parser_fuzz.rs",
     "tests/related_cdid_contract.rs",

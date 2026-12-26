@@ -128,7 +128,7 @@ fn patch_model_stream_keys(model: &mut Map<String, Value>) -> bool {
 
 /// patchPlayinfoKeys: the playinfo answer nests the streams in
 /// data[].video_model (a JSON string).
-fn patch_playinfo_keys(v: &mut Value) {
+pub(crate) fn patch_playinfo_keys(v: &mut Value) {
     let Some(root) = v.as_object_mut() else {
         return;
     };
@@ -157,7 +157,7 @@ fn patch_playinfo_keys(v: &mut Value) {
 
 /// patchEncryptedAudioKeys: the audio player host nests the streams in
 /// data.video_model_datas[].video_model (a JSON string).
-fn patch_encrypted_audio_keys(v: &mut Value) {
+pub(crate) fn patch_encrypted_audio_keys(v: &mut Value) {
     let Some(root) = v.as_object_mut() else {
         return;
     };

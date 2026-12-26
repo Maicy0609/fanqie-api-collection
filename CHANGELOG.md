@@ -9,6 +9,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- **漫画增强 + 听书/TTS 增强十一面（P2 #16/#17）**：新增
+  `GET /api/v1/manga/books/{book_id}/detail`、`/manga/conf`、
+  `/manga/multi-full-image`、`/manga/recommend`、`/audio/batch-play`、
+  `/audio/playurl`、`/audio/ttsinfo`、`/audio/streamtts/item`、
+  `/audio/streamtts/template`、`/reader/font`、`/reader/font/types`，
+  分别转发官方 `comic_tab/comic_detail/`、`reader/comic/conf/`、
+  `reader/multi_full_image/`、`reader/book/recommend_comic/`、
+  `bookapi/audio/batch_play|playurl/`、`reader/ttsinfo/`、
+  `media/streamtts/item|template/`、`reader/font/get|get_font_types/`。
+  上游路径事实来自 fanqie.apk 7.4.7.32 静态逆向报告（2026-12-26，
+  只抽路径、未抄代码）；参数名按既有漫画/听书面同名约定推断，
+  **未真实探测验证**，响应透传信封（播放类三面对已知 video_model
+  嵌套形状补 `key_hex`）。本地有界校验：id 纯数字 ≤19 位、批量 id
+  去重保序 ≤20 个、分页有界，超界 400 不打上游；参数白名单、不注入
+  Cookie。mock 契约测试钉住路由→上游路径映射。文档路径 80→91、
+  注册 API 57→68，local_only 20→22，已登记 UPSTREAM §3.3。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为
