@@ -19,6 +19,7 @@ pub mod dhcontent;
 pub mod discovery;
 pub mod full;
 pub mod home;
+pub mod interact;
 pub mod manga;
 pub mod media_extra;
 pub mod reader_video;
@@ -205,6 +206,7 @@ pub mod server {
         audio::register(s);
         video::register(s);
         reader_video::register(s);
+        interact::register(s);
         manga::register(s);
         discovery::register(s);
         media_extra::register(s);

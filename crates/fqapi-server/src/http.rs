@@ -287,7 +287,7 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
     };
 
     let body = inject_stored_cookie(&state, parts.uri.path(), body);
-    // Login-bound comment writes (剧评/弹幕/回复/digg) need the stored
+    // Login-bound writes (剧评/弹幕/回复/digg、互动 action/进度重置) need the stored
     // cookie upstream (2026-12-20 live finding). Hand it to core via an
     // internal header only for those routes and only while account
     // routes are enabled; the

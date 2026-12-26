@@ -76,6 +76,7 @@ ROUTE_REQUIRED = {
     ("GET", "/api/v1/audio/playurl"): {"book_id", "item_id"},
     ("GET", "/api/v1/audio/ttsinfo"): {"book_id"},
     ("GET", "/api/v1/audio/streamtts/item"): {"item_id"},
+    ("GET", "/api/v1/interact-novels/multi-info"): {"book_ids"},
     ("POST", "/api/v1/account/fanqie/shelf/add"): {"cookie", "book_id"},
     ("POST", "/api/v1/account/fanqie/shelf/delete"): {"cookie", "book_id"},
     ("POST", "/api/v1/account/fanqie/shelf/update"): {"cookie", "book_id", "group_name"},
@@ -146,6 +147,7 @@ SECTION_MODULES = {
     "书籍": ["book.rs", "comments.rs", "reader_video.rs", "discovery.rs"],
     "正文": ["content.rs", "full.rs", "dhcontent.rs", "toutiao.rs", "audio.rs", "audio_text.rs", "comments.rs"],
     "短剧": ["video.rs", "book.rs", "comments.rs"],
+    "互动小说与短剧增强": ["interact.rs"],
     "评论": ["comments.rs"],
     "漫画": ["manga.rs", "video.rs", "media_extra.rs"],
     "听书": ["audio.rs", "wkcontent.rs", "media_extra.rs"],
@@ -237,6 +239,12 @@ def router_segments(text: str) -> Set[str]:
     for match in re.finditer(r'((?:"[a-z0-9-]+"\s*(?:\|\s*)?)+)=>\s*', text):
         segments.update(re.findall(r'"([a-z0-9-]+)"', match.group(1)))
     segments.update(re.findall(r'==\s*"([a-z0-9-]+)"', text))
+    # Nested sub-routes match on `parts.get(n)` instead of a plain arm,
+    # so their segments appear as `Some("point") if ... =>`.
+    segments.update(re.findall(r'Some\("([a-z0-9-]+)"\)', text))
+    # Whole-tail slice patterns (`["conf"] => ...`) name their segment
+    # inside the array literal.
+    segments.update(re.findall(r'\["([a-z0-9-]+)"\]', text))
     return segments
 
 

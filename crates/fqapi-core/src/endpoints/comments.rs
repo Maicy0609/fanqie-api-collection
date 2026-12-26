@@ -579,7 +579,7 @@ struct PlayletCommentAddBody {
 /// Serialize login-bound writes with >=1s pacing (same policy as
 /// account writes): a buggy caller must not burst against the account.
 /// Guard is held across the upstream call by the caller.
-async fn write_gate(
+pub(crate) async fn write_gate(
     ctx: &Ctx,
 ) -> ApiResult<tokio::sync::MutexGuard<'static, Option<std::time::Instant>>> {
     static GATE: tokio::sync::Mutex<Option<std::time::Instant>> =
@@ -604,7 +604,7 @@ async fn write_gate(
 /// internal param dispatch fills from the server shell; caller query
 /// values are stripped there. Every caller value is bounded locally so
 /// an absurd id/enum/text never reaches the account-bound upstream.
-fn write_cookie_headers(params: &Params) -> ApiResult<Vec<(String, String)>> {
+pub(crate) fn write_cookie_headers(params: &Params) -> ApiResult<Vec<(String, String)>> {
     let cookie = params.get_str(INTERNAL_COOKIE_KEY);
     let cookie = cookie.trim();
     let has_session = cookie.split(';').any(|part| {
@@ -632,7 +632,7 @@ fn write_cookie_headers(params: &Params) -> ApiResult<Vec<(String, String)>> {
     Ok(headers)
 }
 
-fn numeric_id(name: &str, v: String) -> ApiResult<String> {
+pub(crate) fn numeric_id(name: &str, v: String) -> ApiResult<String> {
     let parsed: i64 = v
         .parse()
         .ok()
@@ -642,7 +642,7 @@ fn numeric_id(name: &str, v: String) -> ApiResult<String> {
     Ok(parsed.to_string())
 }
 
-fn optional_numeric_id(name: &str, v: String) -> ApiResult<Option<String>> {
+pub(crate) fn optional_numeric_id(name: &str, v: String) -> ApiResult<Option<String>> {
     if v.is_empty() {
         Ok(None)
     } else {
@@ -660,7 +660,7 @@ fn bounded_text(text: String) -> ApiResult<String> {
     Ok(text.trim().to_string())
 }
 
-fn strict_int(
+pub(crate) fn strict_int(
     name: &str,
     raw: String,
     default: i64,
