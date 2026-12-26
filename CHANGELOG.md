@@ -23,6 +23,15 @@
   字段，校验在取设备前完成。**未真实账号验证**，枚举 JSON 编码、
   条目 id 字符串编码与字段可选性待实机验收。文档路径 80→87，
   已登记 UPSTREAM §3.3。
+- **追更/书架辅助/阅读进度只读面 + 追更写面**：library 新增 6 个只读
+  resource（`chase_list`、`chase_shelf`、`shelf_check`、`shelf_panel`、
+  `progress_recent`、`progress_read_items`，9→15 个固定 RPC，参数本地
+  有界、超界 400 不打上游）；新增默认关闭的
+  `POST /api/v1/account/fanqie/chase/update`（单本加入/移出追更，随
+  `--account=write` 门控、串行限速）。配方来自官方 App 7.4.7.32 静态
+  检查（RpcOperation 路径/方法 + 请求模型字段），mock 契约测试钉住
+  形状，**未真实账号验证**。APK 的 `/bookshelf/count|exist` 经查是 App
+  本地 WiFi 传书服务器路由、非上游接口，不提供。文档路径 87→88。
 
 ### Changed
 
