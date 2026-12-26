@@ -292,11 +292,24 @@ fn handle_audio_batch_play<'a>(
 
 /// 听书播放地址：GET /api/v1/audio/playurl?book_id=&item_id=&tone_id=
 /// → 上游 `POST reading/bookapi/audio/playurl/`（AudioPlayURLRequest）。
+/// 单条面不接受 tone_id=0 的默认音色语义（2026-12-26 实测恒
+/// `101139 NO_THIS_TONE`，batch-play 同条目 tone_id=0 却 code=0 并
+/// 回填真实 tone_id）；须传真实音色 id（取 `/books/{id}/tones` 的
+/// tts_tones/audio_tones，或 batch-play 响应的 tone_id），缺失/为 0
+/// 本地 400，不发注定失败的上游包。
 fn handle_audio_playurl<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let book_id = required_id(&params.get_str("book_id"), "book_id")?;
         let item_id = required_id(&params.get_str("item_id"), "item_id")?;
-        let tone = tone_id(&params.get_str("tone_id"), Some("0"))?.expect("default tone");
+        let tone = match tone_id(&params.get_str("tone_id"), None)? {
+            Some(id) if id != "0" => id,
+            _ => {
+                return Err(ApiError::BadRequest(
+                    "tone_id参数必填且不能为0（单条playurl不接受默认音色，取/books/{book_id}/tones的真实音色id）"
+                        .to_string(),
+                ))
+            }
+        };
         upstream_post(
             ctx,
             "/reading/bookapi/audio/playurl/",

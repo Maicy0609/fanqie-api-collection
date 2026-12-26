@@ -95,7 +95,7 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 | `POST /api/v1/account/fanqie/reader/correction` | App 侧 reader/book/chapter/correction/v:version/ | 阅读器纠错（P2 #18）；`book_id`/`item_id`/`text` 必填，`para_index`/`correct_type`/`wrong_words`/`correct_words`/`context_content` 可选。载荷按官方模型（数值 id + `written_report_data`），不可逆未实测 |
 | `POST /api/v1/account/fanqie/reader/typo` | App 侧 reader/feedback/typo/ | 错别字反馈（嵌套 `feedback_data.written_report_data`）。2026-12-26 实测 code=0 |
 | `POST /api/v1/account/fanqie/reader/unlock` | App 侧 bookapi/item/content/unlock/v:version/ | 内容解锁，**可能消耗账号权益**；`book_id`/`item_id` 必填、`chapter_num` 可选，数值 id。未实测 |
-| `POST /api/v1/account/fanqie/reader/read-end` | App 侧 bookapi/permission/read_end/v:version/ | 读完权限上报；`book_id`/`item_id`/`duration`（秒，正数）必填。2026-12-26 实测 101115 PERMISSION_NOT_SATISFIED |
+| `POST /api/v1/account/fanqie/reader/read-end` | App 侧 bookapi/permission/read_end/v:version/ | 读完权限上报；`book_id`/`item_id`/`duration`（秒，正数）必填。2026-12-26 首章/进度章/末章 × duration 60/3600 多配方实测均 101115 PERMISSION_NOT_SATISFIED（达业务层、前置条件未满足、未落账） |
 
 **合规要求（硬约束）**：发送任何与真实 Cookie 账号关联的数据包前必须
 合规校验——参数与官方客户端正常请求一致、数值有界，绝不为了测试发

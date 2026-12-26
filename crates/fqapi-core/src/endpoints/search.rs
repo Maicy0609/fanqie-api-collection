@@ -285,6 +285,10 @@ pub fn register(s: &mut Server) {
 // baike 101116、ai/common 流式多行 JSON 本地解析失败、
 // answer-card/post-chat-event 上游 400；本版按模型字段映射
 // （Field.upstream）并把 ai/common 纳入流式聚合。
+// answer-card 已于 2026-12-26 深挖修通：必填组合为
+// conv_app_id=1000 + ai_answer_card_scene=1 + scene="search" +
+// event="user_query" + SSE Accept 头（缺省由本地补齐），实测
+// code=0；注入 Cookie 反而上游 400，故本组一律不注入 Cookie。
 //
 // 本地参数白名单有界校验，超界 400 且不打上游；POST 面本地
 // 参数可走 query 或 JSON body（dispatch 合并，body 优先）。
@@ -309,6 +313,9 @@ enum FieldKind {
     NumericId,
     /// 不透明 id（会话/消息）：`[A-Za-z0-9_-]{1,128}`。
     TokenId,
+    /// 搜索会话 id：真实 search_id 含 `#`/`@` 分隔符
+    /// （2026-12-26 实测），比 TokenId 多放行这两个字符。
+    SearchId,
     /// 有界整数（含端点）。
     Int(i64, i64),
     /// 分页游标：≤512 字符、无空白/控制字符。
@@ -372,7 +379,7 @@ struct Surface {
     msg_id_list: bool,
 }
 
-use FieldKind::{Cursor, Int, NumericId, Query, Text, TokenId};
+use FieldKind::{Cursor, Int, NumericId, Query, SearchId, Text, TokenId};
 
 const OFFSET: Field = opt("offset", Int(0, 100_000));
 const COUNT: Field = opt("count", Int(1, 100));
@@ -384,6 +391,7 @@ const SCENE: Field = opt("scene", TokenId);
 const CONV_APP_ID: Field = opt("conv_app_id", Int(0, 1_000_000));
 const CONV_USER_ID: Field = opt("conv_user_id", TokenId);
 const EVENT: Field = opt("event", TokenId);
+const SEARCH_ID: Field = opt("search_id", SearchId);
 
 const SURFACE_FULL_CONTENT: Surface = Surface {
     upstream_path: "/reading/bookapi/search/full_content/v:version/",
@@ -391,11 +399,7 @@ const SURFACE_FULL_CONTENT: Surface = Surface {
     stream: false,
     no_retry: false,
     // SearchRequest: q/offset/search_id (all strings upstream).
-    fields: &[
-        map(req("query", Query), "q"),
-        OFFSET,
-        opt("search_id", TokenId),
-    ],
+    fields: &[map(req("query", Query), "q"), OFFSET, SEARCH_ID],
     one_of: &[],
     msg_id_list: false,
 };
@@ -498,7 +502,7 @@ const SURFACE_USER_INFO: Surface = Surface {
         COUNT,
         OFFSET,
         opt("passback", Cursor),
-        opt("search_id", TokenId),
+        SEARCH_ID,
     ],
     one_of: &[],
     msg_id_list: false,
@@ -569,7 +573,7 @@ const SURFACE_AI_POST_CHAT_EVENT: Surface = Surface {
         EVENT,
         CONV_APP_ID,
         CONV_USER_ID,
-        opt("search_id", TokenId),
+        SEARCH_ID,
     ],
     one_of: &["text", "query"],
     msg_id_list: false,
@@ -645,16 +649,28 @@ const SURFACE_AI_ANSWER_CARD: Surface = Surface {
     method: "POST",
     stream: true,
     no_retry: true,
-    // AiSearchEventRequest again; scene maps to the
-    // AIAnswerCardScene enum field.
+    // AiSearchEventRequest again; local `scene` maps to the
+    // AIAnswerCardScene enum field, local `ai_scene` to the
+    // upstream string `scene`. Verified 2026-12-26: the working
+    // combination is conv_app_id=1000 + ai_answer_card_scene=1 +
+    // scene="search" + event="user_query" (+ SSE Accept header,
+    // added for stream surfaces in run_surface); any missing
+    // piece drew upstream HTTP 400, and injecting the account
+    // Cookie also drew 400, so defaults fill the combination and
+    // no Cookie is ever sent. Caller values override defaults.
     fields: &[
         req("query", Query),
-        map(opt("scene", Int(0, 1000)), "ai_answer_card_scene"),
+        map(
+            with_default(opt("scene", Int(0, 1000)), "1"),
+            "ai_answer_card_scene",
+        ),
         opt("conversation_id", TokenId),
-        EVENT,
-        CONV_APP_ID,
+        with_default(opt("event", TokenId), "user_query"),
+        with_default(opt("conv_app_id", Int(0, 1_000_000)), "1000"),
         CONV_USER_ID,
-        opt("search_id", TokenId),
+        SEARCH_ID,
+        opt("search_source_id", TokenId),
+        map(with_default(opt("ai_scene", TokenId), "search"), "scene"),
     ],
     one_of: &[],
     msg_id_list: false,
@@ -718,6 +734,8 @@ fn surface_param(params: &Params, name: &str) -> String {
         "req_id" => params.get_str("req_id"),
         "action_type" => params.get_str("action_type"),
         "current_msg_index" => params.get_str("current_msg_index"),
+        "ai_scene" => params.get_str("ai_scene"),
+        "search_source_id" => params.get_str("search_source_id"),
         _ => String::new(),
     }
 }
@@ -747,6 +765,14 @@ fn validate_field(field: &Field, raw: &str) -> ApiResult<Option<Value>> {
                 && value
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+        {
+            value.to_string()
+        }
+        SearchId
+            if value.len() <= 128
+                && value.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'#' | b'@')
+                }) =>
         {
             value.to_string()
         }
@@ -896,7 +922,7 @@ async fn run_surface(ctx: &Ctx, params: &Params, surface: &'static Surface) -> A
     }
 
     let mut p = crate::endpoints::home::reading724_params();
-    let (body, headers) = if surface.method == "POST" {
+    let (body, mut headers) = if surface.method == "POST" {
         let object: serde_json::Map<String, Value> = fields
             .into_iter()
             .map(|(name, value)| (name.to_string(), value))
@@ -915,6 +941,13 @@ async fn run_surface(ctx: &Ctx, params: &Params, surface: &'static Surface) -> A
         }
         (None, dragon_read_headers())
     };
+    if surface.stream {
+        // @Streaming surfaces expect an SSE Accept header;
+        // answer-card without it drew upstream HTTP 400 even
+        // with the full field combination (2026-12-26).
+        headers.push(("Accept".to_string(), "text/event-stream".to_string()));
+        headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
+    }
     let spec = UpstreamRequestSpec {
         mode: UpstreamMode::DeviceSigned,
         method: Some(surface.method.to_string()),

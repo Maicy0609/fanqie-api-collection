@@ -65,13 +65,13 @@ const CASES: &[(&str, &str, &str, &str, &[&str])] = &[
     ),
     (
         "/api/v1/audio/playurl",
-        "book_id=123&item_id=11",
+        "book_id=123&item_id=11&tone_id=7",
         "POST",
         "/reading/bookapi/audio/playurl/",
         &[
             "\"book_id\":123",
             "\"item_id\":11",
-            "\"tone_id\":0",
+            "\"tone_id\":7",
             "\"req_type\":0",
         ],
     ),
@@ -179,6 +179,15 @@ async fn media_extra_rejects_out_of_bounds_without_upstream() {
         (
             "/api/v1/audio/playurl",
             "book_id=123&item_id=11&tone_id=x".to_string(),
+        ),
+        // playurl tone_id=0/缺失上游恒 101139，本地 400 不打上游。
+        (
+            "/api/v1/audio/playurl",
+            "book_id=123&item_id=11".to_string(),
+        ),
+        (
+            "/api/v1/audio/playurl",
+            "book_id=123&item_id=11&tone_id=0".to_string(),
         ),
         ("/api/v1/audio/ttsinfo", String::new()),
         ("/api/v1/audio/streamtts/item", "book_id=123".to_string()),

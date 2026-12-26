@@ -106,7 +106,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | POST | `/api/v1/search/ai/clear-messages` | `conversation_id` | — | 清空 AI 会话消息（上游 `ai_search_stream/clear_messages/v:version/`）† |
 | POST | `/api/v1/search/ai/delete-message-range` | `start_message_id`/`end_message_id` 至少一个 | `conversation_id` | 删除 AI 消息区间（上游 `ai_search_stream/delete_chat_message_range/v:version/`，起止 id 合并为 `msg_id_list`；未实测，不可逆）† |
 | POST | `/api/v1/search/ai/update-feedback` | `message_id` `feedback` | `conversation_id` | AI 消息反馈（上游 `ai_search_stream/update_chat_message_feedback/v:version/`，`message_id`→`msg_id`、`feedback`→`feedback_type` 本地限定 0..2；未实测）† |
-| POST | `/api/v1/search/ai/answer-card` | `query` | `scene` `search_id` | AI 答案卡（上游 `POST @Streaming ai_answer_card_stream/v:version/`，`scene`→`ai_answer_card_scene`，流式聚合）。2026-12-26 实测上游 HTTP 400，必填组合未确证† |
+| POST | `/api/v1/search/ai/answer-card` | `query` | `scene`(1) `ai_scene`(search) `event`(user_query) `conv_app_id`(1000) `search_id` `search_source_id` `conversation_id` | AI 答案卡（上游 `POST @Streaming ai_answer_card_stream/v:version/`，`scene`→`ai_answer_card_scene`、`ai_scene`→上游字符串 `scene`，流式聚合）。必填组合 `conv_app_id=1000`+`ai_answer_card_scene=1`+`scene="search"`+`event="user_query"`+SSE `Accept: text/event-stream` 头由本地缺省补齐（调用方可覆盖），2026-12-26 实测 code=0；注入 Cookie 反而上游 HTTP 400，故不注入 Cookie。真实 `search_id` 含 `#`/`@`，本地校验放行（query 传入须百分号编码）† |
 | GET | `/api/v1/search/ai-dict/guess-query` | `query` | `book_id` `item_id` | AI 词典猜词（上游 `ai_dict/guess_your_query/v:version/`）† |
 | POST | `/api/v1/search/ai-dict/content-feedback` | `feedback` | `req_id` | AI 词典内容反馈（上游 `ai_dict/content_feedback/v:version/`，官方模型仅 `feedback`/`req_id`；`feedback` 本地限定 0..2，2026-12-26 实测 code=0）† |
 | GET | `/api/v1/category` | — | `category_tab`(1) | 分类首页（1 男频 / 2 女频） |
@@ -138,12 +138,13 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 方法与请求模型字段来自 fanqie.apk 7.4.7.32 dex 注解/模型静态抽取；
 2026-12-26 真实探测：reader-content/after-read/hot-tag/topic-suggest/
 user-info/ai-common/guess-query/content-feedback code=0，
-full-content 上游 404、baike `101116`、answer-card/post-chat-event
-上游 HTTP 400（见各行），会话类无合法 id 未测。本地 POST 参数可走
+full-content 上游 404、baike `101116`、post-chat-event
+上游 HTTP 400（见各行），answer-card 补齐必填组合（见该行）后
+code=0，会话类无合法 id 未测。本地 POST 参数可走
 JSON body 或 query（body 优先）；转发上游 GET 走 query、POST 走 JSON
 body。白名单外
 参数不转发，数值/长度本地有界（`query` ≤200 字符、`text` ≤2000、`count` 1..100、
-`offset` 0..100000、id 纯数字 ≤19 位、会话/消息 id `[A-Za-z0-9_-]{1,128}`），
+`offset` 0..100000、id 纯数字 ≤19 位、会话/消息 id `[A-Za-z0-9_-]{1,128}`、`search_id` 另放行 `#`/`@`），
 超界 400 且不打上游。不注入 Cookie，需要登录态的 AI 会话面可能被上游拒绝，
 业务码信封原样透传。上游 POST 面（vision、conversation-info、
 latest/load-more-messages 及写面 post/im-chat-event、clear-messages、
@@ -316,7 +317,7 @@ fanqie.apk 7.4.7.32 dex 注解/模型，2026-12-26 真实探测均 code=0
 | GET | `/api/v1/audio/play` | `item_ids` `book_id` | `tone_id`(0) | 播放源。`tone_id` 是音色 id，取 `/books/{book_id}/tones` 列表；缺省 0 为默认音色。timeline/wkcontent 的 `tone_id` 缺省 99 与此处不同，勿混用 |
 | GET | `/api/v1/audio/wkcontent/{item_ids}` | — | `genre` `tone_id` | 文稿 |
 | GET | `/api/v1/audio/batch-play` | `book_id` `item_ids` | `tone_id`(0) | 批量听书播放，转发官方 `POST bookapi/audio/batch_play/`（JSON `book_play_requests[]` 数值 id；2026-12-26 实测 code=0）；`item_ids` ≤20 个去重保序；已知 video_model 嵌套形状补 `key_hex` |
-| GET | `/api/v1/audio/playurl` | `book_id` `item_id` | `tone_id`(0) | 听书播放地址，转发官方 `POST bookapi/audio/playurl/`。2026-12-26 实测 `101139 NO_THIS_TONE`（同条目 batch-play code=0），单条面音色语义未确证，优先用 batch-play；同上补 `key_hex` |
+| GET | `/api/v1/audio/playurl` | `book_id` `item_id` `tone_id` | — | 听书播放地址，转发官方 `POST bookapi/audio/playurl/`。`tone_id` 必填且不能为 0：单条面不接受默认音色语义（tone_id=0 实测恒 `101139 NO_THIS_TONE`，batch-play 同条目 tone_id=0 却 code=0 并回填真实 tone_id），真实音色 id 取 `/books/{book_id}/tones` 的 `tts_tones`/`audio_tones` 或 batch-play 响应 `tone_id`；缺失/为 0 本地 400。2026-12-26 真实音色实测 code=0（main_url/video_model/book_tone 齐）；同上补 `key_hex` |
 | GET | `/api/v1/audio/ttsinfo` | `item_id` | `tone_id`(0) | TTS 信息，转发官方 `GET reader/ttsinfo/v`（2026-12-26 实测 code=0） |
 | GET | `/api/v1/audio/streamtts/item` | `book_id` `item_id` | `tone_id`(0) | 流式 TTS 单条，转发官方 `POST media/streamtts/item/`。2026-12-26 实测真实 tone 返回 code `102034` 带 stream/off 音频信息，tone=0 上游空 body；同上补 `key_hex` |
 | GET | `/api/v1/audio/streamtts/template` | — | `tone_id`(0) `sentence_template`(1) | 流式 TTS 模板，转发官方 `POST media/streamtts/template/`（2026-12-26 实测 code=0） |
@@ -325,8 +326,8 @@ fanqie.apk 7.4.7.32 dex 注解/模型，2026-12-26 真实探测均 code=0
 
 听书/TTS 增强七面（P2 #17，2026-12-26）与漫画增强同源同口径：
 路径与请求模型来自 APK dex 注解/模型，2026-12-26 真实探测
-batch-play/ttsinfo/streamtts-template/font-types code=0，playurl 与
-streamtts/item 见各行标注。响应透传信封（batch-play/playurl/
+batch-play/ttsinfo/streamtts-template/font-types/playurl（真实
+tone_id）code=0，streamtts/item 见各行标注。响应透传信封（batch-play/playurl/
 streamtts/item 额外对已知 video_model 嵌套形状补 `key_hex`，形状
 不符不改）。本地有界校验与白名单同漫画增强。
 
@@ -398,7 +399,7 @@ fanqie.apk 7.4.7.32 dex 注解/模型，2026-12-26 真实探测三面均 code=0�
 | POST | `/api/v1/account/fanqie/reader/correction` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：章节纠错，转发官方 `POST /reading/reader/book/chapter/correction/v:version/`（设备签名 + Cookie）；可选 `para_index`（≤100000）、`correct_type`、`wrong_words`/`correct_words`/`context_content`，`text` ≤500 字。载荷按官方模型（数值 id + `written_report_data`）；不可逆未实测 |
 | POST | `/api/v1/account/fanqie/reader/typo` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：错别字反馈，转发官方 `POST /reading/reader/feedback/typo/`（嵌套 `feedback_data.written_report_data`）；可选 `para_index`/`wrong_words`/`correct_words`/`context_content`。2026-12-26 实测 code=0 |
 | POST | `/api/v1/account/fanqie/reader/unlock` | `cookie` `book_id` `item_id` | **默认关闭、可能消耗账号权益**：内容解锁，转发官方 `POST /reading/bookapi/item/content/unlock/v:version/`；可选 `chapter_num`；不接受 `text`/`para_index`（带了本地 400）。载荷按官方模型数值 id；可能消耗权益未实测，开启前请确认 |
-| POST | `/api/v1/account/fanqie/reader/read-end` | `cookie` `book_id` `item_id` `duration` | **默认关闭、会改账号状态**：读完权限上报，转发官方 `POST /reading/bookapi/permission/read_end/v:version/`，`duration` 秒数必填为正（0 上游 `100103`）；不接受 `text`/`para_index`。2026-12-26 实测 `101115 PERMISSION_NOT_SATISFIED`（配方已达业务层，账号权限不足） |
+| POST | `/api/v1/account/fanqie/reader/read-end` | `cookie` `book_id` `item_id` `duration` | **默认关闭、会改账号状态**：读完权限上报，转发官方 `POST /reading/bookapi/permission/read_end/v:version/`，`duration` 秒数必填为正（0 上游 `100103`）；不接受 `text`/`para_index`。2026-12-26 多配方实测均 `101115 PERMISSION_NOT_SATISFIED`（首章/当前进度章/末章 × duration 60/3600、请求袋版本 70132/74732；duration=0 为 `100103` 参数校验），配方已达业务层，前置权限条件（账号/书籍状态）未满足时上游拒绝且不落账；APK 7.4.7.32 内无该请求构造方，官方触发条件未确证 |
 
 `resource` 只能是 `history`、`shelf_list`、`shelf_info`、`progress_list`、
 `progress_batch`、`folder_list`、`folder_detail`、`topping`、`tabs`。library 还接受

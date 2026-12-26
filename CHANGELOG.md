@@ -11,6 +11,24 @@
 
 ### Fixed
 
+- **AI answer-card 必填组合确证（2026-12-26 深挖）**：缺
+  `conv_app_id=1000`、`ai_answer_card_scene=1`、上游字符串
+  `scene="search"`、`event="user_query"` 任一或 SSE
+  `Accept: text/event-stream` 头均上游 HTTP 400，补齐后实测
+  code=0；注入账号 Cookie 反而 400，故不注入。本地缺省自动
+  补齐四字段（新本地参数 `ai_scene`→上游 `scene`，另接受
+  `search_source_id`，调用方传值覆盖缺省），流式面统一带
+  SSE Accept/Cache-Control 头。真实 `search_id` 含 `#`/`@`，
+  本地校验放行这两个字符（其余标点仍 400）。
+- **audio/playurl 音色语义确证（2026-12-26 深挖）**：单条面不接受
+  tone_id=0 默认音色（恒 `101139 NO_THIS_TONE`；batch-play 同条目
+  tone_id=0 code=0 并回填真实 tone_id，此前「真实音色」尝试取错
+  offline_tts_tones 的 id）。真实音色（tones 的 tts_tones /
+  batch-play 响应 tone_id）实测 code=0。本地契约变更：playurl
+  `tone_id` 改必填非零，缺失/为 0 本地 400 不打上游。reader/read-end
+  深挖多配方（首章/进度章/末章 × duration 60/3600、请求袋
+  70132/74732）均 `101115`，判定配方达业务层、前置权限条件未
+  满足，文档如实标注，未落账。
 - **P2 实测坏面修复（2026-12-26）**：按官方 7.4.7.32 APK dex 注解/请求
   模型（只取接口事实、未运行未抄代码）重写 P2 猜测配方：漫画/听书/
   TTS/字体补 `/v` 段与 `bookapi` 段、batch-play/playurl/streamtts/

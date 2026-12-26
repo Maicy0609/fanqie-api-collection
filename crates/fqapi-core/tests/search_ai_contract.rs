@@ -206,6 +206,19 @@ async fn all_surfaces_hit_their_upstream_path_and_method() {
     let feedback: Value = serde_json::from_slice(&requests[16].body).expect("json");
     assert_eq!(feedback["msg_id"], json!("m1"));
     assert_eq!(feedback["feedback_type"], json!(1));
+    // answer-card fills the verified required combination by
+    // default (2026-12-26 live code=0) and sends the SSE Accept
+    // header without any Cookie (Cookie drew upstream 400).
+    let card_req = &requests[17];
+    let card: Value = serde_json::from_slice(&card_req.body).expect("json");
+    assert_eq!(card["query"], json!("x"));
+    assert_eq!(card["ai_answer_card_scene"], json!(1));
+    assert_eq!(card["scene"], json!("search"));
+    assert_eq!(card["event"], json!("user_query"));
+    assert_eq!(card["conv_app_id"], json!(1000));
+    assert_eq!(card_req.header("accept"), Some("text/event-stream"));
+    assert_eq!(card_req.header("cache-control"), Some("no-cache"));
+    assert_eq!(card_req.header("cookie"), None);
     upstream.shutdown();
 }
 
@@ -433,5 +446,61 @@ async fn post_surfaces_accept_json_body_params() {
     let sent: Value = serde_json::from_slice(&requests[0].body).expect("json");
     assert_eq!(sent["query"], json!("x"));
     assert_eq!(sent["ai_answer_card_scene"], json!(1));
+    upstream.shutdown();
+}
+
+#[tokio::test]
+async fn answer_card_accepts_real_search_id_with_hash_and_at() {
+    // Real search_id values carry `#`/`@` separators; the local
+    // validator must not reject them (2026-12-26 live finding).
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0, "data": {}}))).await;
+    let dir = TempDir::new("search-ai-search-id");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+    let mut req = request("POST", "/api/v1/search/ai/answer-card", "");
+    req.body = serde_json::to_vec(&json!({
+        "query": "x",
+        "search_id": "abc123#def@456",
+        "search_source_id": "src1"
+    }))
+    .expect("json");
+    let resp = dispatch(&server, &req).await;
+    assert_eq!(resp.status, 200);
+    // Caller values override the answer-card defaults.
+    let resp = dispatch(
+        &server,
+        &request(
+            "POST",
+            "/api/v1/search/ai/answer-card",
+            "query=x&scene=2&ai_scene=book&event=click&conv_app_id=7&search_id=a%23b%40c",
+        ),
+    )
+    .await;
+    assert_eq!(resp.status, 200);
+    // Other punctuation / whitespace in search_id stays rejected.
+    let resp = dispatch(
+        &server,
+        &request(
+            "POST",
+            "/api/v1/search/ai/answer-card",
+            "query=x&search_id=bad%20id",
+        ),
+    )
+    .await;
+    assert_eq!(resp.status, 400);
+    let requests: Vec<_> = upstream
+        .requests()
+        .into_iter()
+        .filter(|r| !is_identity_setup(r))
+        .collect();
+    assert_eq!(requests.len(), 2, "400 must not reach upstream");
+    let first: Value = serde_json::from_slice(&requests[0].body).expect("json");
+    assert_eq!(first["search_id"], json!("abc123#def@456"));
+    assert_eq!(first["search_source_id"], json!("src1"));
+    let second: Value = serde_json::from_slice(&requests[1].body).expect("json");
+    assert_eq!(second["search_id"], json!("a#b@c"));
+    assert_eq!(second["ai_answer_card_scene"], json!(2));
+    assert_eq!(second["scene"], json!("book"));
+    assert_eq!(second["event"], json!("click"));
+    assert_eq!(second["conv_app_id"], json!(7));
     upstream.shutdown();
 }
