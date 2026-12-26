@@ -53,8 +53,9 @@
   `para_content`+`line_pos` 改本地必填（缺失上游回 101013），
   纯书签（form=1）与笔记（form=3）sync-add 由此可用；本地
   `item_version` 上限 32→128（真实值 49–50 字符曾被本地拒）。
-  仍未解：`excerpts/history` 上游恒回 101116（路径/参数袋多变体
-  均然，保留官方字面 `v:version` 路径）、`bookmarks/sync` del 侧
+  仍未解：`excerpts/history` 上游恒回 101116（补试 74732 签名袋+
+  Cookie 与 web 域+网页 Cookie 仍然，同族 excerpt/list 无 Cookie
+  code=0，判定上游服务坏/已下线，保留官方字面 `v:version` 路径）、`bookmarks/sync` del 侧
   对服务端分配 id 为 no-op（删条目用 `bookmarks/delete`，已验证）。
 
 ### Changed

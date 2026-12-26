@@ -106,7 +106,7 @@ WiFi 传书服务器路由而非上游接口，不提供），
 | `POST /api/v1/account/fanqie/recommend/series-feed` | App 侧 bookmall/cell/change/v（只读） | 参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 必填；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
 | `POST /api/v1/account/fanqie/bookmarks/list` | App 侧 reader/bookmark/list/（只读，默认开启） | `book_id` 必填，`limit` 默认 20（1..100）/`offset`/`next_id` 有界；真实账号验证 code=0 |
 | `POST /api/v1/account/fanqie/bookmarks/personal-list` | App 侧 reader/bookmark/personal_list/（只读，默认开启） | `limit` 默认 20（官方调用方取值）/`offset` 有界；真实账号验证 code=0 |
-| `POST /api/v1/account/fanqie/excerpts/history` | App 侧 bookapi/excerpt/history/v:version/（只读，默认开启） | 官方请求模型零字段，不接受分页参数；实测上游恒回 101116（多变体均然），语义未验证 |
+| `POST /api/v1/account/fanqie/excerpts/history` | App 侧 bookapi/excerpt/history/v:version/（只读，默认开启） | 官方请求模型零字段，不接受分页参数；实测上游恒回 101116（74732 袋+Cookie、web 域+网页 Cookie 等全变体均然，同族接口正常），判定上游坏/已下线，语义未验证 |
 | `POST /api/v1/account/fanqie/bookmarks/add` | App 侧 reader/bookmark/add/（写） | `bookmark_data` 1..20 条，枚举只接受官方值（JSON 数字），`para_content`+`line_pos` 必填、`position_info_v2` 服务端派生补齐，不接受 `item_info`；书签/划线建+删闭环验证 |
 | `POST /api/v1/account/fanqie/bookmarks/delete` | App 侧 reader/bookmark/del/（写） | `bookmark_ids` 数字 id 数组 1..100；自建条目删除恢复基线验证 |
 | `POST /api/v1/account/fanqie/bookmarks/delete-book` | App 侧 reader/bookmark/del_book/（写） | `book_ids` 数字 id 数组 1..100，删整本书全部书签；未真实账号验证 |

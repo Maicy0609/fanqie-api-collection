@@ -33,10 +33,14 @@
 //! SerializedNames draw 101003), entries need `position_info_v2`
 //! (derived in `entry_json`; without it pure-bookmark add fails
 //! 101013 and notes sync-add is a silent no-op), and excerpt/history
-//! returns 101116 SERVICE_ERROR for every path/bag variant tried
+//! returns 101116 SERVICE_ERROR for every variant tried
 //! (`v:version` literal like the verified rank_list/bookshelf
-//! routes, `v1`, `v`, minimal/full query bags, limit/offset) — kept
-//! at the official literal path, semantics unverified. Sync-delete
+//! routes, `v1`, `v`, minimal/full query bags, limit/offset, the
+//! 74732 signed bag with cookie, and the web domain with the web
+//! cookie; sibling excerpt/list answers code=0 without a cookie
+//! and excerpt_page 101108, so auth/recipe are not the cause) —
+//! judged an upstream outage/removal, kept at the official literal
+//! path, semantics unverified. Sync-delete
 //! was a no-op for server-assigned ids in every variant tried
 //! (numeric/string ids, tombstone entry, client-generated id);
 //! `bookmarks/delete` is the verified removal path.
