@@ -255,18 +255,18 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 | POST | `/api/v1/account/fanqie/comments/reply` | `cookie` `book_id` `item_id` `para_index` `para_content` `text` `reply_to_comment_id` `reply_to_user_id` | **默认关闭、会改账号状态**：段评回复，枚举服务端写死 group_type=15/data_type=1/commit_source=8、无 comment_type（配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）；可选 `reply_to_reply_id`（楼中楼）；带枚举字段本地 400 |
 | POST | `/api/v1/account/fanqie/recommend/channels` | `cookie` | **默认关闭、只读**：Cookie 个性化频道表（参数与 channel_tabs handler 一致，仅多 Cookie 头）；可选 `tab_type`；2026-12-19 实测跨条件 Jaccard 0.026 |
 | POST | `/api/v1/account/fanqie/recommend/series-feed` | `cookie` `cell_id` | **默认关闭、只读**：Cookie 个性化短剧 feed（参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 取首页/channels 的 cell）；可选 `tab_type`/`offset`；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
-| POST | `/api/v1/account/fanqie/chase/update` | `cookie` `book_id` `is_add` | **默认关闭、会改账号状态**：加入/移出追更（`is_add` true/false；可选 `book_type` 只接受 0–6、35；单本、串行限速同其它账号写；配方来自官方 App 7.4.7.32 静态检查，**未真实账号验证**） |
+| POST | `/api/v1/account/fanqie/chase/update` | `cookie` `book_id` `is_add` | **默认关闭、会改账号状态**：加入/移出追更（`is_add` true/false；可选 `book_type` 只接受 0–6、35；单本、串行限速同其它账号写；配方来自官方 App 7.4.7.32 静态检查；2026-12-26 真实账号 toggle+恢复验证，`book_type` 须为 JSON 数字） |
 | POST | `/api/v1/account/fanqie/subscribe/delete` | `cookie` `item_ids` | **默认关闭、会改账号状态**：删除订阅条目（1..=50 个数字 id，`all_select` 服务端写死 false、绝不整表删；可选 `tab_type` 1..=15 默认 7）。配方为 APK 7.4.7.32 静态 RPC 模型，**未真实账号验证** |
 | POST | `/api/v1/account/fanqie/urge/add` | `cookie` `book_id` `item_id` | **默认关闭、会改账号状态**：发起催更（可选 `urge_type` 0/1 默认 0）。配方为 APK 7.4.7.32 静态 RPC 模型，**未真实账号验证** |
-| POST | `/api/v1/account/fanqie/video-shelf/update` | `cookie` `book_id` `operate_type` | **默认关闭、会改账号状态**：短剧书架单条操作（`operate_type` 0 入架/1 出架/2 加分组/3 删分组，分组操作须 `group_name`；可选 `book_type` 默认 2=Watch）。配方为 APK 7.4.7.32 静态 RPC 模型，**未真实账号验证** |
+| POST | `/api/v1/account/fanqie/video-shelf/update` | `cookie` `book_id` `operate_type` | **默认关闭、会改账号状态**：短剧书架单条操作（`operate_type` 0 入架/1 出架/2 加分组/3 删分组，分组操作须 `group_name`；可选 `book_type` 默认 2=Watch）。配方为 APK 7.4.7.32 静态 RPC 模型；2026-12-26 真实账号入架/分组/出架闭环验证 |
 | POST | `/api/v1/account/fanqie/recommend` | `cookie` | **默认关闭、只读**：Cookie 个性化首页推荐（参数与 homepage handler 一致，仅多 Cookie 头）；可选 `tab_type`/`tab_index`/`offset`（offset 仅 0 有效，session 分页未打通），超界本地拒绝；2026-12-19 多轮对照实测个性化成立（跨条件 id Jaccard 0.00–0.02） |
-| POST | `/api/v1/account/fanqie/bookmarks/list` | `cookie` `book_id` | 读单本书的书签/划线/笔记（上游 `reader/bookmark/list/`）。可选 `limit`（默认 20，1..100）/`offset`（≤100000）/`next_id`；配方为 2026-12-26 官方 APK 静态证据，**未真实账号验证** |
-| POST | `/api/v1/account/fanqie/bookmarks/personal-list` | `cookie` | 按书聚合的个人书签概览（上游 `reader/bookmark/personal_list/`，含每书 bookmark/underline/notes 计数）。可选 `limit`（默认 20，官方调用方取值）/`offset`；未真实账号验证 |
-| POST | `/api/v1/account/fanqie/excerpts/history` | `cookie` | 跨书划线历史（上游 `bookapi/excerpt/history/v:version/`）。官方请求模型零字段，不接受分页参数（带 `limit`/`offset` 等本地 400）；未真实账号验证 |
-| POST | `/api/v1/account/fanqie/bookmarks/add` | `cookie` `bookmark_data` | **默认关闭、会改账号状态**：新增书签/划线/笔记（上游 `reader/bookmark/add/`），`bookmark_data` 1..20 条，每条必填 `book_id`/`item_id`，可选枚举 `bookmark_type`(1..3)/`bookmark_form_type`(1 书签/2 划线/3 笔记)/`line_type`(0..2)、`notes`(≤500 字)、`para_content`(≤2000 字)、`line_pos`；不接受 `item_info`/`position_info_v2`；未真实账号验证 |
-| POST | `/api/v1/account/fanqie/bookmarks/delete` | `cookie` `bookmark_ids` | **默认关闭、会改账号状态**：按 id 删书签（上游 `reader/bookmark/del/`），`bookmark_ids` 数字 id 数组 1..100；未真实账号验证 |
+| POST | `/api/v1/account/fanqie/bookmarks/list` | `cookie` `book_id` | 读单本书的书签/划线/笔记（上游 `reader/bookmark/list/`）。可选 `limit`（默认 20，1..100）/`offset`（≤100000）/`next_id`；配方为 2026-12-26 官方 APK 静态证据，真实账号验证 code=0 |
+| POST | `/api/v1/account/fanqie/bookmarks/personal-list` | `cookie` | 按书聚合的个人书签概览（上游 `reader/bookmark/personal_list/`，含每书 bookmark/underline/notes 计数）。可选 `limit`（默认 20，官方调用方取值）/`offset`；真实账号验证 code=0 |
+| POST | `/api/v1/account/fanqie/excerpts/history` | `cookie` | 跨书划线历史（上游 `bookapi/excerpt/history/v:version/`）。官方请求模型零字段，不接受分页参数（带 `limit`/`offset` 等本地 400）；2026-12-26 实测上游恒回 101116 SERVICE_ERROR（路径/参数袋多变体均然），语义未验证 |
+| POST | `/api/v1/account/fanqie/bookmarks/add` | `cookie` `bookmark_data` | **默认关闭、会改账号状态**：新增书签/划线/笔记（上游 `reader/bookmark/add/`），`bookmark_data` 1..20 条，每条必填 `book_id`/`item_id`，可选枚举 `bookmark_type`(1..3)/`bookmark_form_type`(1 书签/2 划线/3 笔记)/`line_type`(0..2)、`notes`(≤500 字)；`para_content`(≤2000 字)与 `line_pos` 必填（缺失上游回 101013，本地先 400），`position_info_v2` 由服务端按 `line_pos` 派生补齐（上游必填），不接受 `item_info`；书签/划线真实账号建+删闭环验证 |
+| POST | `/api/v1/account/fanqie/bookmarks/delete` | `cookie` `bookmark_ids` | **默认关闭、会改账号状态**：按 id 删书签（上游 `reader/bookmark/del/`），`bookmark_ids` 数字 id 数组 1..100；真实账号验证（自建条目删除恢复基线） |
 | POST | `/api/v1/account/fanqie/bookmarks/delete-book` | `cookie` `book_ids` | **默认关闭、会改账号状态**：删整本书的全部书签（上游 `reader/bookmark/del_book/`），`book_ids` 数字 id 数组 1..100；未真实账号验证 |
-| POST | `/api/v1/account/fanqie/bookmarks/sync` | `cookie` | **默认关闭、会改账号状态**：书签增删同步（上游 `reader/bookmark/sync/`），`add_bookmark_data`（≤20 条，形状同 add）与 `del_bookmark_ids`（≤100）至少一侧非空；未真实账号验证 |
+| POST | `/api/v1/account/fanqie/bookmarks/sync` | `cookie` | **默认关闭、会改账号状态**：书签增删同步（上游 `reader/bookmark/sync/`），`add_bookmark_data`（≤20 条，形状同 add）与 `del_bookmark_ids`（≤100）至少一侧非空；add 侧真实账号验证（划线/笔记），del 侧实测对服务端分配 id 为 no-op（多变体均然），删条目请用 `bookmarks/delete` |
 
 `resource` 只能是 `history`、`shelf_list`、`shelf_info`、`progress_list`、
 `progress_batch`、`folder_list`、`folder_detail`、`topping`、`tabs`、
@@ -280,7 +280,9 @@ library 还接受可选 `device_id`、`offset`、`book_type`、`book_ids`、
 `item_id`、`target_user_id`；其中 `progress_batch`/`shelf_panel`
 要求非空 `book_ids`，`folder_detail` 要求 `folder_id`。追更/书架
 辅助/阅读进度六面与订阅/催更/短剧书架四面配方均来自官方 App
-7.4.7.32 静态检查（路径/方法/请求模型字段），**未真实账号验证**；
+7.4.7.32 静态检查（路径/方法/请求模型字段），2026-12-26 真实账号
+只读实测 code=0（`progress_read_items`/`shelf_panel` 的 `book_type`
+须为 JSON 数字，字符串形分别回 100103/静默空数据）；
 `book_type` 只接受官方 ReadingBookType 值（0–6、35）；
 `subscribe_list` 可选 `offset`/`limit`（默认 15，1..=50）/`tab_type`
 （1..=15，默认 7）；`urge_get` 要求 `book_id`，可选 `item_id`/

@@ -491,11 +491,11 @@ fn build_call(
             // static inspection (facts only): POST
             // /reading/bookapi/chase_book/update/v:version/ with
             // UpdateChaseBookRequest {update_datas:[{book_id (string),
-            // is_add, book_type (ReadingBookType numeric string)}]}.
-            // Single-book only, bounded like the other account writes;
-            // not live-verified against a real account yet, so it stays
-            // behind the same --account=write gate + pacing as every
-            // other account write.
+            // is_add, book_type}]}. Live-verified 2026-12-26 (toggle
+            // + restore): book_type must be a JSON number — the
+            // numeric-string form drew 100103 PARAM_INVALID both ways.
+            // Single-book only, bounded like the other account writes,
+            // behind the same --account=write gate + pacing.
             let id = book_id()?;
             let is_add = input
                 .is_add
@@ -507,7 +507,7 @@ fn build_call(
             let payload = json!({"update_datas": [{
                 "book_id": id.to_string(),
                 "is_add": is_add,
-                "book_type": book_type.to_string(),
+                "book_type": book_type,
             }]});
             let body = serde_json::to_vec(&payload).unwrap_or_default();
             let (device_id, install_id) = device.unwrap_or(("0", "0"));

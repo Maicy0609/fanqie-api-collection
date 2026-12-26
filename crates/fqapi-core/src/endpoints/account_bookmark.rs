@@ -22,12 +22,24 @@
 //! Reads follow the account-history pattern (default on, closed by
 //! `--account=off`); writes are gated on `--account=write` exactly
 //! like `account_write`, share its serialization/pacing gate, and are
-//! never retried. Nothing here has been live-verified against a real
-//! account yet: the transport shape (reading724 query bag + signed
+//! never retried. The transport shape (reading724 query bag + signed
 //! headers + cookie, GET fields in query, POST JSON body) mirrors the
-//! already-verified account routes, but enum JSON encoding (numbers),
-//! entry `book_id`/`item_id` string encoding and field optionality
-//! still need a real-account acceptance pass.
+//! already-verified account routes.
+//!
+//! Live-verified 2026-12-26 (real account, restored to baseline):
+//! list/personal-list, bookmark/underline add+delete, notes sync-add;
+//! entry `book_id`/`item_id` string encoding confirmed. The same pass
+//! showed: enum fields go as numbers (their numeric-string
+//! SerializedNames draw 101003), entries need `position_info_v2`
+//! (derived in `entry_json`; without it pure-bookmark add fails
+//! 101013 and notes sync-add is a silent no-op), and excerpt/history
+//! returns 101116 SERVICE_ERROR for every path/bag variant tried
+//! (`v:version` literal like the verified rank_list/bookshelf
+//! routes, `v1`, `v`, minimal/full query bags, limit/offset) — kept
+//! at the official literal path, semantics unverified. Sync-delete
+//! was a no-op for server-assigned ids in every variant tried
+//! (numeric/string ids, tombstone entry, client-generated id);
+//! `bookmarks/delete` is the verified removal path.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -124,10 +136,10 @@ struct BookmarkRequest {
     del_bookmark_ids: Option<Vec<String>>,
 }
 
-/// Caller-facing subset of `ApiBookmarkData`. `item_info` and
-/// `position_info_v2` are deliberately not accepted: they are nested
-/// server-echo structures with no evidence a create call needs them,
-/// and accepting arbitrary nested JSON would defeat bounded input.
+/// Caller-facing subset of `ApiBookmarkData`. `item_info` is not
+/// accepted (server-echo structure); `position_info_v2` is not
+/// accepted either but is derived from `line_pos` in `entry_json`,
+/// because upstream requires it on create (live-verified).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BookmarkEntry {
@@ -225,7 +237,7 @@ fn entry_json(entry: &BookmarkEntry, now_ms: i64) -> Result<Value, Response> {
         ));
     }
     let item_version = entry.item_version.as_deref().unwrap_or("0");
-    if item_version.len() > 32 || !item_version.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+    if item_version.len() > 128 || !item_version.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
         return Err(failure(400, "item_version 格式无效"));
     }
     // The official client stamps entries with the current time; a
@@ -251,6 +263,10 @@ fn entry_json(entry: &BookmarkEntry, now_ms: i64) -> Result<Value, Response> {
         "book_id": book_id.to_string(),
         "item_id": item_id.to_string(),
         "bookmark_id": bookmark_id,
+        // Enums go as numbers despite their numeric-string
+        // SerializedNames: live check 2026-12-26, string enums drew
+        // 101003 PARAM_INVALID, numeric enums succeeded (with
+        // position_info_v2 below).
         "bookmark_type": bookmark_type,
         "bookmark_form_type": form_type,
         "line_type": line_type,
@@ -262,10 +278,20 @@ fn entry_json(entry: &BookmarkEntry, now_ms: i64) -> Result<Value, Response> {
     if let Some(notes) = notes {
         value["notes"] = json!(notes);
     }
-    if let Some(content) = para_content {
-        value["para_content"] = json!(content);
-    }
-    if let Some(pos) = &entry.line_pos {
+    // Live check 2026-12-26: entries without para_content/line_pos
+    // fail upstream (101013) for every form type, including pure
+    // bookmarks; reject locally with a clear message instead.
+    let Some(content) = para_content else {
+        return Err(failure(
+            400,
+            "para_content 必填（上游对无正文条目回 101013）",
+        ));
+    };
+    value["para_content"] = json!(content);
+    let Some(pos) = &entry.line_pos else {
+        return Err(failure(400, "line_pos 必填（上游对无位置条目回 101013）"));
+    };
+    {
         let start_para = pos.start_para_index.unwrap_or(0);
         let end_para = pos.end_para_index.unwrap_or(start_para);
         let start_word = pos.start_word_pos.unwrap_or(0);
@@ -295,6 +321,22 @@ fn entry_json(entry: &BookmarkEntry, now_ms: i64) -> Result<Value, Response> {
             "end_word_pos": end_word,
             "start_media_index": start_media,
             "end_media_index": end_media,
+        });
+        // position_info_v2 is required upstream (see module docs);
+        // derive it from line_pos the way server-echoed entries look:
+        // container = paragraph, element offset = word pos,
+        // element order = paragraph + 1.
+        value["position_info_v2"] = json!({
+            "start_container_index": start_para,
+            "start_element_index": 0,
+            "start_element_offset": start_word,
+            "end_container_index": end_para,
+            "end_element_index": 0,
+            "end_element_offset": end_word,
+            "order_info_v2": {
+                "start_element_order": start_para + 1,
+                "end_element_order": end_para + 1,
+            },
         });
     }
     Ok(value)

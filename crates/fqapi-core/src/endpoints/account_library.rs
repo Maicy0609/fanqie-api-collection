@@ -238,9 +238,11 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         // / ReadHistoryRecentRequest carry no fields, BookShelfCheckBook
         // Request is {book_id, identify_data}, panel info takes
         // {book_list:[{book_id, book_type}]}, read_item_list takes
-        // {book_type, book_id, clientItemProgressTime}. ReadingBookType
-        // serializes as its numeric string ("0"=Read .. "35").
-        // Not live-verified against a real account yet.
+        // {book_type, book_id, clientItemProgressTime}. Live-verified
+        // 2026-12-26: ReadingBookType in a JSON body must be a number
+        // (0=Read .. 35) despite its numeric-string SerializedName —
+        // the string form drew 100103 on read_item_list and silently
+        // empty data on panel_info; numeric returns real rows.
         Resource::ChaseList => ("GET", "/reading/bookapi/chase_book/list/v1/"),
         Resource::ChaseShelf => ("GET", "/reading/bookapi/bookshelf/chase_book/v1/"),
         Resource::ShelfCheck => ("GET", "/reading/bookapi/bookshelf/check/v1/"),
@@ -350,7 +352,7 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
                 .book_ids
                 .iter()
                 .filter_map(|id| numeric_id(id))
-                .map(|id| json!({"book_id": id, "book_type": input.book_type.to_string()}))
+                .map(|id| json!({"book_id": id, "book_type": input.book_type}))
                 .collect();
             body = Some(json!({"book_list": book_list}));
         }
@@ -359,7 +361,7 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
             // cache the app diffs against; an empty list asks for the
             // server's full read-item list for the book.
             body = Some(json!({
-                "book_type": input.book_type.to_string(),
+                "book_type": input.book_type,
                 "book_id": input.book_ids[0],
                 "clientItemProgressTime": [],
             }));

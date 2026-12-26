@@ -43,6 +43,20 @@
   `video/episode/add|del`、`video/series/upsert` 为创作者上传面不做。
   文档路径 88→91，library 固定只读 RPC 15→19。
 
+### Fixed
+
+- **P1 新增面真实账号实测修复（2026-12-26，全部恢复基线）**：
+  `progress_read_items`、`shelf_panel`、`chase/update` 的
+  `book_type` 改发 JSON 数字（字符串形分别回 100103/静默空数据/
+  100103，数字形真实返回/toggle 成功）；书签条目服务端按
+  `line_pos` 派生补齐上游必填的 `position_info_v2`，且
+  `para_content`+`line_pos` 改本地必填（缺失上游回 101013），
+  纯书签（form=1）与笔记（form=3）sync-add 由此可用；本地
+  `item_version` 上限 32→128（真实值 49–50 字符曾被本地拒）。
+  仍未解：`excerpts/history` 上游恒回 101116（路径/参数袋多变体
+  均然，保留官方字面 `v:version` 路径）、`bookmarks/sync` del 侧
+  对服务端分配 id 为 no-op（删条目用 `bookmarks/delete`，已验证）。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为

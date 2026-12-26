@@ -564,11 +564,11 @@ async fn chase_shelf_progress_read_resources_pin_upstream_recipes() {
         panel["book_list"][0]["book_id"],
         json!(7052671314246503454i64)
     );
-    assert_eq!(panel["book_list"][0]["book_type"], json!("0"));
+    assert_eq!(panel["book_list"][0]["book_type"], json!(0));
     assert_eq!(panel["book_list"].as_array().unwrap().len(), 2);
     let items: Value = serde_json::from_slice(&calls[5].body).expect("json");
     assert_eq!(items["book_id"], json!(BOOK));
-    assert_eq!(items["book_type"], json!("0"));
+    assert_eq!(items["book_type"], json!(0));
     assert_eq!(items["clientItemProgressTime"], json!([]));
 
     // Bounded locally: missing/extra book_ids never reach upstream.
@@ -638,7 +638,7 @@ async fn chase_update_is_gated_and_pins_update_datas() {
     let body: Value = serde_json::from_slice(&calls[0].body).expect("json");
     assert_eq!(body["update_datas"][0]["book_id"], json!(BOOK));
     assert_eq!(body["update_datas"][0]["is_add"], json!(true));
-    assert_eq!(body["update_datas"][0]["book_type"], json!("0"));
+    assert_eq!(body["update_datas"][0]["book_type"], json!(0));
     upstream.shutdown();
 }
 

@@ -206,7 +206,12 @@ async fn write_recipes_pin_upstream_bodies() {
         "server timestamp"
     );
     assert!(sent.get("item_info").is_none());
-    assert!(sent.get("position_info_v2").is_none());
+    // position_info_v2 is derived from line_pos (upstream requires it).
+    assert_eq!(sent["position_info_v2"]["start_container_index"], json!(3));
+    assert_eq!(
+        sent["position_info_v2"]["order_info_v2"]["start_element_order"],
+        json!(4)
+    );
 
     let body: Value = serde_json::from_slice(&calls[1].body).expect("json");
     assert_eq!(body["bookmark_ids"], json!([11, 22]), "List<Long> numbers");
@@ -259,6 +264,8 @@ async fn out_of_bounds_parameters_are_rejected_locally() {
             "/api/v1/account/fanqie/excerpts/history",
             json!({"cookie": FAKE_COOKIE, "offset": 20}),
         ),
+        // para_content/line_pos are required upstream (101013 without)
+        ("/api/v1/account/fanqie/bookmarks/add", entry(json!({}))),
         // enum ranges from the APK models
         (
             "/api/v1/account/fanqie/bookmarks/add",
