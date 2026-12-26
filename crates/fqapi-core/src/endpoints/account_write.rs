@@ -2,7 +2,8 @@
 //! recommendation. Shelf add/delete/update and progress sync were
 //! live-verified against a real account on 2026-12-19 and restored;
 //! paragraph comment add and reply were live-verified 2026-12-19/20.
-//! The cookie arrives
+//! Subscribe-delete / urge-add / video-shelf-update are APK 7.4.7.32
+//! static RPC recipes and are NOT yet live-verified. The cookie arrives
 //! in the POST body, is forwarded once, and is never logged or echoed.
 
 use serde::Deserialize;
@@ -16,6 +17,11 @@ use crate::upstream::http::account_transport;
 const WEB_ORIGIN: &str = "https://fanqienovel.com";
 const APP_ORIGIN: &str = "https://api5-normal-sinfonlineb.fqnovel.com";
 const RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
+/// Serialization + pacing gate shared by every account action
+/// (account_write and account_bookmark writes alike): one runs at a
+/// time and consecutive starts respect the pacing gap.
+pub(crate) static ACCOUNT_GATE: tokio::sync::Mutex<Option<std::time::Instant>> =
+    tokio::sync::Mutex::const_new(None);
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
@@ -30,6 +36,10 @@ pub enum Action {
     Recommend,
     RecommendChannels,
     RecommendSeriesFeed,
+    ChaseUpdate,
+    SubscribeDelete,
+    UrgeAdd,
+    VideoShelfUpdate,
 }
 
 impl Action {
@@ -44,6 +54,10 @@ impl Action {
             "/api/v1/account/fanqie/recommend" => Self::Recommend,
             "/api/v1/account/fanqie/recommend/channels" => Self::RecommendChannels,
             "/api/v1/account/fanqie/recommend/series-feed" => Self::RecommendSeriesFeed,
+            "/api/v1/account/fanqie/chase/update" => Self::ChaseUpdate,
+            "/api/v1/account/fanqie/subscribe/delete" => Self::SubscribeDelete,
+            "/api/v1/account/fanqie/urge/add" => Self::UrgeAdd,
+            "/api/v1/account/fanqie/video-shelf/update" => Self::VideoShelfUpdate,
             _ => return None,
         })
     }
@@ -58,6 +72,10 @@ impl Action {
             Self::Recommend => "recommend",
             Self::RecommendChannels => "recommend_channels",
             Self::RecommendSeriesFeed => "recommend_series_feed",
+            Self::ChaseUpdate => "chase_update",
+            Self::SubscribeDelete => "subscribe_delete",
+            Self::UrgeAdd => "urge_add",
+            Self::VideoShelfUpdate => "video_shelf_update",
         }
     }
 }
@@ -87,6 +105,13 @@ struct AccountWriteRequest {
     reply_to_comment_id: Option<String>,
     reply_to_user_id: Option<String>,
     reply_to_reply_id: Option<String>,
+    is_add: Option<bool>,
+    // Subscribe/urge/video-shelf writes (APK 7.4.7.32 RPC models);
+    // book_type is shared with chase/update (ReadingBookType).
+    item_ids: Option<Vec<String>>,
+    urge_type: Option<u32>,
+    operate_type: Option<u32>,
+    book_type: Option<u32>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -106,7 +131,7 @@ fn failure(status: u16, message: &str) -> Response {
     response(status, json!({"success": false, "error": message}))
 }
 
-fn numeric(value: Option<&str>) -> Option<i64> {
+pub(crate) fn numeric(value: Option<&str>) -> Option<i64> {
     let v = value?;
     if v.is_empty() || v.len() > 19 || !v.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -121,7 +146,7 @@ fn cookie_field<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-fn valid_cookie(cookie: &str) -> bool {
+pub(crate) fn valid_cookie(cookie: &str) -> bool {
     !cookie.is_empty()
         && cookie.len() <= 12 * 1024
         && cookie.bytes().all(|b| (0x20..=0x7e).contains(&b))
@@ -461,6 +486,51 @@ fn build_call(
                 device,
             ))
         }
+        Action::ChaseUpdate => {
+            // Chase-book add/remove. Recipe from com.dragon.read 7.4.7.32
+            // static inspection (facts only): POST
+            // /reading/bookapi/chase_book/update/v:version/ with
+            // UpdateChaseBookRequest {update_datas:[{book_id (string),
+            // is_add, book_type}]}. Live-verified 2026-12-26 (toggle
+            // + restore): book_type must be a JSON number — the
+            // numeric-string form drew 100103 PARAM_INVALID both ways.
+            // Single-book only, bounded like the other account writes,
+            // behind the same --account=write gate + pacing.
+            let id = book_id()?;
+            let is_add = input
+                .is_add
+                .ok_or_else(|| failure(400, "缺少 is_add（true=加入追更，false=移出）"))?;
+            let book_type = input.book_type.unwrap_or(0);
+            if !matches!(book_type, 0..=6 | 35) {
+                return Err(failure(400, "book_type 超出允许范围"));
+            }
+            let payload = json!({"update_datas": [{
+                "book_id": id.to_string(),
+                "is_add": is_add,
+                "book_type": book_type,
+            }]});
+            let body = serde_json::to_vec(&payload).unwrap_or_default();
+            let (device_id, install_id) = device.unwrap_or(("0", "0"));
+            let query = format!(
+                "aid=1967&app_name=novelapp&device_platform=android&version_code=73932&version_name=7.3.9.32&device_id={device_id}&iid={install_id}"
+            );
+            let mut headers = Manager::new().generate_headers(&query, Some(&body));
+            headers.push(("Cookie".into(), cookie.to_owned()));
+            headers.push((
+                "User-Agent".into(),
+                crate::upstream::client::DEFAULT_USER_AGENT.into(),
+            ));
+            headers.push((
+                "Content-Type".into(),
+                "application/json; charset=utf-8".into(),
+            ));
+            Ok(UpstreamCall {
+                method: "POST",
+                url: format!("{app_origin}/reading/bookapi/chase_book/update/v1/?{query}"),
+                headers,
+                body: Some(body),
+            })
+        }
         Action::Recommend => {
             // Read-only. Parameters mirror the existing homepage handler
             // exactly (reading724 bag + homepage fields); the only added
@@ -686,6 +756,148 @@ fn build_call(
                 cookie,
             ))
         }
+        Action::SubscribeDelete => {
+            // DelUserSubscribeItemRequest (APK 7.4.7.32 static model +
+            // call sites). all_select is pinned false and not_del empty:
+            // this route deletes exactly the listed items, never a
+            // whole-tab wipe. tab_type is the SubscribeListTabType enum
+            // (1..=15; observed list sites use 7/8).
+            let ids = input
+                .item_ids
+                .as_deref()
+                .filter(|v| !v.is_empty() && v.len() <= 50)
+                .ok_or_else(|| failure(400, "item_ids 须为 1..=50 个数字 id"))?;
+            if ids.iter().any(|id| numeric(Some(id)).is_none()) {
+                return Err(failure(400, "item_ids 必须是数字 id"));
+            }
+            let tab_type = input.tab_type.unwrap_or(7);
+            if !(1..=15).contains(&tab_type) {
+                return Err(failure(400, "tab_type 超出官方枚举范围"));
+            }
+            let payload = json!({
+                "item_id": ids,
+                "all_select": false,
+                "not_del_item_id": [],
+                "is_online": false,
+                "tab_type": tab_type,
+            });
+            Ok(app_rpc_call(
+                app_origin,
+                "/reading/user/subscribe/delete/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
+        }
+        Action::UrgeAdd => {
+            // AddUrgeUpdateRequest: official call sites set book_id +
+            // item_id and leave urge_type at its 0 default.
+            let id = book_id()?;
+            let item = numeric(input.item_id.as_deref())
+                .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
+            let urge_type = input.urge_type.unwrap_or(0);
+            if urge_type > 1 {
+                return Err(failure(400, "urge_type 超出官方取值范围"));
+            }
+            let payload = json!({
+                "book_id": id.to_string(),
+                "item_id": item.to_string(),
+                "urge_type": urge_type,
+            });
+            Ok(app_rpc_call(
+                app_origin,
+                "/reading/ugc/urge_update/add/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
+        }
+        Action::VideoShelfUpdate => {
+            // UpdateBookShelfVideoInfoRequest with a single
+            // UpdateBookShelfVideo entry. operate_type is
+            // VideoShelfOperateType (0 AddShelf, 1 DelShelf,
+            // 2 AddGroup, 3 DelGroup); book_type is ReadingBookType
+            // (2 Watch for short series). Group ops need group_name.
+            // Legacy top-level book_id_list/modify_time/shark_extra
+            // stay unset, as in the observed call sites.
+            let id = book_id()?;
+            let operate_type = input
+                .operate_type
+                .filter(|v| *v <= 3)
+                .ok_or_else(|| failure(400, "operate_type 须为 0..=3"))?;
+            let book_type = input.book_type.unwrap_or(2);
+            if !matches!(book_type, 0..=6 | 35) {
+                return Err(failure(400, "book_type 超出官方枚举范围"));
+            }
+            let group_name = input
+                .group_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
+            if matches!(operate_type, 2 | 3) && group_name.is_none() {
+                return Err(failure(400, "分组操作须带 group_name"));
+            }
+            if group_name.is_some_and(|v| v.chars().count() > 32) {
+                return Err(failure(400, "group_name 过长"));
+            }
+            let mut entry = json!({
+                "book_id": id.to_string(),
+                "book_type": book_type,
+                "modify_time": now_ms,
+                "video_shelf_operate_type": operate_type,
+            });
+            if let Some(name) = group_name {
+                entry["group_name"] = json!(name);
+            }
+            let payload = json!({
+                "update_bookshelf_video_list": [entry],
+                "is_cancelled": false,
+            });
+            Ok(app_rpc_call(
+                app_origin,
+                "/reading/bookapi/bookshelf/video/update/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
+        }
+    }
+}
+
+/// Signed App RPC POST (JSON model body) for the subscribe/urge/
+/// video-shelf writes. Query bag mirrors the account_library reads
+/// (73932, real device/iid) so the account family stays on one
+/// profile; recipes are APK 7.4.7.32 static facts, not yet
+/// live-verified against a real account.
+fn app_rpc_call(
+    app_origin: &str,
+    path: &str,
+    cookie: &str,
+    payload: &Value,
+    device: Option<(&str, &str)>,
+) -> UpstreamCall {
+    let body = serde_json::to_vec(payload).unwrap_or_default();
+    let (device_id, install_id) = device.unwrap_or(("0", "0"));
+    let query = format!(
+        "aid=1967&app_name=novelapp&device_platform=android\
+         &version_code=73932&version_name=7.3.9.32\
+         &device_id={device_id}&iid={install_id}"
+    );
+    let mut headers = Manager::new().generate_headers(&query, Some(&body));
+    headers.push(("Cookie".into(), cookie.to_owned()));
+    headers.push((
+        "User-Agent".into(),
+        crate::upstream::client::DEFAULT_USER_AGENT.into(),
+    ));
+    headers.push((
+        "Content-Type".into(),
+        "application/json; charset=utf-8".into(),
+    ));
+    UpstreamCall {
+        method: "POST",
+        url: format!("{app_origin}{path}?{query}"),
+        headers,
+        body: Some(body),
     }
 }
 
@@ -739,10 +951,14 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
     let device = if matches!(
         action,
         Action::CommentAdd
+            | Action::ChaseUpdate
             | Action::CommentReply
             | Action::Recommend
             | Action::RecommendChannels
             | Action::RecommendSeriesFeed
+            | Action::SubscribeDelete
+            | Action::UrgeAdd
+            | Action::VideoShelfUpdate
     ) {
         match ctx.pool.get().await {
             Ok(d) => Some((d.device_id.clone(), d.install_id.clone())),
@@ -763,8 +979,6 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
     // cookie-bearing recommend alike) runs at a time, the guard covering
     // the upstream call below, and consecutive starts must respect the
     // pacing gap so a buggy caller cannot burst against the account.
-    static ACCOUNT_GATE: tokio::sync::Mutex<Option<std::time::Instant>> =
-        tokio::sync::Mutex::const_new(None);
     let mut gate = ACCOUNT_GATE.lock().await;
     if ctx.account_write_pacing_ms > 0
         && gate.is_some_and(|t| {

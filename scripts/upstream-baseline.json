@@ -127,10 +127,12 @@
     "src/network_proxy_tests.rs"
   ],
   "local_only": [
+    "src/endpoints/account_bookmark.rs",
     "src/endpoints/account_write.rs",
     "src/endpoints/video/cache_sweep.rs",
     "src/endpoints/video/cenc_sample_entry.rs",
     "src/runtime/mod.rs",
+    "tests/account_bookmark_contract.rs",
     "tests/account_write_contract.rs",
     "tests/batch_read_contract.rs",
     "tests/book_series_comments_fallback.rs",

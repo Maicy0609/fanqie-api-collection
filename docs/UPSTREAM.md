@@ -350,7 +350,11 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 
 | 独立维护 | `src/endpoints/book.rs`、`src/endpoints/router.rs` | 批量只读 `chapter_infos`（2026-12-24）：协议事实引 ui70/novel-core（GPL-3.0）提交 `8828951` 的静态审计——官方 `directory/all_infos/v` 50 章/片，DeviceSigned + reading724 参数袋 + Cronet 头 + cdid；实现独立重写，未抄上游代码或字面值。与上游有意不同：总上限 100 个 id（≤2 片、顺序请求，上游无总上限）、不发送 `klink_egdi`（实机 code=0 证明可省）、参数白名单本地校验（纯数字、去重保序、超限 400）、部分片失败保留成功片并标记 `partial`/`failed_slices`、`data` 非数组/对象或片间形状不一致显式记失败不静默丢。`infos` 为静态保留段先于 id 段拦截。契约测试为本地独有 `tests/batch_read_contract.rs`（mock 上游）。**实机状态**：`chapters/infos` 2026-12-24 code=0 已验证，capabilities 签名路由表暂不登记。同批的 `books/batch`（官方 `bookapi/multi-detail/v`）多配方（单数 `book_id`+五固定参数、params 三 host 回退、批准抄入的 `klink_egdi`）与已保存 Cookie 注入后上游仍空响应，已于 2026-12-25 砍除（路由显式 404、klink 常量与 stored-cookie 特殊处理一并移除，登录绑定写注入保留） | **有**：新增 `GET /api/v1/chapters/infos`；`books/batch` 不存在（404）；单本/单章路由不变 |
 
+| 独立维护 | `src/endpoints/account_bookmark.rs`、`tests/account_bookmark_contract.rs`（均 local_only）、`src/dispatch.rs`、`src/endpoints/mod.rs` | 账号书签/划线/笔记 + 划线历史（2026-12-26）：配方来自官方 com.dragon.read 7.4.7.32 APK 静态分析（dex 中 KMP RPC 路径字符串 `$GET/$POST /reading/reader/bookmark/list|personal_list|add|del|del_book|sync/`、`$GET /reading/bookapi/excerpt/history/v:version/`，请求模型字段/@SerializedName/枚举值；只取接口事实、未抄代码）。只读三面默认开启、写四面随 `--account=write` 门控并与 account_write 共用串行+pacing 门（`ACCOUNT_GATE` 上提为 pub(crate) 共享，`numeric`/`valid_cookie` 同步共享）；参数本地有界（limit 1..100 默认 20、offset ≤100000、条目 ≤20、id 列表 ≤100、枚举只接受官方值、notes ≤500 字/para_content ≤2000 字），不接受 `item_info`/`position_info_v2` 嵌套回显结构；history 官方请求零字段故不接受分页参数。新增 2 个 local_only（local_only 20→22，identical/deviates 不变）。**未真实账号验证** | **有**：新增 7 条 account 路由（3 只读默认开、4 写默认关） |
 | 独立维护 | `src/endpoints/video.rs` | 短剧 `codec_fallback=1` 换 AVC（2026-12-25）：解码失败客户端带参重请求时强制 generic AVC ladder（fallback URL 字段级改写 `codec_type=3`、去 `encode_user_tag`），兼容性优先选流，`variants[]` 每档新增固定字段 `codec`；拿不到 AVC 保持原选流。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。`video.rs` 本已是 deviates，基线计数不变。已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流 | **有**：新增可选参数与 variants 字段，不带参行为不变 |
+| 独立维护 | `src/endpoints/account_library.rs`、`src/endpoints/account_write.rs`（local_only）、`tests/account_write_contract.rs`（local_only） | 订阅/催更 + 短剧书架（2026-12-26）：只读面进 library resource（subscribe_list/urge_get/video_shelf_list/video_shelf_info），写面三条默认关闭须 `--account=write`（subscribe/delete、urge/add、video-shelf/update，串行 + 1 秒 pacing、参数本地有界、订阅删除 all_select 写死 false）。配方源自官方 APK 7.4.7.32 静态事实（RpcOperation 路径、请求模型 SerializedName 字段、枚举值与调用点赋值，只取接口事实、实现自写、未抄代码）；`video/episode/add|del` 与 `video/series/upsert` 为创作者上传面不做。两文件本已是 deviates/local_only，基线计数不变。**未真实账号验证**，首次真实测试须单独批准 | **有**：新增 4 个只读 resource 与 3 条默认关闭的账号写路由（文档路径 88→91） |
+
+| 独立维护 | `src/endpoints/account_library.rs`、`src/endpoints/account_write.rs`（local_only）、`tests/account_write_contract.rs`（local_only） | 追更/书架辅助/阅读进度面（2026-12-26）：library 新增 6 个只读 resource（chase_list/chase_shelf/shelf_check/shelf_panel/progress_recent/progress_read_items），account_write 新增默认关闭的 chase/update 单本写面。配方事实引官方 App com.dragon.read 7.4.7.32 静态检查（RpcOperation 注解路径/方法 + 请求模型 SerializedName 字段；只取接口事实、未抄代码、未运行 App）；APK 字符串 `/bookshelf/count|exist` 经引用点核查为 App 本地 WiFi 传书服务器（DragonServer）路由而非上游接口，故不实现。两文件本已是 deviates/local_only，基线计数不变。mock 契约测试钉住形状，未真实账号验证 | **有**：新增 6 个只读 resource 与 1 条默认关闭的账号写路径（文档路径 87→88） |
 
 ### 3.4 与上游一致的源文件（逐字节一致）
 
@@ -368,14 +372,14 @@ for p in $(git -C /path/to/fqapp ls-tree -r --name-only 11f463a9 rust/src rust/t
 done
 ```
 
-当前本地 `src/` 有 86 个文件：49 个 identical、33 个 deviates、4 个 local_only。
-`tests/` 有 35 个文件：13 个 identical、6 个 deviates、16 个 local_only；`testdata/` 6 个文件全部
+当前本地 `src/` 有 87 个文件：49 个 identical、33 个 deviates、5 个 local_only。
+`tests/` 有 36 个文件：13 个 identical、6 个 deviates、17 个 local_only；`testdata/` 6 个文件全部
 identical。identical 合计 68 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
 not_ported 文件未进入本地 `src/`。
 
 **这份一致性由 CI 强制。** `scripts/upstream-baseline.json` 按 blob 哈希钉住
-`11f463a9` 的 68 个一致文件，并登记 39 个偏离、5 个不搬、20 个本地独有
-（`src/runtime/mod.rs`、`src/endpoints/account_write.rs`、`src/endpoints/video/{cache_sweep,cenc_sample_entry}.rs`、`tests/{account_write_contract,batch_read_contract,book_series_comments_fallback,gzip_signature_input,paragraph_reviews_contract,parser_fuzz,related_cdid_contract,response_fixtures,search_suggest_contract,series_batch_contract,sign_vectors}.rs` 与 `tests/fixtures/` 下 5 个 JSON）；
+`11f463a9` 的 68 个一致文件，并登记 39 个偏离、5 个不搬、22 个本地独有
+（`src/runtime/mod.rs`、`src/endpoints/account_{write,bookmark}.rs`、`src/endpoints/video/{cache_sweep,cenc_sample_entry}.rs`、`tests/{account_write_contract,account_bookmark_contract,batch_read_contract,book_series_comments_fallback,gzip_signature_input,paragraph_reviews_contract,parser_fuzz,related_cdid_contract,response_fixtures,search_suggest_contract,series_batch_contract,sign_vectors}.rs` 与 `tests/fixtures/` 下 5 个 JSON）；
 `scripts/check_upstream_blobs.py` 只凭工作树复核（不需要网络，也不需要上游检出），
 在 CI 的 `api doc + client` job 里与文档契约检查并列运行。它会在四种情况下失败：
 应一致的文件被改动或消失、不搬清单里的文件出现、登记的偏离消失、以及
@@ -440,7 +444,7 @@ Phase 0 时 47 个源文件逐字节一致；Phase 2 之后 `server.rs` 与 `dev
 `server.rs` 的既有偏离，第 10 批重打了 `endpoints/video.rs` 的 `apply_cenc_index`。
 当时偏离文件仍是八个；随后 metrics 与技术债清理新增
 `upstream/mod.rs`、`upstream/playback_routes.rs`、`endpoints/base.rs` 三个 deviates，
-当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，漫画解密优先（2026-12-20）新增 `endpoints/manga.rs` 1 个 deviates，Cookie 探测（2026-12-20）新增 `endpoints/account_library.rs` 1 个 deviates，core 日志审计全修（2026-12-24）新增 `device/register.rs`、`endpoints/account_history.rs`、`endpoints/audio.rs`、`endpoints/shuqi/toc.rs`、`upstream/cm.rs`、`upstream/http.rs`、`upstream/playback_trace.rs` 7 个 deviates，`{cdid}`/`{openudid}` 占位符还原（2026-12-24）新增 `endpoints/util.rs` 1 个 deviates 与 `tests/related_cdid_contract.rs` 1 个 local_only，批量只读（2026-12-24）新增 `endpoints/book.rs` 1 个 deviates 与 `tests/batch_read_contract.rs` 1 个 local_only，当前 identical 68 / deviates 39 / local_only 20。
+当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，漫画解密优先（2026-12-20）新增 `endpoints/manga.rs` 1 个 deviates，Cookie 探测（2026-12-20）新增 `endpoints/account_library.rs` 1 个 deviates，core 日志审计全修（2026-12-24）新增 `device/register.rs`、`endpoints/account_history.rs`、`endpoints/audio.rs`、`endpoints/shuqi/toc.rs`、`upstream/cm.rs`、`upstream/http.rs`、`upstream/playback_trace.rs` 7 个 deviates，`{cdid}`/`{openudid}` 占位符还原（2026-12-24）新增 `endpoints/util.rs` 1 个 deviates 与 `tests/related_cdid_contract.rs` 1 个 local_only，批量只读（2026-12-24）新增 `endpoints/book.rs` 1 个 deviates 与 `tests/batch_read_contract.rs` 1 个 local_only，账号书签/划线（2026-12-26）新增 `endpoints/account_bookmark.rs` 与 `tests/account_bookmark_contract.rs` 2 个 local_only，当前 identical 68 / deviates 39 / local_only 22。
 ---
 
 ## 4. Phase 0 验证记录

@@ -9,6 +9,55 @@
 
 ## [Unreleased]
 
+### Added
+
+- **账号书签/划线/笔记 + 划线历史**：新增 7 条 account 路由——只读
+  `bookmarks/list`（单书）、`bookmarks/personal-list`（按书聚合计数）、
+  `excerpts/history`（跨书划线历史，官方请求模型零字段、不接受分页参数）
+  默认开启；写面 `bookmarks/add|delete|delete-book|sync` 须
+  `--account=write`，与既有账号写共用串行+pacing 门。配方来自官方
+  com.dragon.read 7.4.7.32 APK 静态分析（dex 路径字符串 + 请求模型
+  字段/@SerializedName/枚举值，2026-12-26），参数本地有界校验
+  （limit 1..100、条目 ≤20、id 列表 ≤100、枚举只接受官方值），
+  mock 契约测试钉住 method/path/query/body；每条路由只接受自身
+  字段，校验在取设备前完成。**未真实账号验证**，枚举 JSON 编码、
+  条目 id 字符串编码与字段可选性待实机验收。文档路径 80→87，
+  已登记 UPSTREAM §3.3。
+- **追更/书架辅助/阅读进度只读面 + 追更写面**：library 新增 6 个只读
+  resource（`chase_list`、`chase_shelf`、`shelf_check`、`shelf_panel`、
+  `progress_recent`、`progress_read_items`，9→15 个固定 RPC，参数本地
+  有界、超界 400 不打上游）；新增默认关闭的
+  `POST /api/v1/account/fanqie/chase/update`（单本加入/移出追更，随
+  `--account=write` 门控、串行限速）。配方来自官方 App 7.4.7.32 静态
+  检查（RpcOperation 路径/方法 + 请求模型字段），mock 契约测试钉住
+  形状，**未真实账号验证**。APK 的 `/bookshelf/count|exist` 经查是 App
+  本地 WiFi 传书服务器路由、非上游接口，不提供。文档路径 87→88。
+- **订阅/催更 + 短剧书架（APK 静态配方，未真实账号验证）**：只读面进
+  library resource（`subscribe_list`、`urge_get`、`video_shelf_list`、
+  `video_shelf_info`，默认开启档）；写面三条默认关闭、须
+  `--account=write`（`subscribe/delete`、`urge/add`、
+  `video-shelf/update`），参数本地有界（枚举只接受 APK 模型官方值、
+  订阅删除 `all_select` 写死 false、短剧书架单条操作），串行 + 1 秒
+  pacing 与既有账号写一致。配方源自官方 APK 7.4.7.32 的 RPC 注解、
+  请求模型字段与调用点静态事实（只取接口事实、实现自写）；
+  `video/episode/add|del`、`video/series/upsert` 为创作者上传面不做。
+  文档路径 88→91，library 固定只读 RPC 15→19。
+
+### Fixed
+
+- **P1 新增面真实账号实测修复（2026-12-26，全部恢复基线）**：
+  `progress_read_items`、`shelf_panel`、`chase/update` 的
+  `book_type` 改发 JSON 数字（字符串形分别回 100103/静默空数据/
+  100103，数字形真实返回/toggle 成功）；书签条目服务端按
+  `line_pos` 派生补齐上游必填的 `position_info_v2`，且
+  `para_content`+`line_pos` 改本地必填（缺失上游回 101013），
+  纯书签（form=1）与笔记（form=3）sync-add 由此可用；本地
+  `item_version` 上限 32→128（真实值 49–50 字符曾被本地拒）。
+  仍未解：`excerpts/history` 上游恒回 101116（补试 74732 签名袋+
+  Cookie 与 web 域+网页 Cookie 仍然，同族 excerpt/list 无 Cookie
+  code=0，判定上游服务坏/已下线，保留官方字面 `v:version` 路径）、`bookmarks/sync` del 侧
+  对服务端分配 id 为 no-op（删条目用 `bookmarks/delete`，已验证）。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为

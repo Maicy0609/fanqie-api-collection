@@ -97,9 +97,24 @@ ROUTE_REQUIRED = {
         "reply_to_comment_id",
         "reply_to_user_id",
     },
+    ("POST", "/api/v1/account/fanqie/chase/update"): {"cookie", "book_id", "is_add"},
+    ("POST", "/api/v1/account/fanqie/subscribe/delete"): {"cookie", "item_ids"},
+    ("POST", "/api/v1/account/fanqie/urge/add"): {"cookie", "book_id", "item_id"},
+    ("POST", "/api/v1/account/fanqie/video-shelf/update"): {
+        "cookie",
+        "book_id",
+        "operate_type",
+    },
     ("POST", "/api/v1/account/fanqie/recommend"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/channels"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/series-feed"): {"cookie", "cell_id"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/list"): {"cookie", "book_id"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/personal-list"): {"cookie"},
+    ("POST", "/api/v1/account/fanqie/excerpts/history"): {"cookie"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/add"): {"cookie", "bookmark_data"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/delete"): {"cookie", "bookmark_ids"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/delete-book"): {"cookie", "book_ids"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/sync"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/history"): {
         "cookie",
         "offset",
@@ -140,7 +155,7 @@ SECTION_MODULES = {
         "shuqi/common.rs", "shuqi/search.rs", "shuqi/book.rs",
         "shuqi/toc.rs", "shuqi/content.rs",
     ],
-    "账号采集（默认不对外推荐）": ["account_library.rs", "account_history.rs", "account_write.rs"],
+    "账号采集（默认不对外推荐）": ["account_library.rs", "account_history.rs", "account_write.rs", "account_bookmark.rs"],
 }
 
 # `/api/v1/account/*` is answered by `dispatch` before the router runs, so its

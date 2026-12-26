@@ -46,6 +46,7 @@ pub async fn require_token(
     // Account writes and the login-bound comment writes share the switch,
     // and --account=off closes both families.
     if (fqapi_core::endpoints::account_write::Action::from_path(&path).is_some()
+        || fqapi_core::endpoints::account_bookmark::Action::is_write_path(&path)
         || (requires_capability(&path) && !path.starts_with("/api/v1/account/")))
         && (!state.account_write || !state.account_routes)
     {
@@ -172,6 +173,9 @@ mod tests {
         assert!(needs_token("/api/v1/account/fanqie/history", true));
         assert!(needs_token("/api/v1/account/fanqie/shelf/add", true));
         assert!(needs_token("/api/v1/account/fanqie/recommend", true));
+        assert!(needs_token("/api/v1/account/fanqie/bookmarks/list", true));
+        assert!(needs_token("/api/v1/account/fanqie/bookmarks/add", true));
+        assert!(needs_token("/api/v1/account/fanqie/excerpts/history", true));
     }
 
     #[test]
