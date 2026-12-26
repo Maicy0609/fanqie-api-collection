@@ -527,12 +527,27 @@ fn match_manga(parts: &[&str], q: &Params) -> Option<RouteMatch> {
     })
 }
 
-/// 阅读器字体（P2 #17，独立维护新增）：`/api/v1/reader/font[/types]`。
+/// 阅读器面（独立维护新增）：字体 `/api/v1/reader/font[/types]`（P2 #17）
+/// 与工具只读面 dictionary/bookcard/highlight（P2 #18）共用 `/reader`
+/// 前缀，合并为单一入口；工具写面走账号域
+/// `/api/v1/account/fanqie/reader/*`，不在公开路由表里。
 fn match_reader(parts: &[&str], q: &Params) -> Option<RouteMatch> {
     if parts.is_empty() {
         return None;
     }
     match parts[0] {
+        "dictionary" => (parts.len() == 1).then(|| RouteMatch {
+            api: "reader_dictionary",
+            params: q.clone(),
+        }),
+        "bookcard" => (parts.len() == 1).then(|| RouteMatch {
+            api: "reader_bookcard",
+            params: q.clone(),
+        }),
+        "highlight" => (parts.len() == 1).then(|| RouteMatch {
+            api: "reader_highlight",
+            params: q.clone(),
+        }),
         "font" => {
             if parts.len() == 1 {
                 return Some(RouteMatch {

@@ -2,8 +2,11 @@
 //! recommendation. Shelf add/delete/update and progress sync were
 //! live-verified against a real account on 2026-12-19 and restored;
 //! paragraph comment add and reply were live-verified 2026-12-19/20.
-//! The cookie arrives
-//! in the POST body, is forwarded once, and is never logged or echoed.
+//! Reader-tool writes (correction/typo/unlock/read-end, P2 #18) follow
+//! the same gate; their upstream paths/methods come from fanqie.apk
+//! 7.4.7.32 static strings and are mock-verified only, never probed
+//! with a real account. The cookie arrives in the POST body, is
+//! forwarded once, and is never logged or echoed.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -33,6 +36,10 @@ pub enum Action {
     BooklistAdd,
     BooklistInfoUpdate,
     BooklistRelationUpdate,
+    ReaderCorrection,
+    ReaderTypo,
+    ReaderUnlock,
+    ReaderReadEnd,
 }
 
 impl Action {
@@ -50,6 +57,10 @@ impl Action {
             "/api/v1/account/fanqie/booklist/add" => Self::BooklistAdd,
             "/api/v1/account/fanqie/booklist/info/update" => Self::BooklistInfoUpdate,
             "/api/v1/account/fanqie/booklist/relation/update" => Self::BooklistRelationUpdate,
+            "/api/v1/account/fanqie/reader/correction" => Self::ReaderCorrection,
+            "/api/v1/account/fanqie/reader/typo" => Self::ReaderTypo,
+            "/api/v1/account/fanqie/reader/unlock" => Self::ReaderUnlock,
+            "/api/v1/account/fanqie/reader/read-end" => Self::ReaderReadEnd,
             _ => return None,
         })
     }
@@ -67,6 +78,10 @@ impl Action {
             Self::BooklistAdd => "booklist_add",
             Self::BooklistInfoUpdate => "booklist_info_update",
             Self::BooklistRelationUpdate => "booklist_relation_update",
+            Self::ReaderCorrection => "reader_correction",
+            Self::ReaderTypo => "reader_typo",
+            Self::ReaderUnlock => "reader_unlock",
+            Self::ReaderReadEnd => "reader_read_end",
         }
     }
 }
@@ -230,6 +245,37 @@ fn app_signed_post(
         url: format!("{app_origin}{path}?{query}"),
         headers,
         body: Some(body),
+    }
+}
+
+/// Reader-tool feedback text (correction/typo): trimmed, non-empty,
+/// ≤500 chars, no control characters except newline. Bounded locally
+/// like comment text so an account-bound packet never carries an
+/// absurd payload upstream.
+#[allow(clippy::result_large_err)]
+fn reader_text(input: &AccountWriteRequest) -> Result<&str, Response> {
+    let text = input
+        .text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| failure(400, "缺少 text"))?;
+    if text.chars().count() > 500 {
+        return Err(failure(400, "text 过长"));
+    }
+    if text.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(failure(400, "text 含控制字符"));
+    }
+    Ok(text)
+}
+
+/// Optional paragraph anchor for correction/typo, same bound as the
+/// paragraph-comment shape.
+#[allow(clippy::result_large_err)]
+fn reader_para_index(input: &AccountWriteRequest) -> Result<Option<u64>, Response> {
+    match input.para_index {
+        Some(para) if para > 100_000 => Err(failure(400, "para_index 超出允许范围")),
+        other => Ok(other),
     }
 }
 
@@ -474,6 +520,58 @@ fn build_call(
                 &payload,
                 device,
             ))
+        }
+        Action::ReaderCorrection | Action::ReaderTypo => {
+            // Reader feedback writes (P2 #18). Upstream path/method from
+            // fanqie.apk 7.4.7.32 static strings
+            // (`POST /reading/reader/book/chapter/correction/v:version/`,
+            // `POST /reading/reader/feedback/typo/`); body field names
+            // mirror the local contract and are unverified against a
+            // real account (mock only). Signed App call + Cookie, same
+            // envelope as paragraph comment add.
+            let id = book_id()?;
+            let item = numeric(input.item_id.as_deref())
+                .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
+            let mut payload = json!({
+                "book_id": id.to_string(),
+                "item_id": item.to_string(),
+                "text": reader_text(input)?,
+            });
+            if let Some(para) = reader_para_index(input)? {
+                payload["para_index"] = json!(para);
+            }
+            let path = if action == Action::ReaderCorrection {
+                "/reading/reader/book/chapter/correction/v:version/"
+            } else {
+                "/reading/reader/feedback/typo/"
+            };
+            Ok(app_comment_call(app_origin, path, cookie, &payload, device))
+        }
+        Action::ReaderUnlock | Action::ReaderReadEnd => {
+            // Entitlement-adjacent writes (P2 #18): unlock can spend the
+            // account's reading entitlement and read_end reports under
+            // the account, so both stay behind `--account=write` with
+            // the shared serialization/pacing. Upstream path/method
+            // from fanqie.apk 7.4.7.32 static strings
+            // (`POST /reading/bookapi/item/content/unlock/v:version/`,
+            // `POST /reading/bookapi/permission/read_end/v:version/`);
+            // body field names unverified (mock only).
+            if input.text.is_some() || input.para_index.is_some() {
+                return Err(failure(400, "unlock/read-end 不接受 text/para_index"));
+            }
+            let id = book_id()?;
+            let item = numeric(input.item_id.as_deref())
+                .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
+            let payload = json!({
+                "book_id": id.to_string(),
+                "item_id": item.to_string(),
+            });
+            let path = if action == Action::ReaderUnlock {
+                "/reading/bookapi/item/content/unlock/v:version/"
+            } else {
+                "/reading/bookapi/permission/read_end/v:version/"
+            };
+            Ok(app_comment_call(app_origin, path, cookie, &payload, device))
         }
         Action::Recommend => {
             // Read-only. Parameters mirror the existing homepage handler
@@ -837,6 +935,10 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
         action,
         Action::CommentAdd
             | Action::CommentReply
+            | Action::ReaderCorrection
+            | Action::ReaderTypo
+            | Action::ReaderUnlock
+            | Action::ReaderReadEnd
             | Action::Recommend
             | Action::RecommendChannels
             | Action::RecommendSeriesFeed

@@ -22,6 +22,7 @@ pub mod home;
 pub mod interact;
 pub mod manga;
 pub mod media_extra;
+pub mod reader_tools;
 pub mod reader_video;
 pub mod router;
 pub mod search;
@@ -207,6 +208,7 @@ pub mod server {
         video::register(s);
         reader_video::register(s);
         interact::register(s);
+        reader_tools::register(s);
         manga::register(s);
         discovery::register(s);
         media_extra::register(s);
