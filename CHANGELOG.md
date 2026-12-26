@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **P2 搜索增强 + AI 搜索 20 条**：新增 `search/full-content|reader-content|after-read|hot-tag|topic-suggest|vision|baike-landing|user-info`、`search/ai/common|conversation-info|latest-messages|load-more-messages|post-chat-event|im-chat-event|clear-messages|delete-message-range|update-feedback|answer-card`、`search/ai-dict/guess-query|content-feedback`，转发官方 `bookapi/search/*`、`ai_search_stream/*`、`ai_answer_card_stream/`、`bookapi/ai_dict/*`（路径/方法引 fanqie.apk 7.4.7.32 静态注解，三条无方法注解者为推断）。参数本地白名单有界校验（超界 400 不打上游）、白名单外不转发、不注入 Cookie；上游 POST 面（含 vision/AI 会话读面）本地只认 POST（GET 405）、永远要 token 但不绑 `--account=write`，写面上游只尝试一次；流式三面整包聚合（SSE/NDJSON → `data.events[]`，非增量透传）。**参数名为本地契约同名转发，未真实探测验证**，仅 mock 契约测试。文档路径 80→100，已登记 UPSTREAM §3.3。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为

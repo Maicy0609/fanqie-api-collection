@@ -4,15 +4,15 @@
 [![Release](https://img.shields.io/github/v/release/Maicy0609/fanqie-api-collection)](https://github.com/Maicy0609/fanqie-api-collection/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 80 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
+**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 100 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
 
 它移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，改成独立服务后前端可以多平台复用、前后端分离、并接入第三方工具。当前发布版本 **v0.7.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 现在支持什么功能
 
-> 本段随版本及时更新，反映当前 master 的实际能力（80 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
+> 本段随版本及时更新，反映当前 master 的实际能力（100 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
 
-- **小说**：搜索（含联想词 suggest）、详情、目录、批量章节信息 `chapters/infos`（≤100 章，2026-12-24 实机 code=0）、正文（aid=8662 全信封签名主路径，空 body/110 时自动回退 full/novel）、批量章节 batch、章节摘要、本章说
+- **小说**：搜索（含联想词 suggest、搜索增强与 AI 搜索 20 条，未真实探测验证，见 docs/API.md † 注）、详情、目录、批量章节信息 `chapters/infos`（≤100 章，2026-12-24 实机 code=0）、正文（aid=8662 全信封签名主路径，空 body/110 时自动回退 full/novel）、批量章节 batch、章节摘要、本章说
 - **短剧**：剧集详情与批量详情、取流（CDN 地址 + `key_hex`，或服务端下载解密缓存；清晰度列表每档可选带备用直链 `backup_urls`、码率与文件大小；解码失败带 `codec_fallback=1` 重请求可换 AVC，已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流）、剧评
 - **漫画 / 听书**：漫画图片解密缓存；音频播放、音色列表与时间点；另有书旗（Shuqi）独立源
 - **评论**：段评正文与发表（已真实验证）、段评回复（已真实验证）、书评、剧评、弹幕发表（已真实验证）、回复列表、点赞（digg 仍未生效，见下）；剧评/弹幕/回复/digg 为登录绑定写，须 `--account=write` + 已保存 Cookie；上游 comment/list 故障（Code=110001）时段评/书评/剧评自动回退 ugc 接口

@@ -144,6 +144,7 @@
     "tests/parser_fuzz.rs",
     "tests/related_cdid_contract.rs",
     "tests/response_fixtures.rs",
+    "tests/search_ai_contract.rs",
     "tests/search_suggest_contract.rs",
     "tests/series_batch_contract.rs",
     "tests/sign_vectors.rs"
