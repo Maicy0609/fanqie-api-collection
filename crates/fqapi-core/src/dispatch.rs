@@ -169,26 +169,48 @@ pub fn request_body_limit(path: &str) -> Option<usize> {
     }
 }
 
-/// APIs that submit user actions under the device identity (comments add /
-/// digg / reply; the danmaku add route reuses `playlet_comment_add`). The
+/// APIs whose handler submits an upstream POST under the device identity:
+/// user-action writes (comments add / digg / reply; the danmaku add route
+/// reuses `playlet_comment_add`) plus the P2 search/AI POST surfaces. The
 /// loopback adapter is callable by other local HTTP clients, so a GET must
 /// never turn into an upstream POST just because the path matched one of
-/// these. New device-bound write routes must be added here and to the
-/// contract test; the list lives apart from router.rs's route table on
-/// purpose — see
+/// these, and `--anonymous-read` must not open them. New device-bound POST
+/// routes must be added here and to the contract test; the list lives apart
+/// from router.rs's route table on purpose — see
 /// .agents/notes/implemented/bug-fix/2026-09-28-loopback-write-methods.md.
-const DEVICE_BOUND_WRITE_APIS: &[&str] = &[
+///
+/// Membership here is *not* the account-write gate: only the
+/// `STORED_COOKIE_APIS` subset is login-bound (shell requires
+/// `--account=write` plus a stored cookie). The search/AI surfaces inject
+/// no cookie, so gating them on account-write would only make them
+/// unreachable for no upstream benefit.
+const DEVICE_BOUND_POST_APIS: &[&str] = &[
     "playlet_comment_add",
     "playlet_comment_digg",
     "playlet_comment_reply",
     "interactive_series_action",
     "interactive_series_progress_reset",
+    // P2 搜索/AI 上游 POST 面（独立维护新增）：vision 与 AI 会话读面
+    // 虽是读，本地也只认 POST；写面发消息/清会话/删消息/反馈与
+    // 答案卡生成都以设备身份提交，GET 不得触发上游 POST。
+    "search_vision",
+    "ai_search_conversation_info",
+    "ai_search_latest_messages",
+    "ai_search_load_more_messages",
+    "ai_search_post_chat_event",
+    "ai_search_im_chat_event",
+    "ai_search_clear_messages",
+    "ai_search_delete_message_range",
+    "ai_search_update_feedback",
+    "ai_answer_card_stream",
+    "ai_dict_content_feedback",
 ];
 
 /// APIs that may receive the operator's stored account cookie via the
-/// shell's internal header: exactly the device-bound writes, which are
-/// login-gated upstream. The shell only injects when account routes
-/// are enabled.
+/// shell's internal header: the login-bound writes (comment + interact).
+/// The shell
+/// only injects when account routes are enabled, and uses this same
+/// predicate for its `--account=write` / stored-cookie gates.
 const STORED_COOKIE_APIS: &[&str] = &[
     "playlet_comment_add",
     "playlet_comment_digg",
@@ -208,13 +230,15 @@ pub fn accepts_stored_cookie(path: &str) -> bool {
     }
 }
 
-/// Whether `path` addresses a device-bound write route.
+/// Whether `path` addresses a device-bound POST route (see
+/// `DEVICE_BOUND_POST_APIS`).
 ///
-/// Read routes answer any local client without the capability, so that external
-/// readers (Legado book sources, local tooling) can consume them. These routes
-/// stay behind the capability: they submit actions as this installation's
-/// device identity, and a sibling app on the same phone must not be able to
-/// post comments or danmaku on the user's behalf.
+/// Plain read routes answer any local client without the capability, so that
+/// external readers (Legado book sources, local tooling) can consume them.
+/// These routes stay behind the capability: they submit upstream POSTs as
+/// this installation's device identity, and a sibling app on the same phone
+/// must not be able to post comments, danmaku or AI chat events on the
+/// user's behalf.
 pub fn requires_capability(path: &str) -> bool {
     // Experimental account writes post under the user's account; the
     // loopback adapter must never answer them without the capability.
@@ -223,7 +247,7 @@ pub fn requires_capability(path: &str) -> bool {
     }
     let params = Params::parse("");
     match router::match_rest_path(path, &params) {
-        Some(m) => DEVICE_BOUND_WRITE_APIS.contains(&m.api),
+        Some(m) => DEVICE_BOUND_POST_APIS.contains(&m.api),
         None => false,
     }
 }
@@ -295,9 +319,9 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
         }
     }
 
-    // Method enforcement for device-bound writes: see DEVICE_BOUND_WRITE_APIS
+    // Method enforcement for device-bound POSTs: see DEVICE_BOUND_POST_APIS
     // and the note it references.
-    if DEVICE_BOUND_WRITE_APIS.contains(&m.api) && !req.method.eq_ignore_ascii_case("POST") {
+    if DEVICE_BOUND_POST_APIS.contains(&m.api) && !req.method.eq_ignore_ascii_case("POST") {
         log::warn!("api {} method_not_allowed method={}", m.api, req.method);
         let mut response = Response::json(
             405,

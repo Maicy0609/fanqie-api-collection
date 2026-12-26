@@ -336,7 +336,46 @@ fn match_search(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             api: "search_cue",
             params: p,
         }),
+        // P2 #12 搜索增强 + #11 AI 搜索（独立维护新增）：单段面与
+        // ai / ai-dict 两级面，多余路径段一律 404 不猜测。
+        "full-content" => search_surface("search_full_content", parts, p),
+        "reader-content" => search_surface("search_reader_content", parts, p),
+        "after-read" => search_surface("search_after_read", parts, p),
+        "hot-tag" => search_surface("search_hot_tag", parts, p),
+        "topic-suggest" => search_surface("search_topic_suggest", parts, p),
+        "vision" => search_surface("search_vision", parts, p),
+        "baike-landing" => search_surface("search_baike_landing", parts, p),
+        "user-info" => search_surface("search_user_info", parts, p),
+        "ai" => match parts.get(1).copied().unwrap_or("") {
+            "common" => search_surface("ai_search_common", &parts[1..], p),
+            "conversation-info" => search_surface("ai_search_conversation_info", &parts[1..], p),
+            "latest-messages" => search_surface("ai_search_latest_messages", &parts[1..], p),
+            "load-more-messages" => search_surface("ai_search_load_more_messages", &parts[1..], p),
+            "post-chat-event" => search_surface("ai_search_post_chat_event", &parts[1..], p),
+            "im-chat-event" => search_surface("ai_search_im_chat_event", &parts[1..], p),
+            "clear-messages" => search_surface("ai_search_clear_messages", &parts[1..], p),
+            "delete-message-range" => {
+                search_surface("ai_search_delete_message_range", &parts[1..], p)
+            }
+            "update-feedback" => search_surface("ai_search_update_feedback", &parts[1..], p),
+            "answer-card" => search_surface("ai_answer_card_stream", &parts[1..], p),
+            _ => None,
+        },
+        "ai-dict" => match parts.get(1).copied().unwrap_or("") {
+            "guess-query" => search_surface("ai_dict_guess_query", &parts[1..], p),
+            "content-feedback" => search_surface("ai_dict_content_feedback", &parts[1..], p),
+            _ => None,
+        },
         _ => None,
+    }
+}
+
+/// 搜索增强/AI 面只认恰好命中的段数，尾巴多一段即 404。
+fn search_surface(api: &'static str, parts: &[&str], params: Params) -> Option<RouteMatch> {
+    if parts.len() == 1 {
+        Some(RouteMatch { api, params })
+    } else {
+        None
     }
 }
 

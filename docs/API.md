@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 103 个 API，本文列出 133 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 123 个 API，本文列出 153 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -38,6 +38,7 @@ router 会去掉一个尾斜杠，部分 matcher 还会忽略额外尾段或回�
 | `/api/v1/account/*` | 永远要 token；用 `--account=off` / `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 关闭后返回 `403` |
 | 账号写/个性化推荐（见账号节） | **默认关闭**（会改账号状态，须显式开启），关时 `403`；`--account=write` / `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 开启；`--anonymous-read` 绝不放行，`--account=off` 一并关闭 |
 | 登录绑定写路由（剧评/弹幕/回复/digg、互动 action/进度重置） | 永远要 token、必须 POST，且须 `--account=write` + 已保存 Cookie |
+| 搜索/AI 上游 POST 面（vision、AI 会话读面与写面、ai-dict 反馈，见搜索节 †） | 永远要 token（`--anonymous-read` 不放行）、必须 POST；不注入 Cookie，不须 `--account=write` |
 | 其余 dispatch 路径 | 默认要 token；`--anonymous-read` 时按路径放行，包括未知路径与核心 `/health`，不按方法判断只读 |
 
 `?token=` 只在 `/src/*` 生效，打 API 路由会被拒。若 `/src/*` 请求同时带了可解析
@@ -88,6 +89,26 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/search/suggest` | `q` | — | 搜索联想词（`keyword` 为回退别名，`q` 优先），`data.query_result[]` + `query_result_v2[]`（含高亮）。2026-12-13 候选试探命中上游 `search/suggest/v?q=` 后实现 |
 | GET | `/api/v1/search/hot` | — | `show_type`(472) | 热搜榜（官方 472 榜单） |
 | GET | `/api/v1/search/cue` | — | `cue_type` `tab_type` `tab_name` | 搜索框轮播提示 |
+| GET | `/api/v1/search/full-content` | `query` | `offset` `count` `tab_type` `passback` | 全文搜索（上游 `search/full_content/v:version/`）† |
+| GET | `/api/v1/search/reader-content` | `query` | `book_id` `item_id` `offset` `count` | 阅读器内搜索（上游 `search/reader_content/v:version/`，官方另有 POST 注解，本地只暴露 GET）† |
+| GET | `/api/v1/search/after-read` | `query`/`book_id` 至少一个 | `offset` `count` | 读后搜索面（上游 `search/after_read/v:version/`）† |
+| GET | `/api/v1/search/hot-tag` | — | `tab_type` `count` | 热门标签（上游 `search/hot-tag/v:version/`）† |
+| GET | `/api/v1/search/topic-suggest` | `query` | `offset` `count` | 话题联想（上游 `search/topic/suggest/v:version/`）† |
+| POST | `/api/v1/search/vision` | `image_url` | `query` | 以图搜索（上游 `search/vision/v:version/`）；`image_url` 须 http(s)、无 userinfo、≤2048 字符† |
+| GET | `/api/v1/search/baike-landing` | `query` | — | 百科落地（上游 `search/baike_landing/v:version/`）† |
+| GET | `/api/v1/search/user-info` | `user_id` | — | 搜索用户面（上游 `search/user-info/v:version/`）；`user_id` 纯数字 ≤19 位† |
+| GET | `/api/v1/search/ai/common` | — | `query` `scene` `tab_type` | AI 搜索公共面（上游 `ai_search_stream/common/v:version/`，方法推断为 GET）† |
+| POST | `/api/v1/search/ai/conversation-info` | `conversation_id` | — | AI 会话信息（上游 `ai_search_stream/conversation_info/v:version/`）† |
+| POST | `/api/v1/search/ai/latest-messages` | `conversation_id` | `count` | AI 会话最新消息（上游 `ai_search_stream/get_latest_messages/v:version/`）† |
+| POST | `/api/v1/search/ai/load-more-messages` | `conversation_id` | `cursor` `count` | AI 会话历史消息翻页（上游 `ai_search_stream/load_more_messages/v:version/`）† |
+| POST | `/api/v1/search/ai/post-chat-event` | `text`/`query` 至少一个 | `conversation_id` `session_id` | AI 对话发送（上游 `ai_search_stream/post_chat_event/v:version/`，流式聚合，见下）† |
+| POST | `/api/v1/search/ai/im-chat-event` | `conversation_id` | `text` `event_type` | AI IM 对话事件（上游 `ai_search_stream/im_chat_event/v:version/`，方法推断为 POST，流式聚合）† |
+| POST | `/api/v1/search/ai/clear-messages` | `conversation_id` | — | 清空 AI 会话消息（上游 `ai_search_stream/clear_messages/v:version/`）† |
+| POST | `/api/v1/search/ai/delete-message-range` | `conversation_id` `start_message_id` `end_message_id` | — | 删除 AI 消息区间（上游 `ai_search_stream/delete_chat_message_range/v:version/`）† |
+| POST | `/api/v1/search/ai/update-feedback` | `message_id` `feedback` | `conversation_id` | AI 消息反馈（上游 `ai_search_stream/update_chat_message_feedback/v:version/`）；`feedback` 本地限定 0..2† |
+| POST | `/api/v1/search/ai/answer-card` | `query` | `book_id` `item_id` `scene` | AI 答案卡（上游 `ai_answer_card_stream/v:version/`，方法推断为 POST，流式聚合）† |
+| GET | `/api/v1/search/ai-dict/guess-query` | `query` | `book_id` `item_id` | AI 词典猜词（上游 `ai_dict/guess_your_query/v:version/`）† |
+| POST | `/api/v1/search/ai-dict/content-feedback` | `feedback`，且 `query`/`book_id` 至少一个 | `item_id` | AI 词典内容反馈（上游 `ai_dict/content_feedback/v:version/`）；`feedback` 本地限定 0..2† |
 | GET | `/api/v1/category` | — | `category_tab`(1) | 分类首页（1 男频 / 2 女频） |
 | GET | `/api/v1/category/list` | — | `category_id` `gender` `category_tab` `offset`(0) `count`(20) | P2 分类列表（`category/list/v`） |
 | GET | `/api/v1/category/newbooklist` | — | 同上 | P2 分类新书单（`category/newbooklist/v`） |
@@ -110,6 +131,23 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 
 
 分页用 `offset` + `passback` 双游标：`passback` 缺省时回落 `offset`。
+
+† P2 搜索增强/AI 搜索 20 条（2026-12-26 新增，文档路径 80→100）：上游路径与
+方法来自 fanqie.apk 7.4.7.32 静态注解字符串（`common`/`im_chat_event`/
+`ai_answer_card_stream` 三条无方法注解，本地方法为推断）；**参数名为本地契约
+同名转发（本地参数一律走 query；转发上游时 GET 走 query、POST 走 JSON
+body），未经真实上游探测验证**，白名单外
+参数不转发，数值/长度本地有界（`query` ≤200 字符、`text` ≤2000、`count` 1..100、
+`offset` 0..100000、id 纯数字 ≤19 位、会话/消息 id `[A-Za-z0-9_-]{1,128}`），
+超界 400 且不打上游。不注入 Cookie，需要登录态的 AI 会话面可能被上游拒绝，
+业务码信封原样透传。上游 POST 面（vision、conversation-info、
+latest/load-more-messages 及写面 post/im-chat-event、clear-messages、
+delete-message-range、update-feedback、answer-card、content-feedback）
+本地只认 POST（GET 405）、永远要 token（`--anonymous-read` 不放行），
+但不须 `--account=write`；其中写面上游只尝试一次不重试。流式三面为**整包聚合**而非增量透传：
+上游 JSON 信封原样返回，SSE/NDJSON 解析为
+`data.{stream_aggregated:true, format, event_count, events[]}`；首字节延迟等于
+整包完成，超上游 body 上限的流会报错。真实参数名/必填组合待批准后探测复核。
 
 **搜索结果的真实容器是 `search_tabs[]`**（每个 tab 有 `tab_type` / `title` / `data[]` /
 `passback` / `next_offset`）。上游现在不再返回顶层的 `data.books`：`data` 常为空对象，
