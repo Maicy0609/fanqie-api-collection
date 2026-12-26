@@ -365,6 +365,8 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 
 | 独立维护 | `src/endpoints/search.rs`、`src/endpoints/router.rs`、`src/dispatch.rs`、`tests/search_ai_contract.rs`（local_only） | P2 #11 AI 搜索 + #12 搜索增强（2026-12-26）：20 条新路由转发官方 `bookapi/search/{full_content,reader_content,after_read,hot-tag,topic/suggest,vision,baike_landing,user-info}/v:version/`、`ai_search_stream/{common,conversation_info,get_latest_messages,load_more_messages,post_chat_event,im_chat_event,clear_messages,delete_chat_message_range,update_chat_message_feedback}/v:version/`、`ai_answer_card_stream/v:version/`、`bookapi/ai_dict/{guess_your_query,content_feedback}/v:version/`。路径/方法事实引 fanqie.apk 7.4.7.32 静态注解字符串（`common`/`im_chat_event`/`ai_answer_card_stream` 无方法注解，GET/POST/POST 为推断），未抄代码。2026-12-26 真实探测：reader-content/after-read/hot-tag/topic-suggest/user-info/ai-common/guess-query/content-feedback/answer-card（补齐必填组合）code=0；full-content 404、baike 101116、post-chat-event HTTP 400 为坏面如实标注，vision/会话类无合法 id 未测。参数按请求模型映射（GET query / POST JSON body），白名单有界校验、超界 400 不打上游；上游 POST 面入 `DEVICE_BOUND_POST_APIS`（GET 405、capability/token 门控；不注入 Cookie 故不绑 `--account=write`，shell 账号门控只认登录绑定写子集），写面 `no_retry`；流式三面整包聚合 SSE/NDJSON 为 `data.events[]`（现有架构无增量透传通道，限制写进 API.md）。search/router/dispatch 原已是 deviates，计数不变；新增 1 个 local_only 测试（local_only 30→31） | **有**：新增 20 条文档路径（144→164）；既有搜索路由不变 |
 
+| 独立维护 | `src/endpoints/router.rs` | 删除上游遗留死路由 `articles/{item_id}` → `toutiao_article`（2026-12-26）：从未注册 handler、恒 `404 unsupported api type`，维护者决定删除而非实现；router 分支与契约测试用例移除，`scripts/check_api_doc.py` 的 `KNOWN_UNIMPLEMENTED` 清空。router 原已是 deviates；契约测试删死路由用例后由 identical 转 deviates（identical 68→67、deviates 39→40） | **有**：`GET /api/v1/articles/{item_id}` 不再存在（未知路径 404）；文档路径 164→163 |
+
 ### 3.4 与上游一致的源文件（逐字节一致）
 
 比对基准是**已同步到的上游提交**（当前 `11f463a9`，2026-12-05；这是上游最后一个含
@@ -382,12 +384,12 @@ done
 ```
 
 当前本地 `src/` 有 91 个文件：49 个 identical、33 个 deviates、9 个 local_only。
-`tests/` 有 41 个文件：13 个 identical、6 个 deviates、22 个 local_only；`testdata/` 6 个文件全部
-identical。identical 合计 68 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
+`tests/` 有 41 个文件：12 个 identical、7 个 deviates、22 个 local_only；`testdata/` 6 个文件全部
+identical。identical 合计 67 个。上游 `rust/src` 共 87 个 `.rs` 文件，其中 5 个
 not_ported 文件未进入本地 `src/`。
 
 **这份一致性由 CI 强制。** `scripts/upstream-baseline.json` 按 blob 哈希钉住
-`11f463a9` 的 68 个一致文件，并登记 39 个偏离、5 个不搬、31 个本地独有
+`11f463a9` 的 67 个一致文件，并登记 40 个偏离、5 个不搬、31 个本地独有
 （`src/runtime/mod.rs`、`src/endpoints/account_{write,bookmark}.rs`、`src/endpoints/reader_tools.rs`、`src/endpoints/interact.rs`、`src/endpoints/media_extra.rs`、`src/endpoints/discovery.rs`、`src/endpoints/video/{cache_sweep,cenc_sample_entry}.rs`、`tests/{account_write_contract,account_bookmark_contract,batch_read_contract,book_series_comments_fallback,discovery_contract,gzip_signature_input,interact_video_contract,media_extra_contract,paragraph_reviews_contract,parser_fuzz,reader_tools_contract,related_cdid_contract,response_fixtures,search_ai_contract,search_suggest_contract,series_batch_contract,sign_vectors}.rs` 与 `tests/fixtures/` 下 5 个 JSON）；
 `scripts/check_upstream_blobs.py` 只凭工作树复核（不需要网络，也不需要上游检出），
 在 CI 的 `api doc + client` job 里与文档契约检查并列运行。它会在四种情况下失败：
@@ -400,7 +402,7 @@ not_ported 文件未进入本地 `src/`。
 基线放在 `scripts/` 而非 `docs/`，是因为 CI 的 `paths-ignore` 忽略 `docs/**` 与 `**.md`，
 而"只改基线"恰恰最该被验证。
 
-**A. 与上游同路径但内容偏离的文件（baseline 的 deviates，共 39 个），外加改名后的
+**A. 与上游同路径但内容偏离的文件（baseline 的 deviates，共 40 个），外加改名后的
 `runtime/mod.rs`（baseline 的 local_only）**：
 
 ```
@@ -416,10 +418,11 @@ src/sign/abogus.rs  src/sign/gorgon.rs  src/sign/v5.rs
 src/upstream/client.rs  src/upstream/cm.rs  src/upstream/http.rs
 src/upstream/mod.rs  src/upstream/playback_routes.rs  src/upstream/playback_trace.rs
 tests/common/mod.rs  tests/full_content_json_snapshot.rs  tests/playback_recovery.rs
-tests/playlet_interaction_contract.rs  tests/upstream_retry.rs  tests/video_codec_gate.rs
+tests/playlet_interaction_contract.rs  tests/router_contract.rs  tests/upstream_retry.rs
+tests/video_codec_gate.rs
 ```
 
-（逐文件偏离原因见 §3.3 登记表；本清单以 `scripts/upstream-baseline.json` 为准，计数 identical 68 / deviates 39 / not_ported 5 / local_only 31。）
+（逐文件偏离原因见 §3.3 登记表；本清单以 `scripts/upstream-baseline.json` 为准，计数 identical 67 / deviates 40 / not_ported 5 / local_only 31。）
 
 （`runtime/mod.rs` 在上游叫 `api/mod.rs`，所以它不出现在逐字节比对的 DIFF 里，
 但比对时按 §3.2 的模块名换算；`network.rs` 的偏离只有一行 `#[allow(dead_code)]`。）
@@ -451,7 +454,7 @@ Phase 0 时 47 个源文件逐字节一致；Phase 2 之后 `server.rs` 与 `dev
 `server.rs` 的既有偏离，第 10 批重打了 `endpoints/video.rs` 的 `apply_cenc_index`。
 当时偏离文件仍是八个；随后 metrics 与技术债清理新增
 `upstream/mod.rs`、`upstream/playback_routes.rs`、`endpoints/base.rs` 三个 deviates，
-当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，漫画解密优先（2026-12-20）新增 `endpoints/manga.rs` 1 个 deviates，Cookie 探测（2026-12-20）新增 `endpoints/account_library.rs` 1 个 deviates，core 日志审计全修（2026-12-24）新增 `device/register.rs`、`endpoints/account_history.rs`、`endpoints/audio.rs`、`endpoints/shuqi/toc.rs`、`upstream/cm.rs`、`upstream/http.rs`、`upstream/playback_trace.rs` 7 个 deviates，`{cdid}`/`{openudid}` 占位符还原（2026-12-24）新增 `endpoints/util.rs` 1 个 deviates 与 `tests/related_cdid_contract.rs` 1 个 local_only，批量只读（2026-12-24）新增 `endpoints/book.rs` 1 个 deviates 与 `tests/batch_read_contract.rs` 1 个 local_only，账号书签/划线（2026-12-26）新增 `endpoints/account_bookmark.rs` 与 `tests/account_bookmark_contract.rs` 2 个 local_only，P2 分类/榜单/书单/书籍辅助（2026-12-26）新增 `endpoints/discovery.rs` 与 `tests/discovery_contract.rs` 2 个 local_only，漫画/TTS 增强（2026-12-26）新增 `endpoints/media_extra.rs` 与 `tests/media_extra_contract.rs` 2 个 local_only，互动小说/短剧增强（2026-12-26）新增 `endpoints/interact.rs` 与 `tests/interact_video_contract.rs` 2 个 local_only，阅读器工具（2026-12-26）新增 `endpoints/reader_tools.rs` 与 `tests/reader_tools_contract.rs` 2 个 local_only，搜索增强/AI 搜索（2026-12-26）新增 `tests/search_ai_contract.rs` 1 个 local_only，当前 identical 68 / deviates 39 / local_only 31。
+当时为 10 个 deviates，另有改名后的 `runtime/mod.rs` 记为 local_only；独立维护阶段新增 `series/batch` 后 `endpoints/router.rs` 成为第 11 个 deviates（见 §3.3），新增段评正文后 `endpoints/comments.rs`、新增搜索联想后 `endpoints/search.rs` 先后成为 deviates，此后账号写（2026-12-18）新增 `dispatch.rs`、`endpoints/mod.rs` 等 5 个 deviates 与 2 个 local_only，短剧播放对齐（2026-12-19）新增 `sign/v5.rs` 与 2 个播放测试 deviates，签名向量测试（2026-12-19）新增 `sign/abogus.rs`、`sign/gorgon.rs` 2 个 deviates（仅抽确定性入口）与 1 个 local_only，章节信封（2026-12-19）新增 `endpoints/content.rs`、`upstream/client.rs` 2 个 deviates，漫画解密优先（2026-12-20）新增 `endpoints/manga.rs` 1 个 deviates，Cookie 探测（2026-12-20）新增 `endpoints/account_library.rs` 1 个 deviates，core 日志审计全修（2026-12-24）新增 `device/register.rs`、`endpoints/account_history.rs`、`endpoints/audio.rs`、`endpoints/shuqi/toc.rs`、`upstream/cm.rs`、`upstream/http.rs`、`upstream/playback_trace.rs` 7 个 deviates，`{cdid}`/`{openudid}` 占位符还原（2026-12-24）新增 `endpoints/util.rs` 1 个 deviates 与 `tests/related_cdid_contract.rs` 1 个 local_only，批量只读（2026-12-24）新增 `endpoints/book.rs` 1 个 deviates 与 `tests/batch_read_contract.rs` 1 个 local_only，账号书签/划线（2026-12-26）新增 `endpoints/account_bookmark.rs` 与 `tests/account_bookmark_contract.rs` 2 个 local_only，P2 分类/榜单/书单/书籍辅助（2026-12-26）新增 `endpoints/discovery.rs` 与 `tests/discovery_contract.rs` 2 个 local_only，漫画/TTS 增强（2026-12-26）新增 `endpoints/media_extra.rs` 与 `tests/media_extra_contract.rs` 2 个 local_only，互动小说/短剧增强（2026-12-26）新增 `endpoints/interact.rs` 与 `tests/interact_video_contract.rs` 2 个 local_only，阅读器工具（2026-12-26）新增 `endpoints/reader_tools.rs` 与 `tests/reader_tools_contract.rs` 2 个 local_only，搜索增强/AI 搜索（2026-12-26）新增 `tests/search_ai_contract.rs` 1 个 local_only，删除死路由后 tests/router_contract.rs 转 deviates，当前 identical 67 / deviates 40 / local_only 31。
 ---
 
 ## 4. Phase 0 验证记录
@@ -651,6 +654,9 @@ fqapi-server listening on http://0.0.0.0:18921
 > **2026-12-13 更正**：`search/suggest` 已独立实现（候选试探命中上游
 > `search/suggest/v?q=`），`KNOWN_UNIMPLEMENTED` 只剩 `toutiao_article`；
 > 上文是当时记录。
+>
+> **2026-12-26 更新**：`toutiao_article` 死路由已删除（router 分支、文档标注、
+> 检查器清单一并清理，`KNOWN_UNIMPLEMENTED` 现为空集），文档路径 164→163。
 
 **检查器有牙齿的证明**：往文档里插一条
 `| GET | /api/v1/search/fake | query | paginate | ... |`，检查器报三条并退出 1：

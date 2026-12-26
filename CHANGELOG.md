@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **删除死路由 `/api/v1/articles/{item_id}`**（内部名 `toutiao_article`）：上游 fqapp 遗留、从未注册 handler、恒返回 `404 unsupported api type`，2026-12-26 维护者决定删除。router 分支、API.md/README 标注与检查器 `KNOWN_UNIMPLEMENTED` 清单（现为空集）一并清理；文档路径 164→163，注册 API 仍 123，基线 identical 68→67 / deviates 39→40。
+
 ## [1.0.0] - 2026-12-26
 
 ### Added
