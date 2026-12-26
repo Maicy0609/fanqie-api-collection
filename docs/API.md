@@ -95,7 +95,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/search/hot-tag` | — | `tab_type` `count` `scene` | 热门标签（上游 `search/hot-tag/v:version/`，`tab_type`→`bookstore_tab`、`count`→`limit`；2026-12-26 实测 code=0）† |
 | GET | `/api/v1/search/topic-suggest` | `query` | `book_id` | 话题联想（上游 `search/topic/suggest/v:version/`，`query`→`q`；2026-12-26 实测 code=0）† |
 | POST | `/api/v1/search/vision` | `tos_id` | `query` `offset` | 以图搜索（上游 `search/vision/v:version/`，`query`→`tag_name`；官方模型以 `tos_id` 为键，无合法 tos id 未实测）† |
-| GET | `/api/v1/search/baike-landing` | `query`/`doc_id` 至少一个 | — | 百科落地（上游 `search/baike_landing/v:version/`，`query`→`baike_title`、`doc_id`→`baike_docId`）。2026-12-26 实测标题、标题+真实 doc_id 均 `101116 SERVICE_ERROR`，上游疑似不可用† |
+| GET | `/api/v1/search/baike-landing` | `query`/`doc_id` 至少一个 | — | 百科落地（上游 `search/baike_landing/v:version/`，`query`→`baike_title`、`doc_id`→`baike_docId`）。2026-12-26 实测标题、标题+真实 doc_id 均 `101116 SERVICE_ERROR`；补试 Cookie/完整 Cronet UA 仍 101116、POST 与去 v 段上游 404、`/v/` 段仍 101116（此前 74732 袋/host-c 亦然），判定上游坏/已下线，保留官方路径† |
 | GET | `/api/v1/search/user-info` | `query` | `count` `offset` `passback` `search_id` | 搜索用户面（上游 `search/user-info/v:version/`；2026-12-26 实测 code=0）† |
 | GET | `/api/v1/search/ai/common` | — | `query` `scene` `tab_type` | AI 搜索公共面（上游 `GET @Streaming ai_search_stream/common/v:version/`，多行 JSON 流整包聚合；2026-12-26 实测 code=0、3 事件）† |
 | POST | `/api/v1/search/ai/conversation-info` | `conversation_id` | — | AI 会话信息（上游 `ai_search_stream/conversation_info/v:version/`）† |
@@ -178,7 +178,7 @@ delete-message-range、update-feedback、answer-card、content-feedback）
 | GET | `/api/v1/books/{book_id}/update-info` | — | — | P2 书籍更新查询（`book_update/query/v`） |
 | GET | `/api/v1/books/{book_id}/extra` | — | — | P2 书籍附加信息（`book_extra/v`） |
 | GET | `/api/v1/books/{book_id}/last-page` | — | — | P2 末页详情（`last_page/detail/`） |
-| GET | `/api/v1/books/{book_id}/good-comments` | — | `offset`(0) `count`(20) `session_id` | P2 好评（`good_comment/book/`，官方模型仅 offset/limit/session_id、不带 book_id）。2026-12-26 实测 `101116 SERVICE_ERROR`（含首页 session） |
+| GET | `/api/v1/books/{book_id}/good-comments` | — | `offset`(0) `count`(20) `session_id` | P2 好评（`good_comment/book/`，官方模型仅 offset/limit/session_id、不带 book_id）。2026-12-26 实测 `101116 SERVICE_ERROR`（含首页 session）；补试 Cookie/完整 Cronet UA 仍 101116、POST 与 `/v/`、`/v:version/` 段上游 404（此前 74732 袋/host-c 亦然），判定上游坏/已下线，保留官方路径 |
 | GET | `/api/v1/books/{book_id}/widget` | — | — | P2 书籍小部件（`widgets/book/`） |
 | GET | `/api/v1/books/{book_id}/name` | — | — | P2 书名（上游 `POST bookname/v`，body `book_info_list[{bookid}]`；2026-12-26 实测 code=0） |
 | GET | `/api/v1/books/{book_id}/tones` | — | — | 音色列表 |

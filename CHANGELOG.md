@@ -43,7 +43,9 @@
   topic-suggest、user-info、ai/common、interact conf/multi-info、
   recommend-book、typo。仍坏如实标注（保留路由）：full-content 与
   booklist/add 上游 404、newlist 101101、cell/rank 100103、
-  good-comments/baike/feedback-info/普通剧互动面 101116、
+  good-comments/baike/feedback-info/普通剧互动面 101116
+  （good-comments/baike 补试 Cookie/POST/UA/v 段四组变体：官方路径
+  恒 101116、变体路径 404，判定上游坏/已下线）、
   answer-card/post-chat-event 上游 HTTP 400、playurl 101139、
   read-end 101115。本地契约变更：vision/user-info/ttsinfo/
   streamtts-item/manga-conf/multi-full-image/interact-conf/
