@@ -34,10 +34,8 @@ pub fn match_rest_path(path: &str, query: &Params) -> Option<RouteMatch> {
         "novels" => match_novels(tail, query),
         "search" => match_search(tail, query),
         "shuqi" => match_shuqi(tail, query),
-        "category" => Some(RouteMatch {
-            api: "category_front",
-            params: query.clone(),
-        }),
+        "category" => match_category(tail, query),
+        "booklists" => match_booklists(tail, query),
         "audio" => match_audio(tail, query),
         "authors" => match_authors(tail, query),
         "manga" => match_manga(tail, query),
@@ -249,6 +247,39 @@ fn match_books(parts: &[&str], q: &Params) -> Option<RouteMatch> {
         }
         "related" => Some(RouteMatch {
             api: "related",
+            params: p,
+        }),
+        // P2 #13/#15 book-scoped discovery reads (discovery.rs).
+        "rank" => Some(RouteMatch {
+            api: "book_rank",
+            params: p,
+        }),
+        "related-book" => Some(RouteMatch {
+            api: "book_related_book",
+            params: p,
+        }),
+        "update-info" => Some(RouteMatch {
+            api: "book_update_query",
+            params: p,
+        }),
+        "extra" => Some(RouteMatch {
+            api: "book_extra",
+            params: p,
+        }),
+        "last-page" => Some(RouteMatch {
+            api: "book_last_page",
+            params: p,
+        }),
+        "good-comments" => Some(RouteMatch {
+            api: "book_good_comments",
+            params: p,
+        }),
+        "widget" => Some(RouteMatch {
+            api: "book_widget",
+            params: p,
+        }),
+        "name" => Some(RouteMatch {
+            api: "book_name",
             params: p,
         }),
         _ => None,
@@ -547,6 +578,25 @@ fn match_rank(parts: &[&str], q: &Params) -> Option<RouteMatch> {
     if parts.is_empty() {
         return None;
     }
+    // Reserved segments (P2 #13): not rank_ids, must not fall through
+    // to rank_data with a guessed cell id.
+    if parts.len() == 1 {
+        match parts[0] {
+            "random" => {
+                return Some(RouteMatch {
+                    api: "ranklist_random",
+                    params: q.clone(),
+                })
+            }
+            "sequence" => {
+                return Some(RouteMatch {
+                    api: "ranklist_sequence",
+                    params: q.clone(),
+                })
+            }
+            _ => {}
+        }
+    }
     let mut p = q.clone();
     p.set("rank_id", parts[0]);
     Some(RouteMatch {
@@ -613,6 +663,49 @@ fn match_comments(parts: &[&str], q: &Params) -> Option<RouteMatch> {
         }),
         _ => None,
     }
+}
+
+/// Category discovery reads (P2 #13/#14). Bare `/category` keeps the
+/// existing front page; named tails are the new lists. Unknown tails
+/// 404 instead of silently answering the front page.
+fn match_category(parts: &[&str], q: &Params) -> Option<RouteMatch> {
+    if parts.is_empty() {
+        return Some(RouteMatch {
+            api: "category_front",
+            params: q.clone(),
+        });
+    }
+    if parts.len() != 1 {
+        return None;
+    }
+    let api = match parts[0] {
+        "list" => "category_list",
+        "newbooklist" => "category_newbooklist",
+        "newlist" => "category_newlist",
+        "daily-ranklist" => "category_daily_ranklist",
+        "landing" => "category_landing",
+        "cell" => "category_cell",
+        "video-info" => "category_video_info",
+        "booklist" => "category_booklist",
+        _ => return None,
+    };
+    Some(RouteMatch {
+        api,
+        params: q.clone(),
+    })
+}
+
+/// One UGC booklist by id (P2 #14 read side).
+fn match_booklists(parts: &[&str], q: &Params) -> Option<RouteMatch> {
+    if parts.len() != 1 {
+        return None;
+    }
+    let mut p = q.clone();
+    p.set("booklist_id", parts[0]);
+    Some(RouteMatch {
+        api: "booklist_get",
+        params: p,
+    })
 }
 
 /// Router-level device pinning helper (see `device_session.go`).

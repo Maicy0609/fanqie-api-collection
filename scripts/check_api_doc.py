@@ -100,6 +100,15 @@ ROUTE_REQUIRED = {
     ("POST", "/api/v1/account/fanqie/recommend"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/channels"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/series-feed"): {"cookie", "cell_id"},
+    ("GET", "/api/v1/category/landing"): {"category_id"},
+    ("GET", "/api/v1/category/cell"): {"category_id"},
+    ("POST", "/api/v1/account/fanqie/booklist/info/update"): {"cookie", "booklist_id"},
+    ("POST", "/api/v1/account/fanqie/booklist/relation/update"): {
+        "cookie",
+        "booklist_id",
+        "book_id",
+        "relation_type",
+    },
     ("POST", "/api/v1/account/fanqie/history"): {
         "cookie",
         "offset",
@@ -127,8 +136,8 @@ SECTION_MODULES = {
     # mapping only satisfies the section check while it documents no params.
     "服务端契约": ["search.rs"],
     "首页与推荐": ["home.rs", "video.rs"],
-    "搜索与分类": ["search.rs"],
-    "书籍": ["book.rs", "comments.rs", "reader_video.rs"],
+    "搜索与分类": ["search.rs", "discovery.rs"],
+    "书籍": ["book.rs", "comments.rs", "reader_video.rs", "discovery.rs"],
     "正文": ["content.rs", "full.rs", "dhcontent.rs", "toutiao.rs", "audio.rs", "audio_text.rs", "comments.rs"],
     "短剧": ["video.rs", "book.rs", "comments.rs"],
     "评论": ["comments.rs"],

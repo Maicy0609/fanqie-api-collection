@@ -30,6 +30,9 @@ pub enum Action {
     Recommend,
     RecommendChannels,
     RecommendSeriesFeed,
+    BooklistAdd,
+    BooklistInfoUpdate,
+    BooklistRelationUpdate,
 }
 
 impl Action {
@@ -44,6 +47,9 @@ impl Action {
             "/api/v1/account/fanqie/recommend" => Self::Recommend,
             "/api/v1/account/fanqie/recommend/channels" => Self::RecommendChannels,
             "/api/v1/account/fanqie/recommend/series-feed" => Self::RecommendSeriesFeed,
+            "/api/v1/account/fanqie/booklist/add" => Self::BooklistAdd,
+            "/api/v1/account/fanqie/booklist/info/update" => Self::BooklistInfoUpdate,
+            "/api/v1/account/fanqie/booklist/relation/update" => Self::BooklistRelationUpdate,
             _ => return None,
         })
     }
@@ -58,6 +64,9 @@ impl Action {
             Self::Recommend => "recommend",
             Self::RecommendChannels => "recommend_channels",
             Self::RecommendSeriesFeed => "recommend_series_feed",
+            Self::BooklistAdd => "booklist_add",
+            Self::BooklistInfoUpdate => "booklist_info_update",
+            Self::BooklistRelationUpdate => "booklist_relation_update",
         }
     }
 }
@@ -87,6 +96,10 @@ struct AccountWriteRequest {
     reply_to_comment_id: Option<String>,
     reply_to_user_id: Option<String>,
     reply_to_reply_id: Option<String>,
+    booklist_id: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    relation_type: Option<i64>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -184,9 +197,10 @@ fn para_business_param(book_id: i64, input: &AccountWriteRequest) -> Result<Valu
     )
 }
 
-/// Signed App commentapi call (70132 query bag, real device/iid) shared
-/// by paragraph add/reply; iid=0 is known to return 103001.
-fn app_comment_call(
+/// Signed App POST (70132 query bag, real device/iid) shared by
+/// paragraph add/reply and the booklist writes; iid=0 is known to
+/// return 103001 on the comment surface.
+fn app_signed_post(
     app_origin: &str,
     path: &str,
     cookie: &str,
@@ -401,7 +415,7 @@ fn build_call(
                 "group_type": group_type,
                 "text": text,
             });
-            Ok(app_comment_call(
+            Ok(app_signed_post(
                 app_origin,
                 "/novel/commentapi/comment/add/v1/",
                 cookie,
@@ -453,7 +467,7 @@ fn build_call(
                     .ok_or_else(|| failure(400, "reply_to_reply_id 必须是数字 id"))?;
                 payload["reply_to_replyid"] = json!(reply_id.to_string());
             }
-            Ok(app_comment_call(
+            Ok(app_signed_post(
                 app_origin,
                 "/novel/commentapi/reply/add/v1/",
                 cookie,
@@ -686,6 +700,89 @@ fn build_call(
                 cookie,
             ))
         }
+        Action::BooklistAdd | Action::BooklistInfoUpdate | Action::BooklistRelationUpdate => {
+            // P2 #14 writes. Upstream paths are APK 7.4.7.32 static
+            // string facts; payload field names follow the read-side
+            // naming and are NOT live-verified (mock contract only).
+            // Bounded locally like every account write: ids numeric,
+            // text capped, enum small; nothing absurd is forwarded
+            // under the operator's account.
+            let booklist_id = match input.booklist_id.as_deref() {
+                Some(v) => Some(
+                    numeric(Some(v)).ok_or_else(|| failure(400, "booklist_id 必须是数字 id"))?,
+                ),
+                None => None,
+            };
+            let title = input
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if title.is_some_and(|s| s.chars().count() > 64) {
+                return Err(failure(400, "title 过长"));
+            }
+            let description = input
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if description.is_some_and(|s| s.chars().count() > 500) {
+                return Err(failure(400, "description 过长"));
+            }
+            let mut payload = json!({});
+            if let Some(id) = booklist_id {
+                payload["booklist_id"] = json!(id.to_string());
+            }
+            if let Some(title) = title {
+                payload["title"] = json!(title);
+            }
+            if let Some(description) = description {
+                payload["description"] = json!(description);
+            }
+            let path = match action {
+                Action::BooklistAdd => {
+                    // Either add a book to an existing list, or create
+                    // a list with a title; a bare call does neither.
+                    match (booklist_id, input.book_id.as_deref(), title) {
+                        (Some(_), Some(_), _) => {
+                            payload["book_id"] = json!(book_id()?.to_string());
+                        }
+                        (_, _, Some(_)) => {}
+                        _ => {
+                            return Err(failure(
+                                400,
+                                "booklist/add 需要 booklist_id+book_id（加书）或 title（建单）",
+                            ))
+                        }
+                    }
+                    "/reading/bookapi/booklist/add/"
+                }
+                Action::BooklistInfoUpdate => {
+                    if booklist_id.is_none() {
+                        return Err(failure(400, "booklist_id 必须是数字 id"));
+                    }
+                    if title.is_none() && description.is_none() {
+                        return Err(failure(400, "缺少 title 或 description"));
+                    }
+                    "/reading/bookapi/booklist/info/update/"
+                }
+                _ => {
+                    if booklist_id.is_none() {
+                        return Err(failure(400, "booklist_id 必须是数字 id"));
+                    }
+                    payload["book_id"] = json!(book_id()?.to_string());
+                    let relation_type = input
+                        .relation_type
+                        .ok_or_else(|| failure(400, "缺少 relation_type"))?;
+                    if !(0..=10).contains(&relation_type) {
+                        return Err(failure(400, "relation_type 超出允许范围"));
+                    }
+                    payload["relation_type"] = json!(relation_type);
+                    "/reading/bookapi/booklist/relation/update/"
+                }
+            };
+            Ok(app_signed_post(app_origin, path, cookie, &payload, device))
+        }
     }
 }
 
@@ -743,6 +840,9 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
             | Action::Recommend
             | Action::RecommendChannels
             | Action::RecommendSeriesFeed
+            | Action::BooklistAdd
+            | Action::BooklistInfoUpdate
+            | Action::BooklistRelationUpdate
     ) {
         match ctx.pool.get().await {
             Ok(d) => Some((d.device_id.clone(), d.install_id.clone())),

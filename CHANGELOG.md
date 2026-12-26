@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **P2 分类/榜单 + 书单 + 书籍辅助**：新增 19 条只读路由（`category/list|newbooklist|newlist|daily-ranklist|landing|cell|video-info|booklist`、`rank/random|sequence`、`booklists/{id}`、`books/{id}/rank|related-book|update-info|extra|last-page|good-comments|widget|name`）与 3 条默认关闭的书单账号写（`account/fanqie/booklist/add|info/update|relation/update`，随 `--account=write` 门控）。上游路径来自官方 7.4.7.32 APK dex 字符串静态抽取（只取接口事实，未运行、未抄代码）；参数名按既有同类 handler 类推、本地有界校验（超界 400 不打上游），**未真实探测、未用 Cookie**，仅 mock 契约测试。文档路径 80→102、注册 API 57→76，local_only 20→22，已登记 UPSTREAM §3.3。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为
