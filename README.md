@@ -10,21 +10,22 @@
 
 ## 现在支持什么功能
 
-> 本段随版本及时更新，反映当前 master 的实际能力（164 条文档路径，明细见 [`docs/API.md`](docs/API.md)）。
+> 本段随版本及时更新，反映当前代码树的实际能力（164 条文档路径 / 123 个注册 API，含尚未发布的 Unreleased 新增；最新已发布版为 v0.7.0，明细见 [`docs/API.md`](docs/API.md)）。
 
 - **小说**：搜索（含联想词 suggest、搜索增强与 AI 搜索 20 条，2026-12-26 真实探测复核、坏面如实标注，见 docs/API.md † 注）、分类/榜单/书单与书籍辅助只读面（P2，同日实测复核，见 API.md）、详情、目录、批量章节信息 `chapters/infos`（≤100 章，2026-12-24 实机 code=0）、正文（aid=8662 全信封签名主路径，空 body/110 时自动回退 full/novel）、批量章节 batch、章节摘要、本章说
+- **互动小说与短剧增强**：互动小说列表/配置/批量信息、续看 AB、短剧关联推荐书、阅读器相关短剧（2026-12-26 实测 code=0）；互动剧节点/背包/广告策略与短剧反馈信息上游回 101116/100103 如实标注，互动动作/进度重置为登录绑定写（须 `--account=write` + 已保存 Cookie，未真实验证）
 - **短剧**：剧集详情与批量详情、取流（CDN 地址 + `key_hex`，或服务端下载解密缓存；清晰度列表每档可选带备用直链 `backup_urls`、码率与文件大小；解码失败带 `codec_fallback=1` 重请求可换 AVC，已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流）、剧评
 - **漫画 / 听书**：漫画图片解密缓存、漫画详情/阅读配置/多图正文/相关推荐；音频播放、批量播放与播放地址、TTS 信息与流式 TTS、阅读器字体、音色列表与时间点（新增十一面 2026-12-26 实测复核，playurl 须真实 tone_id、streamtts-item 标注见 API.md）；另有书旗（Shuqi）独立源
 - **评论**：段评正文与发表（已真实验证）、段评回复（已真实验证）、书评、剧评、弹幕发表（已真实验证）、回复列表、点赞（digg 仍未生效，见下）；剧评/弹幕/回复/digg 为登录绑定写，须 `--account=write` + 已保存 Cookie；上游 comment/list 故障（Code=110001）时段评/书评/剧评自动回退 ugc 接口
 - **阅读器工具**：词典/书卡/高亮只读（设备签名）；纠错/错别字反馈/解锁/读完上报为账号写（默认关闭，须 `--account=write`；typo 实测 code=0、read-end 达业务层，其余未测）
-- **账号**：书架/历史/阅读进度/追更/书签划线/订阅/催更状态/短剧书架只读采集（默认开启，可关闭）；书架增删、分组移动、进度同步、追更增删、书签增删同步、订阅删除、催更、短剧书架更新、书单增改等账号写（默认关闭，须 `--account=write` 显式开启；P1 新增面为 APK 静态配方、2026-12-26 已真实账号实测，未测/坏面与书单未真实验证项见 docs/ACCOUNT-WRITE-API.md）
+- **账号**：书架/历史/阅读进度/追更/书签划线/订阅/催更状态/短剧书架只读采集（默认开启，可关闭）；书架增删、分组移动、进度同步、追更增删、书签增删同步、订阅删除、催更、短剧书架更新、书单增改等账号写共 21 条、连同 Cookie 个性化推荐三面合计 24 条默认关闭路由（须 `--account=write` 显式开启；P1/P2 新增面为 APK 静态配方、2026-12-26 已真实账号/Cookie 实测，未测项与坏面见 docs/ACCOUNT-WRITE-API.md）
 - **Cookie 个性化推荐**：带登录 Cookie 时首页、channels、series-feed 按账号偏好推荐（实测个性化信号强，默认关闭随账号写开关）
 - **插件协议**：`GET /api/v1/capabilities` 声明协议版本、能力清单与 signed 路由映射（运行时未实现）
 - **运维面**：`/healthz` `/readyz` 探针、Prometheus `/metrics`、`/admin` 管理页面（深色模式三态切换、分区单页导航、Cookie 保存后自动探测与复验）、Docker 部署；Bearer token 鉴权必填
 
 ## 能不能用：先看这三条
 
-- **状态**：个人/小团队自托管项目，独立维护中。核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记：68 个文件逐字节一致，其余偏离、未搬运与本地独有文件见 [[`docs/UPSTREAM.md`](docs/UPSTREAM.md)](docs/UPSTREAM.md) §3。
+- **状态**：个人/小团队自托管项目，独立维护中。核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记：68 个文件逐字节一致，另有 39 个登记偏离、5 个未搬运、31 个本地独有文件，见 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §3。
 - **上游随时可能改协议或轮换签名密钥**，届时接口会失效，只能更新本项目；失效时要改的常量清单在 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §6。
 - **单实例设计，适合个人或小团队**：多实例会各自注册设备、放大上游风控风险（详见文末「部署前必须知道」）。
 
@@ -134,7 +135,7 @@ data/
 | `--anonymous-read` | 关 | 免 token 放行非例外路由（同时公开 `/metrics`，见鉴权） |
 | `--cors-origin` | 无 | 允许的跨域源，可重复或逗号分隔 |
 | `--gzip-json` | 关 | 按 `Accept-Encoding` gzip（>256 字节） |
-| `--account` | `read` | `off` 关闭账号路由（403）；`read` 只读采集；`write` 另开启账号写、Cookie 个性化与登录绑定写（会改账号状态） |
+| `--account` | `read` | 三档：`off` 关闭全部账号路由与登录绑定写（403）；`read`（默认）只开只读采集（library/history/书签只读三面）；`write` 另开启 24 条默认关闭路由（21 条账号写 + Cookie 个性化推荐三面）与登录绑定写（会改账号状态）。旧开关 `--no-account-routes`/`--account-write` 已删除、传了报错 |
 
 对应环境变量 `FQ_DATA_DIR`、`FQ_LISTEN`、`FQ_API_TOKENS`、`FQ_ANONYMOUS_READ`、`FQ_CORS_ORIGINS`、`FQ_GZIP_JSON`、`FQ_ACCOUNT`；仅环境变量：`FQ_MAX_CONCURRENCY`（默认 60，dispatch 并发上限）、`FQ_TIMEOUT_SECS`（默认 60）、`FQ_UPSTREAM_ORIGIN`（离线测试/mock 改写上游，account 路由不改写）；`FQ_POOL_KEY` 单独注入池密钥。token/CORS 环境变量与命令行合并。旧环境变量 `FQ_ACCOUNT_ROUTES=0` / `FQ_ACCOUNT_WRITE=1` 在未设 `--account`/`FQ_ACCOUNT` 时仍生效。
 
@@ -208,7 +209,7 @@ CI 六 job：fmt+clippy、cargo test、文档契约+基线+客户端单测、e2e
 
 - **单实例设计**：多实例各自注册设备、放大风控；池内多身份共享出口 IP，适合个人/小团队。
 - **上游随时可能改协议或轮换签名密钥**，届时只能更新本项目（常量清单见 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §6）。
-- account 路由默认开启并转发用户 Cookie；不需要时显式关闭。
+- account 路由默认 `read` 档开启只读采集并转发用户 Cookie，账号写默认关闭；不需要采集时 `--account=off` 显式关闭。
 - 默认视频路径服务端缓存整集（预算 512 MiB）；客户端能自解 CENC 可用 `?mode=stream` 避免落地。
 - `/api/v1/articles/{id}` 上游未实现，返回 `404 unsupported api type`。
 - 分发二进制/镜像受 GPL-3.0 约束，须同时提供对应源码。

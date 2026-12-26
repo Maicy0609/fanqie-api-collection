@@ -7,7 +7,8 @@
 > （`subscribe/delete`、`urge/add`、`video-shelf/update`）、书单增改与
 > 阅读器工具写四面（correction/typo/unlock/read-end，typo 2026-12-26
 > 实测 code=0、read-end 达业务层 101115，其余未测）共 24 条路由默认关闭
-> （会改账号状态或带 Cookie 推荐），须 `--account=write` /
+> （21 条账号写 + 3 条只读的 Cookie 个性化推荐；`--account` 三档默认
+> `read` 只读采集），须 `--account=write` /
 > `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效）显式开启；
 > 书签/划线只读三面（`bookmarks/list|personal-list`、`excerpts/history`）
 > 与 library 追更/书架辅助/阅读进度/订阅/催更状态/短剧书架只读
@@ -35,8 +36,8 @@
   真实验证 code=0；digg 只读核对 user_digg=false/digg_count=0，
   先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。互动剧集
   action/进度重置（P2 #19，2026-12-26 新增）同随 `--account=write` 门控并
-  注入已保存 Cookie，上游路径引 APK 静态审计、参数为有界推断，未真实验证，
-  首次真实测试须单独批准。
+  注入已保存 Cookie，上游路径与请求模型引 APK 静态审计，未真实验证
+  （无合法互动剧集 id），首次真实测试须单独批准。
 
 ## 接口表（网站侧，host 均为 `fanqienovel.com`）
 
@@ -74,7 +75,7 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 及 2026-12-26 新增的 chase_list/chase_shelf/shelf_check/shelf_panel/
 progress_recent/progress_read_items 与 subscribe_list/urge_get/
 video_shelf_list/video_shelf_info，配方来自官方 App 7.4.7.32 静态
-检查、未真实账号验证；APK 的 `/bookshelf/count|exist` 经查是 App 本地
+检查、2026-12-26 真实账号只读实测均 code=0；APK 的 `/bookshelf/count|exist` 经查是 App 本地
 WiFi 传书服务器路由而非上游接口，不提供），
 不接受调用方 URL，`--account=off` 可整体关闭。
 
@@ -104,7 +105,7 @@ WiFi 传书服务器路由而非上游接口，不提供），
 | `POST /api/v1/account/fanqie/comments/reply` | App 侧 reply/add/v1（设备签名 + Cookie） | 段评回复：group_type=15/data_type=1/commit_source=8 写死、无 comment_type、`reply_to_userid` 拼写、楼中楼才带 `reply_to_replyid`（配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0；host 沿用 sinfonlineb 成功，配方 host 为 sinfonlinec） |
 | `POST /api/v1/account/fanqie/subscribe/delete` | App 侧 user/subscribe/delete/v1（设备签名 + Cookie） | APK 7.4.7.32 静态 RPC 模型 `DelUserSubscribeItemRequest`：`{item_id:[...], all_select:false（写死）, not_del_item_id:[], is_online:false, tab_type}`；**未真实账号验证** |
 | `POST /api/v1/account/fanqie/urge/add` | App 侧 ugc/urge_update/add/v1（设备签名 + Cookie） | APK 静态模型 `AddUrgeUpdateRequest`：`{book_id, item_id, urge_type}`，官方调用点只设 book_id+item_id、urge_type 留默认 0；**未真实账号验证** |
-| `POST /api/v1/account/fanqie/video-shelf/update` | App 侧 bookshelf/video/update/v1（设备签名 + Cookie） | APK 静态模型 `UpdateBookShelfVideoInfoRequest` 单条：`update_bookshelf_video_list:[{book_id, book_type, group_name?, modify_time, video_shelf_operate_type}]` + `is_cancelled:false`；operate 0 入架/1 出架/2 加分组/3 删分组；真实账号闭环验证。同族只读面 subscribe_list/urge_get/video_shelf_list/video_shelf_info 在 library resource 里（同为 APK 静态配方、未真实验证）；`video/episode/add|del` 与 `video/series/upsert` 是创作者上传面，不做 |
+| `POST /api/v1/account/fanqie/video-shelf/update` | App 侧 bookshelf/video/update/v1（设备签名 + Cookie） | APK 静态模型 `UpdateBookShelfVideoInfoRequest` 单条：`update_bookshelf_video_list:[{book_id, book_type, group_name?, modify_time, video_shelf_operate_type}]` + `is_cancelled:false`；operate 0 入架/1 出架/2 加分组/3 删分组；真实账号闭环验证。同族只读面 subscribe_list/urge_get/video_shelf_list/video_shelf_info 在 library resource 里（同为 APK 静态配方、2026-12-26 实测 code=0）；`video/episode/add|del` 与 `video/series/upsert` 是创作者上传面，不做 |
 | `POST /api/v1/account/fanqie/recommend` | App 侧 bookmall/tab/v（只读） | 参数与现有 homepage handler 完全一致（reading724 参数袋 + 首页字段），仅多 Cookie 头这一个变量；放账号域而非给公开 homepage 加可选 cookie，保持「带 cookie 的路由都在 /account/*、永远要 token、可整族关闭」的隔离原则 |
 | `POST /api/v1/account/fanqie/recommend/channels` | App 侧 bookmall/tab/v（只读） | 参数与 channel_tabs handler 一致，仅多 Cookie 头；2026-12-19 实测跨条件 Jaccard 0.026 |
 | `POST /api/v1/account/fanqie/recommend/series-feed` | App 侧 bookmall/cell/change/v（只读） | 参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 必填；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
@@ -116,6 +117,9 @@ WiFi 传书服务器路由而非上游接口，不提供），
 | `POST /api/v1/account/fanqie/bookmarks/delete-book` | App 侧 reader/bookmark/del_book/（写） | `book_ids` 数字 id 数组 1..100，删整本书全部书签；未真实账号验证 |
 | `POST /api/v1/account/fanqie/bookmarks/sync` | App 侧 reader/bookmark/sync/（写） | `add_bookmark_data`/`del_bookmark_ids` 至少一侧非空；add 侧验证（划线/笔记），del 侧实测 no-op，删条目用 delete |
 | `POST /api/v1/account/fanqie/chase/update` | App 侧 chase_book/update/v1（设备签名 + Cookie） | `update_datas:[{book_id,is_add,book_type}]` 单本；配方来自官方 App 7.4.7.32 静态检查（UpdateChaseBookRequest/UpdateChaseBookData 字段），`book_type` 须 JSON 数字；真实账号 toggle+恢复验证；默认关、串行限速同其它账号写 |
+| `POST /api/v1/account/fanqie/booklist/add` | App 侧 bookapi/booklist/add/（设备签名 + Cookie） | P2 书单加书/建单（模型 `group_name`/`book_list[]`/`booklist_ids[]`，`description` 无此字段带了本地 400）；2026-12-26 矩阵探测上游恒 404、未建单，判定已下线，保留路由透传 |
+| `POST /api/v1/account/fanqie/booklist/info/update` | App 侧 bookapi/booklist/info/update/（设备签名 + Cookie） | P2 书单改名（`list_id`/`list_name`/`req_type=1`）；无合法书单 id 未实测 |
+| `POST /api/v1/account/fanqie/booklist/relation/update` | App 侧 bookapi/booklist/relation/update/（设备签名 + Cookie） | P2 书单关系更新（`target_list_id`/`books[]`/`req_type` 1 加 2 删）；未实测 |
 | `POST /api/v1/account/fanqie/reader/correction` | App 侧 reader/book/chapter/correction/v:version/ | 阅读器纠错（P2 #18）；`book_id`/`item_id`/`text` 必填，`para_index`/`correct_type`/`wrong_words`/`correct_words`/`context_content` 可选。载荷按官方模型（数值 id + `written_report_data`），不可逆未实测 |
 | `POST /api/v1/account/fanqie/reader/typo` | App 侧 reader/feedback/typo/ | 错别字反馈（嵌套 `feedback_data.written_report_data`）。2026-12-26 实测 code=0 |
 | `POST /api/v1/account/fanqie/reader/unlock` | App 侧 bookapi/item/content/unlock/v:version/ | 内容解锁，**可能消耗账号权益**；`book_id`/`item_id` 必填、`chapter_num` 可选，数值 id。未实测 |
@@ -151,28 +155,30 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
 1. **改账号状态**：书架增删/分组/进度上报/评论发表会真实修改
    用户账号，误操作（客户端 bug、重试、并发）直接作用在账号上，
    且没有撤销接口证据。现状：默认关闭、显式开启才放行；本地真
-   串行 + 1 秒 pacing 防并发/批量；书架增删/分组与进度已真实验证并恢复；段评发表已真实验证（2026-12-19）；书评/剧评发表仍未实测，首次真实测试须单独批准。
+   串行 + 1 秒 pacing 防并发/批量；书架增删/分组与进度已真实验证并恢复；段评发表已真实验证（2026-12-19）、剧评发表已真实验证（2026-12-20，score=5）；非段评的书评四元组仍未实测，首次真实测试须单独批准。
 2. **鉴权模型**：本服务 token 无 scope，token 泄露代价在开启后
    从「读数据」变成「改账号」。现状：`--account` 三档
    （默认 `read`，`write` 才放行写、`off` 整族关闭）+
    `--anonymous-read` 永不放行隔离；写专用 token
    未做，开启前应评估 token 持有者范围。
-3. **凭据保管**：现状与现有账号域一致——Cookie 只在单次请求体
-   内、不落盘、不记录；扫码登录未实现，无服务端凭据保管问题。
-   若将来做扫码登录，保管还是交回调用方须先决策。
+3. **凭据保管**：请求体带入的 Cookie 只在单次请求内使用、不记录；
+   管理页网页登录/手动粘贴保存的 Cookie 以 pool key 加密落盘
+   `<data-dir>/cookie.enc`（Unix `0600`、永不回显、可删除），与
+   `pool.key` 成对才可解，备份按凭据保护。扫码登录（passport 二维码）
+   未实现；若将来做，保管还是交回调用方须先决策。
 4. **风控**：网站侧写接口的频率/行为风控仍未知。现状：参数
    本地严格有界校验、真串行 + pacing、禁止批量/高频；触发
    验证码/账号异常的代价仍由用户账号承担，已验证操作（含段评发表）未触发风控。
 5. **审计**：现状只有 access log 记路径，不记谁改了哪本书；
    审计日志（不记录 Cookie/CSRF 值）未做，开启写接口前应补。
-6. **证据强度**：书架/进度配方已真实验证；段评四元组已真实验证，书评/剧评四元组仍是静态证据；个性化
+6. **证据强度**：书架/进度配方已真实验证；段评四元组与剧评发表已真实验证，非段评的书评四元组仍是静态证据；个性化
    推荐有多轮只读对照（强，见上）。真实写验证须逐条单独批准。
 
 ## 后续切分（现状与未做项）
 
 - 已做（默认关闭）：书架增删/分组、进度同步、评论
   发表（段评默认四元组已验证）、Cookie 个性化推荐三面。
-- 已做（2026-12-26，APK 静态配方、未真实账号验证）：书签/划线/笔记
+- 已做（2026-12-26，APK 静态配方、同日真实账号实测）：书签/划线/笔记
   只读三面（`bookmarks/list`、`bookmarks/personal-list`、
   `excerpts/history`，默认开启）与写四面（`bookmarks/add|delete|
   delete-book|sync`，默认关闭随 `--account=write`，与既有账号写
@@ -182,17 +188,19 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
   line_type 0..2；`GetExcerptHistoryRequest` 零字段故 history
   不接受分页参数；personal-list 官方调用方 limit=20）。
   传输形状沿用已验证账号路由（reading724 query 袋 + 设备签名 +
-  Cookie，GET 字段进 query、POST JSON body）；枚举 JSON 编码
-  （数字）、条目内 `book_id`/`item_id` 字符串编码与字段可选性
-  未经实机确认，首次真实测试须单独批准、写面测完恢复原样。
+  Cookie，GET 字段进 query、POST JSON body）；实测结论：只读
+  list/personal-list code=0，add/delete 与 sync add 侧闭环验证
+  （`para_content`+`line_pos` 必填、`position_info_v2` 服务端
+  派生），`excerpts/history` 上游恒 101116 判定坏/已下线、sync
+  del 侧 no-op、`delete-book` 未测。
   每条路由只接受自身字段（异面字段本地 400），参数校验在取
   设备之前完成，拒绝的输入不占设备身份。
-- 已做（2026-12-26，APK 静态配方、未真实账号验证）：追更/书架辅助/
+- 已做（2026-12-26，APK 静态配方、同日真实账号实测 code=0）：追更/书架辅助/
   阅读进度只读 resource 六个（`chase_list`、`chase_shelf`、
   `shelf_check`、`shelf_panel`、`progress_recent`、
   `progress_read_items`，默认开启）与追更写面 `chase/update`
   （默认关闭随 `--account=write`，单本、串行限速）。
-- 已做（2026-12-26，APK 静态配方、未真实账号验证）：订阅/催更/
+- 已做（2026-12-26，APK 静态配方、同日真实账号实测：只读四面 code=0、短剧书架写闭环，订阅删除/催更未测）：订阅/催更/
   短剧书架只读 resource 四个（`subscribe_list`、`urge_get`、
   `video_shelf_list`、`video_shelf_info`，默认开启）与写三面
   （`subscribe/delete`、`urge/add`、`video-shelf/update`，默认关闭
@@ -207,7 +215,7 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
 以上不是承诺；做到哪一档，由 Maicy 决策。
 
 
-## 书单写面（P2，未真实验证）
+## 书单写面（P2，add 实测上游 404 判定已下线，info/relation 未测）
 
 `POST /api/v1/account/fanqie/booklist/add|info/update|relation/update`
 转发 App 侧 `reading/bookapi/booklist/add/`、`info/update/`、
@@ -216,7 +224,8 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
 静态事实（add=`group_name`/`book_list[]`/`booklist_ids[]`、
 info/update=`list_id`/`list_name`/`req_type=1`、
 relation/update=`target_list_id`/`books[]`/`req_type` 1 加 2 删；
-`description` 模型无此字段，带了本地 400）。2026-12-26 实测 add
-上游 404（疑已下线），info/relation 无合法书单 id 未测。本地有界：
+`description` 模型无此字段，带了本地 400）。2026-12-26 以不存在的
+booklist_id 矩阵探测 add 上游恒 404、未建单（判定已下线，保留
+路由透传），info/relation 无合法书单 id 未测。本地有界：
 id 纯数字、`title` ≤64 字；add 须 `booklist_id`+`book_id`（加书）
 或 `title`（建单），info/update 须 `title`。

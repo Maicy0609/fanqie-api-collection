@@ -36,7 +36,7 @@ router 会去掉一个尾斜杠，部分 matcher 还会忽略额外尾段或回�
 | `/metrics` | 默认要 token；`--anonymous-read` 时按当前实现会免 token |
 | `/src`、`/src/*` | **永远**要凭证；额外接受 `?token=<token>`（`<img>`/`<video>` 发不了 header） |
 | `/api/v1/account/*` | 永远要 token；用 `--account=off` / `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 关闭后返回 `403` |
-| 账号写/个性化推荐（见账号节） | **默认关闭**（会改账号状态，须显式开启），关时 `403`；`--account=write` / `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 开启；`--anonymous-read` 绝不放行，`--account=off` 一并关闭 |
+| 账号写/个性化推荐（见账号节，共 24 条：21 条账号写 + 推荐三面） | **默认关闭**（会改账号状态，须显式开启），关时 `403`；`--account=write` / `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 开启；`--anonymous-read` 绝不放行，`--account=off` 一并关闭。`--account` 三档默认 `read`（只读采集），旧开关 `--no-account-routes`/`--account-write` 已删除 |
 | 登录绑定写路由（剧评/弹幕/回复/digg、互动 action/进度重置） | 永远要 token、必须 POST，且须 `--account=write` + 已保存 Cookie |
 | 搜索/AI 上游 POST 面（vision、AI 会话读面与写面、ai-dict 反馈，见搜索节 †） | 永远要 token（`--anonymous-read` 不放行）、必须 POST；不注入 Cookie，不须 `--account=write` |
 | 其余 dispatch 路径 | 默认要 token；`--anonymous-read` 时按路径放行，包括未知路径与核心 `/health`，不按方法判断只读 |
@@ -107,7 +107,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | POST | `/api/v1/search/ai/delete-message-range` | `start_message_id`/`end_message_id` 至少一个 | `conversation_id` | 删除 AI 消息区间（上游 `ai_search_stream/delete_chat_message_range/v:version/`，起止 id 合并为 `msg_id_list`；未实测，不可逆）† |
 | POST | `/api/v1/search/ai/update-feedback` | `message_id` `feedback` | `conversation_id` | AI 消息反馈（上游 `ai_search_stream/update_chat_message_feedback/v:version/`，`message_id`→`msg_id`、`feedback`→`feedback_type` 本地限定 0..2；未实测）† |
 | POST | `/api/v1/search/ai/answer-card` | `query` | `scene`(1) `ai_scene`(search) `event`(user_query) `conv_app_id`(1000) `search_id` `search_source_id` `conversation_id` | AI 答案卡（上游 `POST @Streaming ai_answer_card_stream/v:version/`，`scene`→`ai_answer_card_scene`、`ai_scene`→上游字符串 `scene`，流式聚合）。必填组合 `conv_app_id=1000`+`ai_answer_card_scene=1`+`scene="search"`+`event="user_query"`+SSE `Accept: text/event-stream` 头由本地缺省补齐（调用方可覆盖），2026-12-26 实测 code=0；注入 Cookie 反而上游 HTTP 400，故不注入 Cookie。真实 `search_id` 含 `#`/`@`，本地校验放行（query 传入须百分号编码）† |
-| GET | `/api/v1/search/ai-dict/guess-query` | `query` | `book_id` `item_id` | AI 词典猜词（上游 `ai_dict/guess_your_query/v:version/`）† |
+| GET | `/api/v1/search/ai-dict/guess-query` | `query` | `book_id` `item_id` | AI 词典猜词（上游 `ai_dict/guess_your_query/v:version/`；2026-12-26 实测 code=0）† |
 | POST | `/api/v1/search/ai-dict/content-feedback` | `feedback` | `req_id` | AI 词典内容反馈（上游 `ai_dict/content_feedback/v:version/`，官方模型仅 `feedback`/`req_id`；`feedback` 本地限定 0..2，2026-12-26 实测 code=0）† |
 | GET | `/api/v1/category` | — | `category_tab`(1) | 分类首页（1 男频 / 2 女频） |
 | GET | `/api/v1/category/list` | — | `category_id` `gender` `category_tab` `offset`(0) `count`(20) | P2 分类列表（`category/list/v`） |
@@ -267,7 +267,7 @@ continue-watch-ab、recommend-book、related-video code=0；普通（非互动�
 | POST | `/api/v1/series/{series_id}/interactive/progress/reset` | — | — | 重置互动进度（登录绑定写，同上；上游 `POST interactive/series/progress/reset/v`） |
 | GET | `/api/v1/videos/continue-watch-ab` | — | `last_tab_type`(0) | 续看 AB 配置（上游 `video_tab/continue_watch_ab/v`；保留段，不落取流；2026-12-26 实测 code=0） |
 | GET | `/api/v1/videos/{video_id}/recommend-book` | — | — | 短剧关联推荐书（上游 `video_tab/video_recommend_book/v`，路径 id→`video_series_id`；2026-12-26 实测 code=0） |
-| GET | `/api/v1/books/{book_id}/related-video` | — | `video_version_id` | 阅读器相关短剧（上游 `reader/related_video/v`） |
+| GET | `/api/v1/books/{book_id}/related-video` | — | `video_version_id` | 阅读器相关短剧（上游 `reader/related_video/v`；2026-12-26 实测 code=0） |
 | GET | `/api/v1/videos/{video_id}/feedback-info` | — | `video_tos_key` | 短剧反馈入口信息（上游 `feedback/video_info/v`，带 `aid=1967`）。2026-12-26 实测 `101116` |
 
 互动写两条与剧评/弹幕同为**登录绑定写路由**：须 `--account=write` 显式开启并在
@@ -448,7 +448,7 @@ library/history 与书签只读三面（`bookmarks/list|personal-list`、
 `excerpts/history`）默认开启并转发用户自己的账号 Cookie；不需要时用
 `--account=off` 或 `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 关闭，关闭后返回 `403`。
 
-账号写二十四条（书架增删/分组、进度、评论/段评回复、个性化推荐三面、书签 add/delete/delete-book/sync、追更增删、订阅删除、催更、短剧书架更新、书单三面、阅读器工具写四面）**默认关闭**，须显式
+默认关闭的二十四条路由（21 条账号写：书架增删/分组、进度、评论/段评回复、书签 add/delete/delete-book/sync、追更、订阅删除、催更、短剧书架更新、书单三面、阅读器工具写四面；另加只读的个性化推荐三面）须显式
 `--account=write` 或 `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效）；关时返回 `403`，
 `--account=off` 一并关闭，`--anonymous-read` 绝不放行。网站侧写要求 Cookie 含
 `passport_csrf_token`（提取进 `x-tt-passport-csrf-token` 头，2026-12-19 实测
