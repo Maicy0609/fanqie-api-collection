@@ -545,7 +545,7 @@ fn build_call(
             } else {
                 "/reading/reader/feedback/typo/"
             };
-            Ok(app_comment_call(app_origin, path, cookie, &payload, device))
+            Ok(app_signed_post(app_origin, path, cookie, &payload, device))
         }
         Action::ReaderUnlock | Action::ReaderReadEnd => {
             // Entitlement-adjacent writes (P2 #18): unlock can spend the
@@ -571,7 +571,7 @@ fn build_call(
             } else {
                 "/reading/bookapi/permission/read_end/v:version/"
             };
-            Ok(app_comment_call(app_origin, path, cookie, &payload, device))
+            Ok(app_signed_post(app_origin, path, cookie, &payload, device))
         }
         Action::Recommend => {
             // Read-only. Parameters mirror the existing homepage handler
