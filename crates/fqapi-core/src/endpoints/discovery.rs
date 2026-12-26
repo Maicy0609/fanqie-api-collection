@@ -240,16 +240,31 @@ handler!(
     }
 );
 /// GetCategoryNewListRequest: category_gender (short) + genre_type
-/// (GenreTypeEnum, NOVEL=0). The generic category bag drew
-/// 101101 REQ_ID_GET_ERROR live; only model fields are sent now.
+/// (GenreTypeEnum). Local `gender` is the documented alias of
+/// `category_gender`. `genre_type` is forwarded only when the
+/// caller supplies it: the 2026-12-26 matrix (path `/v` vs
+/// `/v:version/`, bag 72432/74732, hosts a/b/c, req_id uuid/ts)
+/// drew 101101 REQ_ID_GET_ERROR in every cell except one
+/// intermittent code=0 (data list of 9) with genre_type omitted,
+/// which did not reproduce on repeats -- upstream-side flakiness,
+/// not a recipe difference. Omitting the unset field matches the
+/// only observed success and never did worse.
 fn category_newlist<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
+        // Literal reads for the docs checker (opt_int reads the same).
+        let _ = params.get_str("gender");
+        let _ = params.get_str("genre_type");
         let mut business = Vec::new();
-        if let Some(v) = opt_int(params, "category_gender", 0, 2)? {
+        let gender = match opt_int(params, "category_gender", 0, 2)? {
+            Some(v) => Some(v),
+            None => opt_int(params, "gender", 0, 2)?,
+        };
+        if let Some(v) = gender {
             business.push(("category_gender", v));
         }
-        let genre = opt_int(params, "genre_type", 0, 10_000)?.unwrap_or_else(|| "0".into());
-        business.push(("genre_type", genre));
+        if let Some(v) = opt_int(params, "genre_type", 0, 10_000)? {
+            business.push(("genre_type", v));
+        }
         get_model(ctx, "/reading/bookapi/category/newlist/v", business).await
     })
 }
@@ -263,7 +278,12 @@ handler!(
 /// ReadingBookapiRanklist{Random,Sequence}Request are empty models:
 /// the official client sends only the common bag. The inferred
 /// algo/genre/paging params drew 100103 live, so nothing extra is
-/// forwarded; caller params are still bounded if supplied.
+/// forwarded; caller params are still bounded if supplied. The
+/// 2026-12-26 matrix (path/bag/host/req_id/category_id/gender/
+/// rank_gender/category_id_list/algo_type/genre_type/offset+count/
+/// tab_type/category_gender extras) drew 100103 in every cell while
+/// the landing control answered code=0: upstream-side rejection of
+/// the empty-model recipe as sent, kept as-is and documented.
 macro_rules! rank_handler {
     ($name:ident, $path:literal) => {
         fn $name<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
@@ -298,14 +318,24 @@ handler!(
 /// distinct_style + query_weekly_rank_list + rank_algo_type.
 /// Local `category_id` maps to `rank_category_id` (the name the
 /// landing surface accepts is not the one cell reads; cell drew
-/// 100103 with it live).
+/// 100103 with it live); documented `category_tab` aliases
+/// `new_category_tab`. The 2026-12-26 matrix (real category ids
+/// 1/2/7/10 from daily-ranklist/list, path/bag/host variants,
+/// req_id, tab 0/1/2, req_type 0/1/2, client_req_type 0/1/2/3,
+/// distinct_style 0/1, weekly true/false, rank_algo_type, and
+/// dropping each default down to rank_category_id alone) drew
+/// 100103 in every cell: no working combination found.
 fn category_cell<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let category_id = params.get_str("category_id");
         if !valid_id(&category_id) {
             return Err(bad("缺少参数 category_id 或不是数字 id"));
         }
-        let tab = opt_int(params, "new_category_tab", 0, 11)?.unwrap_or_else(|| "1".into());
+        let _ = params.get_str("category_tab");
+        let tab = match opt_int(params, "new_category_tab", 0, 11)? {
+            Some(v) => v,
+            None => opt_int(params, "category_tab", 0, 11)?.unwrap_or_else(|| "1".into()),
+        };
         let mut business = vec![
             ("rank_category_id", category_id),
             ("req_type", "0".to_string()),

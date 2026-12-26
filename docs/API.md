@@ -89,7 +89,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/search/suggest` | `q` | — | 搜索联想词（`keyword` 为回退别名，`q` 优先），`data.query_result[]` + `query_result_v2[]`（含高亮）。2026-12-13 候选试探命中上游 `search/suggest/v?q=` 后实现 |
 | GET | `/api/v1/search/hot` | — | `show_type`(472) | 热搜榜（官方 472 榜单） |
 | GET | `/api/v1/search/cue` | — | `cue_type` `tab_type` `tab_name` | 搜索框轮播提示 |
-| GET | `/api/v1/search/full-content` | `query` | `offset` `search_id` | 全文搜索（上游 `GET search/full_content/v:version/`，`query`→`q`）。**2026-12-26 实测上游 404**（b/c 两 host、`/v` 与 `/v:version/` 均 404），疑上游已下线，保留路由如实透传错误† |
+| GET | `/api/v1/search/full-content` | `query` | `offset` `search_id` | 全文搜索（上游 `GET search/full_content/v:version/`，`query`→`q`）。**2026-12-26 矩阵实测上游恒 404**（GET/POST × host a/b/c × 袋 72432/74732 × 路径 `v:version/`/`/v`/`/v/`/补 `req_id`，对照 landing code=0），判定上游已下线，保留官方路由如实透传错误† |
 | GET | `/api/v1/search/reader-content` | `query` | `book_id` `item_id` `offset` `count` | 阅读器内搜索（上游 `search/reader_content/v:version/`，`offset`→`nextOffset`；2026-12-26 实测 code=0）† |
 | GET | `/api/v1/search/after-read` | `book_id` `group_id` | `query` `server_channel`(38) | 读后搜索入口（上游 `search/after_read/v:version/`，`query`→`last_word`）。2026-12-26 实测 `book_id`+`group_id`（章节 id）+`server_channel=38` 为 code=0 必填组合，缺任一 `100103`† |
 | GET | `/api/v1/search/hot-tag` | — | `tab_type` `count` `scene` | 热门标签（上游 `search/hot-tag/v:version/`，`tab_type`→`bookstore_tab`、`count`→`limit`；2026-12-26 实测 code=0）† |
@@ -112,14 +112,14 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/category` | — | `category_tab`(1) | 分类首页（1 男频 / 2 女频） |
 | GET | `/api/v1/category/list` | — | `category_id` `gender` `category_tab` `offset`(0) `count`(20) | P2 分类列表（`category/list/v`） |
 | GET | `/api/v1/category/newbooklist` | — | 同上 | P2 分类新书单（`category/newbooklist/v`） |
-| GET | `/api/v1/category/newlist` | — | `gender` | P2 分类新列表（`category/newlist/v`，`gender`→`category_gender`、`genre_type=0`）。2026-12-26 实测 `101101 REQ_ID_GET_ERROR`（版本/host 变体均同），上游疑似不可用 |
+| GET | `/api/v1/category/newlist` | — | `gender` `genre_type` | P2 分类新列表（`category/newlist/v`，`gender`→`category_gender`；`genre_type` 仅调用方传了才转发）。2026-12-26 矩阵（路径 `/v`/`v:version/` × 袋 72432/74732 × host a/b/c × `req_id` uuid/时间戳 × gender 0/1/2 × genre_type 0/1/2/3/省略）恒 `101101 REQ_ID_GET_ERROR`，仅省略 genre_type 时偶发一次 code=0（data 9 条）且重复未复现，判定上游间歇故障，保留路由透传 |
 | GET | `/api/v1/category/daily-ranklist` | — | 同上 | P2 分类日榜（`category_daily_ranklist/v`） |
 | GET | `/api/v1/category/landing` | `category_id` | `gender` `category_tab` `offset` `count` | P2 新分类落地页（`new_category/landing/v`） |
-| GET | `/api/v1/category/cell` | `category_id` | `gender` `category_tab` | P2 新分类 cell（`new_category/cell/v`，`category_id`→`rank_category_id`、`category_tab`→`new_category_tab`）。2026-12-26 实测真实分类 id 仍 `100103 PARAM_INVALID`，必填组合未确证 |
+| GET | `/api/v1/category/cell` | `category_id` | `category_tab` | P2 新分类 cell（`new_category/cell/v`，`category_id`→`rank_category_id`、`category_tab`→`new_category_tab`，余模型字段本地缺省）。2026-12-26 矩阵（真实分类 id 1/2/7/10、路径/袋/host 变体、`req_id`、tab/req_type/client_req_type/distinct_style/weekly 枚举扫、逐个去掉缺省字段至只剩 rank_category_id）恒 `100103 PARAM_INVALID`，无可用组合，保留路由透传 |
 | GET | `/api/v1/category/video-info` | — | `category_id` `gender` `category_tab` `offset` `count` | P2 分类短剧信息（`new_category/video/info/v`） |
 | GET | `/api/v1/category/booklist` | — | `category_id` `gender` `category_tab` `offset` `count` | P2 分类书单（`category/booklist/v`） |
-| GET | `/api/v1/rank/random` | — | — | P2 榜单随机（`ranklist/random/v`，官方请求模型为空）；`random`/`sequence` 为保留段，不作 `rank_id`。2026-12-26 实测 `100103` |
-| GET | `/api/v1/rank/sequence` | — | — | P2 榜单顺序（`ranklist/sequence/v`，模型为空）。2026-12-26 实测 `100103` |
+| GET | `/api/v1/rank/random` | — | — | P2 榜单随机（`ranklist/random/v`，官方请求模型为空）；`random`/`sequence` 为保留段，不作 `rank_id`。2026-12-26 矩阵（路径/袋/host/`req_id` 及 category_id/gender/rank_gender/category_id_list/algo_type/genre_type/offset+count/tab_type/category_gender 补参）恒 `100103`，判定上游拒绝空模型配方，保留路由透传 |
+| GET | `/api/v1/rank/sequence` | — | — | P2 榜单顺序（`ranklist/sequence/v`，模型为空）。2026-12-26 矩阵同 random（基础/组合/rank_gender 补参）恒 `100103`，保留路由透传 |
 | GET | `/api/v1/booklists/{booklist_id}` | — | `offset`(0) `count`(20) | P2 书单详情（`ugc/booklist/get/v`） |
 
 > P2 分类/榜单/书单/书籍辅助（下表标「P2」的行）：上游路径与请求模型
@@ -392,7 +392,7 @@ fanqie.apk 7.4.7.32 dex 注解/模型，2026-12-26 真实探测三面均 code=0�
 | POST | `/api/v1/account/fanqie/comments/reply` | `cookie` `book_id` `item_id` `para_index` `para_content` `text` `reply_to_comment_id` `reply_to_user_id` | **默认关闭、会改账号状态**：段评回复，枚举服务端写死 group_type=15/data_type=1/commit_source=8、无 comment_type（配方来源 MoYiC6/fanqie-desktop reply_add，2026-12-20 回复自己段评真实验证 code=0）；可选 `reply_to_reply_id`（楼中楼）；带枚举字段本地 400 |
 | POST | `/api/v1/account/fanqie/recommend/channels` | `cookie` | **默认关闭、只读**：Cookie 个性化频道表（参数与 channel_tabs handler 一致，仅多 Cookie 头）；可选 `tab_type`；2026-12-19 实测跨条件 Jaccard 0.026 |
 | POST | `/api/v1/account/fanqie/recommend/series-feed` | `cookie` `cell_id` | **默认关闭、只读**：Cookie 个性化短剧 feed（参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 取首页/channels 的 cell）；可选 `tab_type`/`offset`；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
-| POST | `/api/v1/account/fanqie/booklist/add` | `cookie` | **默认关闭、会改账号状态**：P2 书单添加——`booklist_id`+`book_id` 加书，或 `title`（≤64 字）建单（`description` 官方模型无此字段，带了本地 400）；转发 `POST bookapi/booklist/add/`（模型 `group_name`/`book_list[]`/`booklist_ids[]`）。2026-12-26 实测上游 404，疑已下线 |
+| POST | `/api/v1/account/fanqie/booklist/add` | `cookie` | **默认关闭、会改账号状态**：P2 书单添加——`booklist_id`+`book_id` 加书，或 `title`（≤64 字）建单（`description` 官方模型无此字段，带了本地 400）；转发 `POST bookapi/booklist/add/`（模型 `group_name`/`book_list[]`/`booklist_ids[]`）。2026-12-26 以不存在的 booklist_id + 真实 book_id 矩阵探测（host a/b/c × 袋 70132/72432/74732 × 路径 `add/`/`add/v`/`add/v:version/`）上游恒 404、未建单，判定已下线，保留路由透传 |
 | POST | `/api/v1/account/fanqie/booklist/info/update` | `cookie` `booklist_id` `title` | **默认关闭、会改账号状态**：P2 书单改名（`req_type=1`）；转发 `POST bookapi/booklist/info/update/`，无合法书单 id 未实测 |
 | POST | `/api/v1/account/fanqie/booklist/relation/update` | `cookie` `booklist_id` `book_id` `relation_type` | **默认关闭、会改账号状态**：P2 书单关系更新，`relation_type` 只允许 1 加/2 删；转发 `POST bookapi/booklist/relation/update/`，未实测 |
 | POST | `/api/v1/account/fanqie/recommend` | `cookie` | **默认关闭、只读**：Cookie 个性化首页推荐（参数与 homepage handler 一致，仅多 Cookie 头）；可选 `tab_type`/`tab_index`/`offset`（offset 仅 0 有效，session 分页未打通），超界本地拒绝；2026-12-19 多轮对照实测个性化成立（跨条件 id Jaccard 0.00–0.02） |

@@ -11,6 +11,20 @@
 
 ### Fixed
 
+- **P2 五坏面矩阵深挖闭环（2026-12-26）**：search/full-content、
+  category/newlist、category/cell、rank/random|sequence、
+  account booklist/add 以路径形态（`/v`/`v:version/`/尾斜杠）×
+  参数袋（70132/72432/74732）× host（a/b/c）× 补 `req_id` 等
+  公共/业务参数串行矩阵真实探测（对照 landing code=0）：
+  full-content 与 booklist/add 恒上游 404（后者以不存在
+  booklist_id 探路由、未建单），判定已下线；newlist 恒
+  `101101 REQ_ID_GET_ERROR`（省略 genre_type 偶发一次 code=0
+  未复现，上游间歇故障）；cell/rank 恒 `100103`（真实分类 id、
+  枚举扫、逐字段去掉缺省均同）。五面保留官方路由如实透传，
+  矩阵结论写入 API.md 各行。本地契约修正：newlist 文档参数
+  `gender` 此前被忽略，现作 `category_gender` 别名生效，
+  `genre_type` 改仅传了才转发；cell `category_tab` 别名此前
+  同样被忽略，现作 `new_category_tab` 别名生效。
 - **AI answer-card 必填组合确证（2026-12-26 深挖）**：缺
   `conv_app_id=1000`、`ai_answer_card_scene=1`、上游字符串
   `scene="search"`、`event="user_query"` 任一或 SSE

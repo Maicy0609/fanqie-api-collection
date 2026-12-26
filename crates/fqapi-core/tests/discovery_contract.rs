@@ -69,6 +69,21 @@ fn read_cases() -> Vec<(String, String, &'static str, Vec<&'static str>)> {
             vec!["category_gender=1", "genre_type=0"],
         ),
         (
+            // documented alias gender -> category_gender; genre_type
+            // omitted when the caller does not supply it
+            "/api/v1/category/newlist".into(),
+            "gender=2".into(),
+            "/reading/bookapi/category/newlist/v",
+            vec!["category_gender=2"],
+        ),
+        (
+            // documented alias category_tab -> new_category_tab
+            "/api/v1/category/cell".into(),
+            "category_id=123&category_tab=0".into(),
+            "/reading/bookapi/new_category/cell/v",
+            vec!["rank_category_id=123", "new_category_tab=0"],
+        ),
+        (
             "/api/v1/category/daily-ranklist".into(),
             cat_q.clone(),
             "/reading/bookapi/category_daily_ranklist/v",
@@ -154,7 +169,7 @@ async fn discovery_reads_forward_to_pinned_upstream_paths() {
     let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
 
     let cases = read_cases();
-    assert_eq!(cases.len(), 19);
+    assert_eq!(cases.len(), 21);
     for (path, query, _, _) in &cases {
         let resp = dispatch(&server, &get(path, query)).await;
         assert_eq!(resp.status, 200, "{path}");
@@ -181,6 +196,13 @@ async fn discovery_reads_forward_to_pinned_upstream_paths() {
             assert!(
                 !call.query.contains("book_id="),
                 "good_comment model has no book_id: {}",
+                call.query
+            );
+        }
+        if path.ends_with("/newlist") && call.query.contains("category_gender=2") {
+            assert!(
+                !call.query.contains("genre_type="),
+                "unset genre_type must be omitted: {}",
                 call.query
             );
         }
