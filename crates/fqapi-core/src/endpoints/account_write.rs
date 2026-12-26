@@ -30,6 +30,7 @@ pub enum Action {
     Recommend,
     RecommendChannels,
     RecommendSeriesFeed,
+    ChaseUpdate,
 }
 
 impl Action {
@@ -44,6 +45,7 @@ impl Action {
             "/api/v1/account/fanqie/recommend" => Self::Recommend,
             "/api/v1/account/fanqie/recommend/channels" => Self::RecommendChannels,
             "/api/v1/account/fanqie/recommend/series-feed" => Self::RecommendSeriesFeed,
+            "/api/v1/account/fanqie/chase/update" => Self::ChaseUpdate,
             _ => return None,
         })
     }
@@ -58,6 +60,7 @@ impl Action {
             Self::Recommend => "recommend",
             Self::RecommendChannels => "recommend_channels",
             Self::RecommendSeriesFeed => "recommend_series_feed",
+            Self::ChaseUpdate => "chase_update",
         }
     }
 }
@@ -87,6 +90,8 @@ struct AccountWriteRequest {
     reply_to_comment_id: Option<String>,
     reply_to_user_id: Option<String>,
     reply_to_reply_id: Option<String>,
+    is_add: Option<bool>,
+    book_type: Option<u32>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -461,6 +466,51 @@ fn build_call(
                 device,
             ))
         }
+        Action::ChaseUpdate => {
+            // Chase-book add/remove. Recipe from com.dragon.read 7.4.7.32
+            // static inspection (facts only): POST
+            // /reading/bookapi/chase_book/update/v:version/ with
+            // UpdateChaseBookRequest {update_datas:[{book_id (string),
+            // is_add, book_type (ReadingBookType numeric string)}]}.
+            // Single-book only, bounded like the other account writes;
+            // not live-verified against a real account yet, so it stays
+            // behind the same --account=write gate + pacing as every
+            // other account write.
+            let id = book_id()?;
+            let is_add = input
+                .is_add
+                .ok_or_else(|| failure(400, "缺少 is_add（true=加入追更，false=移出）"))?;
+            let book_type = input.book_type.unwrap_or(0);
+            if !matches!(book_type, 0..=6 | 35) {
+                return Err(failure(400, "book_type 超出允许范围"));
+            }
+            let payload = json!({"update_datas": [{
+                "book_id": id.to_string(),
+                "is_add": is_add,
+                "book_type": book_type.to_string(),
+            }]});
+            let body = serde_json::to_vec(&payload).unwrap_or_default();
+            let (device_id, install_id) = device.unwrap_or(("0", "0"));
+            let query = format!(
+                "aid=1967&app_name=novelapp&device_platform=android&version_code=73932&version_name=7.3.9.32&device_id={device_id}&iid={install_id}"
+            );
+            let mut headers = Manager::new().generate_headers(&query, Some(&body));
+            headers.push(("Cookie".into(), cookie.to_owned()));
+            headers.push((
+                "User-Agent".into(),
+                crate::upstream::client::DEFAULT_USER_AGENT.into(),
+            ));
+            headers.push((
+                "Content-Type".into(),
+                "application/json; charset=utf-8".into(),
+            ));
+            Ok(UpstreamCall {
+                method: "POST",
+                url: format!("{app_origin}/reading/bookapi/chase_book/update/v1/?{query}"),
+                headers,
+                body: Some(body),
+            })
+        }
         Action::Recommend => {
             // Read-only. Parameters mirror the existing homepage handler
             // exactly (reading724 bag + homepage fields); the only added
@@ -739,6 +789,7 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
     let device = if matches!(
         action,
         Action::CommentAdd
+            | Action::ChaseUpdate
             | Action::CommentReply
             | Action::Recommend
             | Action::RecommendChannels

@@ -352,6 +352,8 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
 
 | 独立维护 | `src/endpoints/video.rs` | 短剧 `codec_fallback=1` 换 AVC（2026-12-25）：解码失败客户端带参重请求时强制 generic AVC ladder（fallback URL 字段级改写 `codec_type=3`、去 `encode_user_tag`），兼容性优先选流，`variants[]` 每档新增固定字段 `codec`；拿不到 AVC 保持原选流。行为规格引 ui70/novel-core `04329a5`+`cec451c`+`3a22ba4`（GPL-3.0），独立实现。`video.rs` 本已是 deviates，基线计数不变。已真实探测验证：一集回 h264 1080P、一集无 AVC 时保持原选流 | **有**：新增可选参数与 variants 字段，不带参行为不变 |
 
+| 独立维护 | `src/endpoints/account_library.rs`、`src/endpoints/account_write.rs`（local_only）、`tests/account_write_contract.rs`（local_only） | 追更/书架辅助/阅读进度面（2026-12-26）：library 新增 6 个只读 resource（chase_list/chase_shelf/shelf_check/shelf_panel/progress_recent/progress_read_items），account_write 新增默认关闭的 chase/update 单本写面。配方事实引官方 App com.dragon.read 7.4.7.32 静态检查（RpcOperation 注解路径/方法 + 请求模型 SerializedName 字段；只取接口事实、未抄代码、未运行 App）；APK 字符串 `/bookshelf/count|exist` 经引用点核查为 App 本地 WiFi 传书服务器（DragonServer）路由而非上游接口，故不实现。两文件本已是 deviates/local_only，基线计数不变。mock 契约测试钉住形状，未真实账号验证 | **有**：新增 6 个只读 resource 与 1 条默认关闭的账号写路径（文档路径 80→81） |
+
 ### 3.4 与上游一致的源文件（逐字节一致）
 
 比对基准是**已同步到的上游提交**（当前 `11f463a9`，2026-12-05；这是上游最后一个含

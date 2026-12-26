@@ -97,6 +97,7 @@ ROUTE_REQUIRED = {
         "reply_to_comment_id",
         "reply_to_user_id",
     },
+    ("POST", "/api/v1/account/fanqie/chase/update"): {"cookie", "book_id", "is_add"},
     ("POST", "/api/v1/account/fanqie/recommend"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/channels"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/series-feed"): {"cookie", "cell_id"},

@@ -24,6 +24,12 @@ enum Resource {
     FolderDetail,
     Topping,
     Tabs,
+    ChaseList,
+    ChaseShelf,
+    ShelfCheck,
+    ShelfPanel,
+    ProgressRecent,
+    ProgressReadItems,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +78,12 @@ impl Resource {
             Resource::FolderDetail => "folder_detail",
             Resource::Topping => "topping",
             Resource::Tabs => "tabs",
+            Resource::ChaseList => "chase_list",
+            Resource::ChaseShelf => "chase_shelf",
+            Resource::ShelfCheck => "shelf_check",
+            Resource::ShelfPanel => "shelf_panel",
+            Resource::ProgressRecent => "progress_recent",
+            Resource::ProgressReadItems => "progress_read_items",
         }
     }
 }
@@ -149,7 +161,14 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
             .device_id
             .as_deref()
             .is_some_and(|id| numeric_id(id).is_none())
-        || (matches!(input.resource, Resource::ProgressBatch) && input.book_ids.is_empty())
+        || (matches!(
+            input.resource,
+            Resource::ProgressBatch | Resource::ShelfPanel
+        ) && input.book_ids.is_empty())
+        || (matches!(
+            input.resource,
+            Resource::ShelfCheck | Resource::ProgressReadItems
+        ) && input.book_ids.len() != 1)
         || (matches!(input.resource, Resource::FolderDetail) && input.folder_id.is_none())
     {
         return failure(400, "书架采集参数超出允许范围");
@@ -176,6 +195,24 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         Resource::FolderDetail => ("POST", "/reading/distribution/bookshelf_folder/detail/v1/"),
         Resource::Topping => ("GET", "/reading/bookapi/bookshelf/topping/get/v1/"),
         Resource::Tabs => ("GET", "/reading/bookapi/bookshelf/tab/v1/"),
+        // P1 chase/shelf/progress read faces. Paths, methods and request
+        // models from com.dragon.read 7.4.7.32 static inspection
+        // (RpcOperation annotations + SerializedName fields; facts only,
+        // no upstream code): GetChaseBookRequest / ChaseBookUpdateRequset
+        // / ReadHistoryRecentRequest carry no fields, BookShelfCheckBook
+        // Request is {book_id, identify_data}, panel info takes
+        // {book_list:[{book_id, book_type}]}, read_item_list takes
+        // {book_type, book_id, clientItemProgressTime}. ReadingBookType
+        // serializes as its numeric string ("0"=Read .. "35").
+        // Not live-verified against a real account yet.
+        Resource::ChaseList => ("GET", "/reading/bookapi/chase_book/list/v1/"),
+        Resource::ChaseShelf => ("GET", "/reading/bookapi/bookshelf/chase_book/v1/"),
+        Resource::ShelfCheck => ("GET", "/reading/bookapi/bookshelf/check/v1/"),
+        Resource::ShelfPanel => ("POST", "/reading/bookapi/bookshelf/panel_info/v1/"),
+        Resource::ProgressRecent => ("GET", "/reading/bookapi/read_progress/recent/v1/"),
+        Resource::ProgressReadItems => {
+            ("POST", "/reading/bookapi/read_progress/read_item_list/v1/")
+        }
     };
     // Test harnesses point the account family at a local mock via
     // `account_origin_override` (same seam account_write honours);
@@ -253,6 +290,36 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         Resource::ShelfInfo => {
             // Same count guard as ShelfList (see above).
             url.query_pairs_mut().append_pair("count", "5000");
+        }
+        Resource::ChaseList | Resource::ChaseShelf | Resource::ProgressRecent => {
+            // Empty request models: the common query bag is the whole call.
+        }
+        Resource::ShelfCheck => {
+            // identify_data is the shelf-row identity the app already
+            // holds; a caller checking membership by id alone does not
+            // have it, so only book_id is sent (optional in practice is
+            // unverified - see the not-live-verified note above).
+            url.query_pairs_mut()
+                .append_pair("book_id", &input.book_ids[0]);
+        }
+        Resource::ShelfPanel => {
+            let book_list: Vec<Value> = input
+                .book_ids
+                .iter()
+                .filter_map(|id| numeric_id(id))
+                .map(|id| json!({"book_id": id, "book_type": input.book_type.to_string()}))
+                .collect();
+            body = Some(json!({"book_list": book_list}));
+        }
+        Resource::ProgressReadItems => {
+            // clientItemProgressTime is the client's per-item progress
+            // cache the app diffs against; an empty list asks for the
+            // server's full read-item list for the book.
+            body = Some(json!({
+                "book_type": input.book_type.to_string(),
+                "book_id": input.book_ids[0],
+                "clientItemProgressTime": [],
+            }));
         }
     }
     let body = match body.map(|value| serde_json::to_vec(&value)).transpose() {

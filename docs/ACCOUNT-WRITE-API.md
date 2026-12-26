@@ -57,8 +57,12 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 
 现有账号域（`docs/API.md` 账号采集节）是 **App RPC 只读白名单**：
 `POST /api/v1/account/fanqie/library|history`，Cookie 只走请求体，
-上游是 `api5-normal-sinfonlineb.fqnovel.com` 的 9 个固定只读 RPC
-（shelf_list/shelf_info/tabs/folder_*/progress_*/topping/history），
+上游是 `api5-normal-sinfonlineb.fqnovel.com` 的 15 个固定只读 RPC
+（shelf_list/shelf_info/tabs/folder_*/progress_*/topping/history，
+及 2026-12-26 新增的 chase_list/chase_shelf/shelf_check/shelf_panel/
+progress_recent/progress_read_items，配方来自官方 App 7.4.7.32 静态
+检查、未真实账号验证；APK 的 `/bookshelf/count|exist` 经查是 App 本地
+WiFi 传书服务器路由而非上游接口，不提供），
 不接受调用方 URL，`--account=off` 可整体关闭。
 
 网站侧接口族与它的差异：
@@ -88,6 +92,7 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 | `POST /api/v1/account/fanqie/recommend` | App 侧 bookmall/tab/v（只读） | 参数与现有 homepage handler 完全一致（reading724 参数袋 + 首页字段），仅多 Cookie 头这一个变量；放账号域而非给公开 homepage 加可选 cookie，保持「带 cookie 的路由都在 /account/*、永远要 token、可整族关闭」的隔离原则 |
 | `POST /api/v1/account/fanqie/recommend/channels` | App 侧 bookmall/tab/v（只读） | 参数与 channel_tabs handler 一致，仅多 Cookie 头；2026-12-19 实测跨条件 Jaccard 0.026 |
 | `POST /api/v1/account/fanqie/recommend/series-feed` | App 侧 bookmall/cell/change/v（只读） | 参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 必填；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
+| `POST /api/v1/account/fanqie/chase/update` | App 侧 chase_book/update/v1（设备签名 + Cookie） | `update_datas:[{book_id,is_add,book_type}]` 单本；配方来自官方 App 7.4.7.32 静态检查（UpdateChaseBookRequest/UpdateChaseBookData 字段），未真实账号验证；默认关、串行限速同其它账号写 |
 
 **合规要求（硬约束）**：发送任何与真实 Cookie 账号关联的数据包前必须
 合规校验——参数与官方客户端正常请求一致、数值有界，绝不为了测试发
