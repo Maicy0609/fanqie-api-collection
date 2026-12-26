@@ -4,6 +4,7 @@
 //! adapter both dispatch through it. Endpoint names and path matching are
 //! identical across both dispatch paths.
 
+pub mod account_bookmark;
 pub mod account_history;
 pub mod account_library;
 pub mod account_write;
@@ -16,9 +17,13 @@ pub mod comments;
 pub mod content;
 pub mod content_util;
 pub mod dhcontent;
+pub mod discovery;
 pub mod full;
 pub mod home;
+pub mod interact;
 pub mod manga;
+pub mod media_extra;
+pub mod reader_tools;
 pub mod reader_video;
 pub mod router;
 pub mod search;
@@ -203,6 +208,10 @@ pub mod server {
         audio::register(s);
         video::register(s);
         reader_video::register(s);
+        interact::register(s);
+        reader_tools::register(s);
         manga::register(s);
+        discovery::register(s);
+        media_extra::register(s);
     }
 }

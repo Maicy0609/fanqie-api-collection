@@ -4,7 +4,7 @@
 
 ## 项目是什么
 
-fanqie-api-collection（原 fanqie-lite-api）：番茄小说/短剧/漫画/听书的独立 HTTP 后端，Rust workspace，GPL-3.0。独立维护，不跟随 Novel Sound 研发进度。功能总览见 `README.md`「现在支持什么功能」（随版本及时更新），接口明细见 `docs/API.md`。
+fanqie-api-collection（原 fanqie-lite-api）：番茄小说/短剧/漫画/听书的独立 HTTP 后端，Rust workspace，GPL-3.0。独立维护，不跟随 Novel Sound 研发进度。当前 164 条文档路径 / 123 个注册 API。功能总览见 `README.md`「现在支持什么功能」（随版本及时更新），接口明细见 `docs/API.md`。
 
 ## 结构
 
@@ -40,7 +40,7 @@ python clients/python/e2e.py --binary target/debug/fqapi-server
 ## 上游基线与偏离登记
 
 - 核心移植自 fqapp Rust 核心，冻结基线 `11f463a9`（上游最后一个含 `rust/` 的提交，公开同步已不可能）。
-- `scripts/upstream-baseline.json` 钉住逐字节一致文件。改动这类文件即新增偏离，必须登记 `docs/UPSTREAM.md` §3.3 并同步计数文案（README/UPSTREAM/CHANGELOG）；在 core `src/`/`tests/`/`testdata/` 新增文件也要做基线分类。
+- `scripts/upstream-baseline.json` 钉住逐字节一致文件（当前 identical 68 / deviates 39 / not_ported 5 / local_only 31）。改动这类文件即新增偏离，必须登记 `docs/UPSTREAM.md` §3.3 并同步计数文案（README/UPSTREAM/CHANGELOG）；在 core `src/`/`tests/`/`testdata/` 新增文件也要做基线分类。
 - 历史残留材料只作溯源、协议画像与黑盒差分证据，不原样入库。
 
 ## 签名/解密要点
@@ -53,10 +53,11 @@ python clients/python/e2e.py --binary target/debug/fqapi-server
 
 ## 账号接口
 
-- 只读采集（书架/历史/进度）默认开启，`--account=off` 关闭。
-- 账号写（书架增删、分组移动、进度同步、评论发表）与 Cookie 个性化推荐（首页/channels/series-feed）默认关闭，须 `--account=write` 显式开启；已真实账号验证，不再称实验性，但风险提示保留。细节见 `docs/ACCOUNT-WRITE-API.md`。
+- 只读采集（书架/历史/进度/追更/书签划线/订阅/催更状态/短剧书架，library 共 19 个固定只读 RPC + 书签只读三面）默认开启，`--account=off` 关闭；书签/划线、追更、订阅/催更/短剧书架等新增面为 APK 静态配方，2026-12-26 已真实账号实测（excerpt/history 上游恒 101116、sync del 侧 no-op、delete-book/subscribe-delete/urge-add 未测）。
+- `--account=off|read|write` 三档（默认 `read` 只读采集，旧开关已删、旧 env 未设新开关时兼容）：默认关闭的 24 条路由 = 21 条账号写（书架增删、分组移动、进度同步、评论发表/段评回复、书签 add/delete/delete-book/sync、追更、订阅删除、催更、短剧书架更新、书单三面、阅读器工具写四面 correction/typo/unlock/read-end）+ Cookie 个性化推荐三面（首页/channels/series-feed，只读），须 `--account=write` 显式开启；剧评/弹幕/剧评回复/digg 与互动 action/进度重置为登录绑定写（不计入 24 条），同随 write 档 + 已保存 Cookie；书架/进度/评论已真实账号验证、不再称实验性，P1 新增写面除 delete-book/subscribe-delete/urge-add 外已真实账号闭环验证；阅读器工具 typo 实测 code=0、read-end 达业务层 101115，correction/unlock 未测（unlock 可能消耗权益），书单 add 上游 404 疑已下线、info/relation 未测，风险提示保留。细节见 `docs/ACCOUNT-WRITE-API.md`。
 - Cookie 只走 POST body；CSRF 头名 `x-tt-passport-csrf-token`，不能与 `x-secsdk-csrf-token` 并存；shelf/delete 必须带 aid/version query；分组移动必须 group_id+group_name 双带。
 - 真实写测试：详细 log、断言、测完恢复原样、出报告。
+- P2 只读面 2026-12-26 已真实探测复核：坏面（full-content/booklist-add 上游 404、newlist 101101、cell/rank 100103、good-comments/baike/excerpt-history/feedback-info 101116、post-chat-event HTTP 400）保留官方路由如实透传并在 `docs/API.md` 各行标注，不要删路由或改口径为已修复；无合法 id 的会话/互动/书单面与 correction/unlock 等未测项同样如实标注。
 
 ## 引用与许可证
 

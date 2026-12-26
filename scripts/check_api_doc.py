@@ -70,6 +70,35 @@ ROUTE_REQUIRED = {
         "item_version",
     },
     ("GET", "/api/v1/search/suggest"): {"q"},
+    ("GET", "/api/v1/manga/multi-full-image"): {"book_id", "item_ids"},
+    ("GET", "/api/v1/manga/conf"): {"book_id"},
+    ("GET", "/api/v1/manga/recommend"): {"book_id"},
+    ("GET", "/api/v1/audio/batch-play"): {"book_id", "item_ids"},
+    ("GET", "/api/v1/audio/playurl"): {"book_id", "item_id"},
+    ("GET", "/api/v1/audio/ttsinfo"): {"item_id"},
+    ("GET", "/api/v1/audio/streamtts/item"): {"book_id", "item_id"},
+    ("GET", "/api/v1/interact-novels/multi-info"): {"book_ids"},
+    ("GET", "/api/v1/reader/dictionary"): {"word"},
+    ("GET", "/api/v1/reader/bookcard"): {"book_id", "word"},
+    ("GET", "/api/v1/interact-novels/conf"): {"book_id"},
+    ("GET", "/api/v1/search/after-read"): {"book_id", "group_id"},
+    ("POST", "/api/v1/search/vision"): {"tos_id"},
+    ("GET", "/api/v1/search/user-info"): {"query"},
+    ("GET", "/api/v1/reader/highlight"): {"book_id"},
+    ("POST", "/api/v1/account/fanqie/reader/correction"): {
+        "cookie",
+        "book_id",
+        "item_id",
+        "text",
+    },
+    ("POST", "/api/v1/account/fanqie/reader/typo"): {
+        "cookie",
+        "book_id",
+        "item_id",
+        "text",
+    },
+    ("POST", "/api/v1/account/fanqie/reader/unlock"): {"cookie", "book_id", "item_id"},
+    ("POST", "/api/v1/account/fanqie/reader/read-end"): {"cookie", "book_id", "item_id", "duration"},
     ("POST", "/api/v1/account/fanqie/shelf/add"): {"cookie", "book_id"},
     ("POST", "/api/v1/account/fanqie/shelf/delete"): {"cookie", "book_id"},
     ("POST", "/api/v1/account/fanqie/shelf/update"): {"cookie", "book_id", "group_name"},
@@ -97,9 +126,33 @@ ROUTE_REQUIRED = {
         "reply_to_comment_id",
         "reply_to_user_id",
     },
+    ("POST", "/api/v1/account/fanqie/chase/update"): {"cookie", "book_id", "is_add"},
+    ("POST", "/api/v1/account/fanqie/subscribe/delete"): {"cookie", "item_ids"},
+    ("POST", "/api/v1/account/fanqie/urge/add"): {"cookie", "book_id", "item_id"},
+    ("POST", "/api/v1/account/fanqie/video-shelf/update"): {
+        "cookie",
+        "book_id",
+        "operate_type",
+    },
     ("POST", "/api/v1/account/fanqie/recommend"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/channels"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/series-feed"): {"cookie", "cell_id"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/list"): {"cookie", "book_id"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/personal-list"): {"cookie"},
+    ("POST", "/api/v1/account/fanqie/excerpts/history"): {"cookie"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/add"): {"cookie", "bookmark_data"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/delete"): {"cookie", "bookmark_ids"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/delete-book"): {"cookie", "book_ids"},
+    ("POST", "/api/v1/account/fanqie/bookmarks/sync"): {"cookie"},
+    ("GET", "/api/v1/category/landing"): {"category_id"},
+    ("GET", "/api/v1/category/cell"): {"category_id"},
+    ("POST", "/api/v1/account/fanqie/booklist/info/update"): {"cookie", "booklist_id", "title"},
+    ("POST", "/api/v1/account/fanqie/booklist/relation/update"): {
+        "cookie",
+        "booklist_id",
+        "book_id",
+        "relation_type",
+    },
     ("POST", "/api/v1/account/fanqie/history"): {
         "cookie",
         "offset",
@@ -127,20 +180,22 @@ SECTION_MODULES = {
     # mapping only satisfies the section check while it documents no params.
     "服务端契约": ["search.rs"],
     "首页与推荐": ["home.rs", "video.rs"],
-    "搜索与分类": ["search.rs"],
-    "书籍": ["book.rs", "comments.rs", "reader_video.rs"],
+    "搜索与分类": ["search.rs", "discovery.rs"],
+    "书籍": ["book.rs", "comments.rs", "reader_video.rs", "discovery.rs"],
     "正文": ["content.rs", "full.rs", "dhcontent.rs", "toutiao.rs", "audio.rs", "audio_text.rs", "comments.rs"],
     "短剧": ["video.rs", "book.rs", "comments.rs"],
+    "互动小说与短剧增强": ["interact.rs"],
     "评论": ["comments.rs"],
-    "漫画": ["manga.rs", "video.rs"],
-    "听书": ["audio.rs", "wkcontent.rs"],
+    "漫画": ["manga.rs", "video.rs", "media_extra.rs"],
+    "听书": ["audio.rs", "wkcontent.rs", "media_extra.rs"],
+    "阅读器工具": ["reader_tools.rs"],
     "作者与榜单": ["author.rs"],
     "其它": ["book.rs", "toutiao.rs"],
     "书旗": [
         "shuqi/common.rs", "shuqi/search.rs", "shuqi/book.rs",
         "shuqi/toc.rs", "shuqi/content.rs",
     ],
-    "账号采集（默认不对外推荐）": ["account_library.rs", "account_history.rs", "account_write.rs"],
+    "账号采集（默认不对外推荐）": ["account_library.rs", "account_history.rs", "account_write.rs", "account_bookmark.rs"],
 }
 
 # `/api/v1/account/*` is answered by `dispatch` before the router runs, so its
@@ -222,6 +277,12 @@ def router_segments(text: str) -> Set[str]:
     for match in re.finditer(r'((?:"[a-z0-9-]+"\s*(?:\|\s*)?)+)=>\s*', text):
         segments.update(re.findall(r'"([a-z0-9-]+)"', match.group(1)))
     segments.update(re.findall(r'==\s*"([a-z0-9-]+)"', text))
+    # Nested sub-routes match on `parts.get(n)` instead of a plain arm,
+    # so their segments appear as `Some("point") if ... =>`.
+    segments.update(re.findall(r'Some\("([a-z0-9-]+)"\)', text))
+    # Whole-tail slice patterns (`["conf"] => ...`) name their segment
+    # inside the array literal.
+    segments.update(re.findall(r'\["([a-z0-9-]+)"\]', text))
     return segments
 
 

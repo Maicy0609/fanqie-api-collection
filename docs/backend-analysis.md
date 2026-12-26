@@ -240,7 +240,7 @@ new_dev_info()：随机 openudid(16 hex) / cdid / uuid / clientudid / rom / UA
 | 听书 | `audio/books/{id}` `audio/books/{id}/chapters/{cid}` `audio/play` `audio/wkcontent/{id}` `chapters/{id}/timeline` | `bookapi/audio/*`、`novel/player/*` |
 | 榜单 | `rank/{id}` `books/{id}/tones` | `rank`、`audio/tone` |
 | 分享 | `books/{id}/share` `series/{id}/share` `comments/short-url` `resolve` | `share/info/v`、`share/short_url` |
-| 账号 | `POST account/fanqie/history` `POST account/fanqie/library` | 9 个固定白名单 RPC |
+| 账号 | `POST account/fanqie/history` `POST account/fanqie/library` | 19 个固定白名单 RPC |
 
 上游域名共 11 个：`api5-normal-sinfonlinea/b`、`api3-normal-sinfonlinea/b`、`novel.snssdk.com`、`reading.snssdk.com`、`fanqienovel.com`、`log.snssdk.com`、`ichannel.snssdk.com`、`novelfm-hl.snssdk.com`、`api.fanqiesdk.com`。
 

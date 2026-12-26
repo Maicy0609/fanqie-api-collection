@@ -9,11 +9,161 @@
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
+### Added
+
+- **账号书签/划线/笔记 + 划线历史**：新增 7 条 account 路由——只读
+  `bookmarks/list`（单书）、`bookmarks/personal-list`（按书聚合计数）、
+  `excerpts/history`（跨书划线历史，官方请求模型零字段、不接受分页参数）
+  默认开启；写面 `bookmarks/add|delete|delete-book|sync` 须
+  `--account=write`，与既有账号写共用串行+pacing 门。配方来自官方
+  com.dragon.read 7.4.7.32 APK 静态分析（dex 路径字符串 + 请求模型
+  字段/@SerializedName/枚举值，2026-12-26），参数本地有界校验
+  （limit 1..100、条目 ≤20、id 列表 ≤100、枚举只接受官方值），
+  mock 契约测试钉住 method/path/query/body；每条路由只接受自身
+  字段，校验在取设备前完成。2026-12-26 真实账号实测：只读
+  list/personal-list code=0，add/delete 与 sync 的 add 侧建+删
+  闭环验证（见 Fixed 的 position_info_v2 派生）；坏面如实标注——
+  `excerpts/history` 上游恒 101116 判定坏/已下线、sync 的 del 侧
+  对服务端分配 id 为 no-op，`delete-book` 未测。文档路径 80→87，
+  已登记 UPSTREAM §3.3。
+- **追更/书架辅助/阅读进度只读面 + 追更写面**：library 新增 6 个只读
+  resource（`chase_list`、`chase_shelf`、`shelf_check`、`shelf_panel`、
+  `progress_recent`、`progress_read_items`，9→15 个固定 RPC，参数本地
+  有界、超界 400 不打上游）；新增默认关闭的
+  `POST /api/v1/account/fanqie/chase/update`（单本加入/移出追更，随
+  `--account=write` 门控、串行限速）。配方来自官方 App 7.4.7.32 静态
+  检查（RpcOperation 路径/方法 + 请求模型字段），mock 契约测试钉住
+  形状；2026-12-26 真实账号实测六个只读 resource 均 code=0、
+  `chase/update` toggle+恢复验证（`book_type` 须 JSON 数字，见
+  Fixed）。APK 的 `/bookshelf/count|exist` 经查是 App
+  本地 WiFi 传书服务器路由、非上游接口，不提供。文档路径 87→88。
+- **订阅/催更 + 短剧书架（APK 静态配方，2026-12-26 真实账号实测）**：只读面进
+  library resource（`subscribe_list`、`urge_get`、`video_shelf_list`、
+  `video_shelf_info`，默认开启档）；写面三条默认关闭、须
+  `--account=write`（`subscribe/delete`、`urge/add`、
+  `video-shelf/update`），参数本地有界（枚举只接受 APK 模型官方值、
+  订阅删除 `all_select` 写死 false、短剧书架单条操作），串行 + 1 秒
+  pacing 与既有账号写一致。配方源自官方 APK 7.4.7.32 的 RPC 注解、
+  请求模型字段与调用点静态事实（只取接口事实、实现自写）；
+  `video/episode/add|del`、`video/series/upsert` 为创作者上传面不做。
+  实测：四个只读 resource code=0、`video-shelf/update` 入架/分组/
+  出架闭环验证；`subscribe/delete`、`urge/add` 未测。文档路径
+  88→91，library 固定只读 RPC 15→19。
+- **P2 分类/榜单 + 书单 + 书籍辅助**：新增 19 条只读路由（`category/list|newbooklist|newlist|daily-ranklist|landing|cell|video-info|booklist`、`rank/random|sequence`、`booklists/{id}`、`books/{id}/rank|related-book|update-info|extra|last-page|good-comments|widget|name`）与 3 条默认关闭的书单账号写（`account/fanqie/booklist/add|info/update|relation/update`，随 `--account=write` 门控）。上游路径来自官方 7.4.7.32 APK dex 字符串静态抽取（只取接口事实，未运行、未抄代码）；参数按 APK 请求模型映射、本地有界校验（超界 400 不打上游），mock 契约测试钉住形状。2026-12-26 真实探测复核：category list/daily-ranklist/landing/video-info、books/name 等 code=0；坏面如实标注——newlist 恒 101101（上游间歇故障）、cell/rank-random/rank-sequence 恒 100103、good-comments 恒 101116 判定坏/已下线、书单 add 上游恒 404 判定已下线，书单 info/relation 无合法书单 id 未测（矩阵结论见 Fixed 与 API.md 各行）。文档路径 91→113、注册 API 57→76，local_only 22→24，已登记 UPSTREAM §3.3。
+- **漫画增强 + 听书/TTS 增强十一面（P2 #16/#17）**：新增
+  `GET /api/v1/manga/books/{book_id}/detail`、`/manga/conf`、
+  `/manga/multi-full-image`、`/manga/recommend`、`/audio/batch-play`、
+  `/audio/playurl`、`/audio/ttsinfo`、`/audio/streamtts/item`、
+  `/audio/streamtts/template`、`/reader/font`、`/reader/font/types`，
+  分别转发官方 `comic_tab/comic_detail/`、`reader/comic/conf/`、
+  `reader/multi_full_image/`、`reader/book/recommend_comic/`、
+  `bookapi/audio/batch_play|playurl/`、`reader/ttsinfo/`、
+  `media/streamtts/item|template/`、`reader/font/get|get_font_types/`。
+  上游路径事实来自 fanqie.apk 7.4.7.32 静态逆向报告（2026-12-26，
+  只抽路径、未抄代码）；参数按 APK 请求模型映射（见 Fixed 的
+  配方修复），响应透传信封（播放类三面对已知 video_model
+  嵌套形状补 `key_hex`）。本地有界校验：id 纯数字 ≤19 位、批量 id
+  去重保序 ≤20 个、分页有界，超界 400 不打上游；参数白名单、不注入
+  Cookie。mock 契约测试钉住路由→上游路径映射。2026-12-26 真实
+  探测：漫画四面、batch-play、ttsinfo、streamtts-template、
+  font/types 与 playurl（真实 tone_id）code=0；streamtts/item
+  真实 tone 回 102034 带音频信息、tone=0 上游空 body；
+  `reader/font`（font/get）未验证。文档路径 113→124、
+  注册 API 76→87，local_only 24→26，已登记 UPSTREAM §3.3。
+- **互动小说 + 短剧增强（P2 #19/#20）**：新增 13 条路径（文档路径 124→137、注册
+  API 87→100）：互动小说列表/配置/批量信息、互动剧集信息/节点/背包面板/广告
+  策略、续看 AB、短剧推荐书、阅读器相关短剧、短剧反馈信息为只读转发；
+  互动动作与进度重置为登录绑定写（须 `--account=write` + 已保存 Cookie、
+  POST only、参数本地有界、上游只尝试一次）。上游路径与请求模型
+  来自 7.4.7.32 APK 静态审计，mock 契约测试钉住形状。2026-12-26
+  真实探测：互动小说列表/conf/multi-info、continue-watch-ab、
+  recommend-book、related-video code=0；普通剧集的
+  interactive/point/backpack/ad-strategy 回 101116/100103、
+  feedback-info 101116，无合法互动剧集 id、互动成功路径与
+  action/进度重置未真实验证。local_only 26→28，已登记 UPSTREAM §3.3。
+- **阅读器工具（P2 #18）**：只读三面 `GET /api/v1/reader/dictionary|bookcard|highlight`（设备签名，转发官方 `reader/annotation/query_dictionary`、`reader/annotation/get_bookcard`、`reader/book/highlight`）；写四面 `POST /api/v1/account/fanqie/reader/correction|typo|unlock|read-end`（默认关闭、须 `--account=write`，转发官方 `reader/book/chapter/correction`、`reader/feedback/typo`、`bookapi/item/content/unlock`、`bookapi/permission/read_end`，unlock 可能消耗账号权益）。上游路径/方法引 fanqie.apk 7.4.7.32 静态字符串（只取接口事实、未抄代码）；参数本地有界（id 纯数字正数 ≤19 位、`word` ≤64 字、反馈 `text` ≤500 字、`para_index` ≤100000，超界 400 不打上游），写面沿用账号串行+1 秒限速，mock 契约测试钉住形状。2026-12-26 真实探测：只读三面 code=0、typo code=0、read-end 多配方均 101115（达业务层、前置权限未满足、未落账）；correction 不可逆未测、unlock 可能消耗权益未测。文档路径 137→144、注册 API 100→103，local_only 28→30，已登记 UPSTREAM §3.3。
+- **P2 搜索增强 + AI 搜索 20 条**：新增 `search/full-content|reader-content|after-read|hot-tag|topic-suggest|vision|baike-landing|user-info`、`search/ai/common|conversation-info|latest-messages|load-more-messages|post-chat-event|im-chat-event|clear-messages|delete-message-range|update-feedback|answer-card`、`search/ai-dict/guess-query|content-feedback`，转发官方 `bookapi/search/*`、`ai_search_stream/*`、`ai_answer_card_stream/`、`bookapi/ai_dict/*`（路径/方法引 fanqie.apk 7.4.7.32 静态注解，三条无方法注解者为推断）。参数本地白名单有界校验（超界 400 不打上游）、白名单外不转发、不注入 Cookie；上游 POST 面（含 vision/AI 会话读面）本地只认 POST（GET 405）、永远要 token 但不绑 `--account=write`，写面上游只尝试一次；流式三面整包聚合（SSE/NDJSON → `data.events[]`，非增量透传）。参数按 APK 请求模型映射，mock 契约测试钉住形状。2026-12-26 真实探测：reader-content/after-read/hot-tag/topic-suggest/user-info/ai-common/guess-query/content-feedback 与 answer-card（补齐必填组合，见 Fixed）code=0；坏面如实标注——full-content 上游恒 404 判定已下线、baike-landing 恒 101116 判定坏/已下线、post-chat-event 上游 HTTP 400；vision 与 AI 会话类无合法 id 未测。文档路径 144→164、注册 API 103→123，local_only 30→31，已登记 UPSTREAM §3.3。
+
+### Fixed
+
+- **P1 新增面真实账号实测修复（2026-12-26，全部恢复基线）**：
+  `progress_read_items`、`shelf_panel`、`chase/update` 的
+  `book_type` 改发 JSON 数字（字符串形分别回 100103/静默空数据/
+  100103，数字形真实返回/toggle 成功）；书签条目服务端按
+  `line_pos` 派生补齐上游必填的 `position_info_v2`，且
+  `para_content`+`line_pos` 改本地必填（缺失上游回 101013），
+  纯书签（form=1）与笔记（form=3）sync-add 由此可用；本地
+  `item_version` 上限 32→128（真实值 49–50 字符曾被本地拒）。
+  仍未解：`excerpts/history` 上游恒回 101116（补试 74732 签名袋+
+  Cookie 与 web 域+网页 Cookie 仍然，同族 excerpt/list 无 Cookie
+  code=0，判定上游服务坏/已下线，保留官方字面 `v:version` 路径）、`bookmarks/sync` del 侧
+  对服务端分配 id 为 no-op（删条目用 `bookmarks/delete`，已验证）。
+- **P2 五坏面矩阵深挖闭环（2026-12-26）**：search/full-content、
+  category/newlist、category/cell、rank/random|sequence、
+  account booklist/add 以路径形态（`/v`/`v:version/`/尾斜杠）×
+  参数袋（70132/72432/74732）× host（a/b/c）× 补 `req_id` 等
+  公共/业务参数串行矩阵真实探测（对照 landing code=0）：
+  full-content 与 booklist/add 恒上游 404（后者以不存在
+  booklist_id 探路由、未建单），判定已下线；newlist 恒
+  `101101 REQ_ID_GET_ERROR`（省略 genre_type 偶发一次 code=0
+  未复现，上游间歇故障）；cell/rank 恒 `100103`（真实分类 id、
+  枚举扫、逐字段去掉缺省均同）。五面保留官方路由如实透传，
+  矩阵结论写入 API.md 各行。本地契约修正：newlist 文档参数
+  `gender` 此前被忽略，现作 `category_gender` 别名生效，
+  `genre_type` 改仅传了才转发；cell `category_tab` 别名此前
+  同样被忽略，现作 `new_category_tab` 别名生效。
+- **AI answer-card 必填组合确证（2026-12-26 深挖）**：缺
+  `conv_app_id=1000`、`ai_answer_card_scene=1`、上游字符串
+  `scene="search"`、`event="user_query"` 任一或 SSE
+  `Accept: text/event-stream` 头均上游 HTTP 400，补齐后实测
+  code=0；注入账号 Cookie 反而 400，故不注入。本地缺省自动
+  补齐四字段（新本地参数 `ai_scene`→上游 `scene`，另接受
+  `search_source_id`，调用方传值覆盖缺省），流式面统一带
+  SSE Accept/Cache-Control 头。真实 `search_id` 含 `#`/`@`，
+  本地校验放行这两个字符（其余标点仍 400）。
+- **audio/playurl 音色语义确证（2026-12-26 深挖）**：单条面不接受
+  tone_id=0 默认音色（恒 `101139 NO_THIS_TONE`；batch-play 同条目
+  tone_id=0 code=0 并回填真实 tone_id，此前「真实音色」尝试取错
+  offline_tts_tones 的 id）。真实音色（tones 的 tts_tones /
+  batch-play 响应 tone_id）实测 code=0。本地契约变更：playurl
+  `tone_id` 改必填非零，缺失/为 0 本地 400 不打上游。reader/read-end
+  深挖多配方（首章/进度章/末章 × duration 60/3600、请求袋
+  70132/74732）均 `101115`，判定配方达业务层、前置权限条件未
+  满足，文档如实标注，未落账。
+- **P2 实测坏面修复（2026-12-26）**：按官方 7.4.7.32 APK dex 注解/请求
+  模型（只取接口事实、未运行未抄代码）重写 P2 猜测配方：漫画/听书/
+  TTS/字体补 `/v` 段与 `bookapi` 段、batch-play/playurl/streamtts/
+  bookname/interactive-point/backpack 改上游 POST JSON 数值 id；搜索/
+  AI/互动/阅读器工具字段按模型映射（after-read 必填
+  book_id+group_id+server_channel=38、vision 改 `tos_id`、user-info
+  改 `query`、bookcard `word` 必填、ttsinfo 改 `item_id` 必填等）；
+  AI common 流式多行 JSON 整包聚合；本地 POST 接受 JSON body 参数
+  （body 优先，≤16KiB/64 字段/标量）。真实探测 code=0：漫画四面、
+  batch-play、ttsinfo、streamtts-template、font/types、books/name、
+  dictionary、bookcard、reader-content、after-read、hot-tag、
+  topic-suggest、user-info、ai/common、interact conf/multi-info、
+  recommend-book、typo。仍坏如实标注（保留路由）：full-content 与
+  booklist/add 上游 404、newlist 101101、cell/rank 100103、
+  good-comments/baike/feedback-info/普通剧互动面 101116
+  （good-comments/baike 补试 Cookie/POST/UA/v 段四组变体：官方路径
+  恒 101116、变体路径 404，判定上游坏/已下线）、
+  post-chat-event 上游 HTTP 400、read-end 101115（answer-card 与
+  playurl 的后续深挖结论见上两条：必填组合/真实 tone_id 后
+  code=0）。本地契约变更：vision/user-info/ttsinfo/
+  streamtts-item/manga-conf/multi-full-image/interact-conf/
+  after-read/bookcard/read-end 必填项按上调整，`description` 书单
+  参数本地拒绝。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为
-  `--account=off|read|write`（默认 `read`，环境变量 `FQ_ACCOUNT`；旧环境变量
-  `FQ_ACCOUNT_ROUTES=0` / `FQ_ACCOUNT_WRITE=1` 在未设新开关时仍生效）；
+  `--account=off|read|write` 三档（默认 `read` 只读采集，`off` 整族
+  关闭、`write` 另开 24 条默认关闭路由与登录绑定写；环境变量
+  `FQ_ACCOUNT`，旧开关传了直接报错；旧环境变量
+  `FQ_ACCOUNT_ROUTES=0` / `FQ_ACCOUNT_WRITE=1` 仅在未设新开关时生效，
+  新开关优先）；
   `--max-concurrency`、`--timeout`、`--upstream-origin` 改为仅环境变量
   （`FQ_MAX_CONCURRENCY` / `FQ_TIMEOUT_SECS` / `FQ_UPSTREAM_ORIGIN`）。
 

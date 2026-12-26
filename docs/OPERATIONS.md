@@ -109,9 +109,14 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
 - **默认只监听 `127.0.0.1`。** 要对外提供服务，必须放在反向代理后面并启用 TLS。
 - 进程自建 axum listener，核心的 loopback adapter 以 `ListenMode::Disabled` 启动 ——
   否则它的读路由会在公开的、带鉴权的 listener 旁边开一个免鉴权的侧门。
-- `/api/v1/account/*` 会把用户的**上游 Cookie** 转发出去。**除非确实需要账号采集，
-  否则用 `--account=off`（或 `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效））关掉它** —— 关闭后这组路由
-  直接返回 `403`，持有有效 token 也进不去。默认开启是为了兼容既有部署；启动时会打印提示。
+- `/api/v1/account/*` 会把用户的**上游 Cookie** 转发出去。账号档位
+  `--account=off|read|write`（默认 `read`，环境变量 `FQ_ACCOUNT`；旧开关
+  `--no-account-routes`/`--account-write` 已删除、传了报错，旧环境变量
+  `FQ_ACCOUNT_ROUTES=0`/`FQ_ACCOUNT_WRITE=1` 仅在未设新开关时生效）：
+  `read` 只开只读采集（library/history/书签只读三面），`write` 另开
+  24 条默认关闭路由（21 条账号写 + Cookie 个性化推荐三面）与登录绑定写。
+  **除非确实需要账号采集，否则用 `--account=off` 关掉它** —— 关闭后这组路由
+  直接返回 `403`，持有有效 token 也进不去。默认 `read` 是为了兼容既有部署；启动时会打印提示。
 - `config/filter.json` 不是可用的 JS 过滤器：路由 `enabled=true` 且 `js` 非空时，
   服务会因没有 JS 运行时而启动失败；保持出厂禁用状态。
 - `config/config.json` 的 `anti_crawler` 只影响未知路径：`enabled` 且
@@ -132,13 +137,13 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   重启即清零。
 - **管理页会话**：`HttpOnly` + `SameSite=Strict` + `Path=/admin`，cookie 里不含 token，
   12 小时 TTL，随进程结束。
-- **account 路由可关闭**：`--account=off` / `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 时
-  `/api/v1/account/*` 直接返回 `403` —— 持有有效 token 也进不去。默认开启以兼容既有部署，
-  启动时会打印一行提示。
+- **account 路由三档**：`--account=off|read|write`（默认 `read` 只读采集）；
+  `off` 时 `/api/v1/account/*` 与登录绑定写直接返回 `403` —— 持有有效 token 也进不去。
+  `write` 会改账号状态，开启前评估 token 持有者范围。启动时会打印一行提示。
 
 **仍然没有的（需要单独立项）：**
 
-- **除登录外没有任何限速**：API、管理页的其余接口都没有。公网暴露时必须在反代层做。
+- **除管理页登录与账号写 pacing 外没有通用限速**：账号写/推荐本地真串行 + 两次至少间隔 1 秒（超限 `429`），但其余 API 与管理页接口没有速率限制。公网暴露时必须在反代层做。
 - **管理页没有 CSRF token**，目前靠 `SameSite=Strict` 缓解。
 - **token 没有作用域**：一把万能钥匙。只读/只写/管理的分离尚未实现。
 
