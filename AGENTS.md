@@ -54,7 +54,7 @@ python clients/python/e2e.py --binary target/debug/fqapi-server
 ## 账号接口
 
 - 只读采集（书架/历史/进度/追更/书签划线/订阅/催更状态/短剧书架，library 共 19 个固定只读 RPC + 书签只读三面）默认开启，`--account=off` 关闭；书签/划线、追更、订阅/催更/短剧书架等新增面为 APK 静态配方，2026-12-26 已真实账号实测（excerpt/history 上游恒 101116、sync del 侧 no-op、delete-book/subscribe-delete/urge-add 未测）。
-- 账号写十七条（书架增删、分组移动、进度同步、评论发表/段评回复、书签增删同步、追更增删、订阅删除、催更、短剧书架更新）与 Cookie 个性化推荐（首页/channels/series-feed）默认关闭，须 `--account=write` 显式开启；书架/进度/评论已真实账号验证、不再称实验性，新增写面除 delete-book/subscribe-delete/urge-add 外已真实账号闭环验证，风险提示保留。细节见 `docs/ACCOUNT-WRITE-API.md`。
+- 账号写二十四条（书架增删、分组移动、进度同步、评论发表/段评回复、书签增删同步、追更增删、订阅删除、催更、短剧书架更新、书单增改、阅读器工具写四面 correction/typo/unlock/read-end）与 Cookie 个性化推荐（首页/channels/series-feed）默认关闭，须 `--account=write` 显式开启；书架/进度/评论已真实账号验证、不再称实验性，P1 新增写面除 delete-book/subscribe-delete/urge-add 外已真实账号闭环验证；阅读器工具 typo 实测 code=0、read-end 达业务层 101115，correction/unlock 未测（unlock 可能消耗权益），书单 add 上游 404 疑已下线、info/relation 未测，风险提示保留。细节见 `docs/ACCOUNT-WRITE-API.md`。
 - Cookie 只走 POST body；CSRF 头名 `x-tt-passport-csrf-token`，不能与 `x-secsdk-csrf-token` 并存；shelf/delete 必须带 aid/version query；分组移动必须 group_id+group_name 双带。
 - 真实写测试：详细 log、断言、测完恢复原样、出报告。
 

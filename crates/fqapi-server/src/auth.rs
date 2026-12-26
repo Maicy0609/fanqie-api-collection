@@ -14,8 +14,9 @@
 //!
 //! * `/api/v1/account/*` forwards a user's upstream cookie, which must never be
 //!   reachable by an unauthenticated caller;
-//! * the device-bound write routes (`fqapi_core::dispatch::requires_capability`)
-//!   post comments and danmaku as this installation's device identity;
+//! * the device-bound POST routes (`fqapi_core::dispatch::requires_capability`)
+//!   post comments, danmaku and AI chat events as this installation's
+//!   device identity;
 //! * `/src/*` is the decrypted content itself, not metadata.
 //!
 //! `/src/*` additionally accepts the token as a `?token=` query parameter. An
@@ -32,7 +33,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
-use fqapi_core::dispatch::requires_capability;
+use fqapi_core::dispatch::{accepts_stored_cookie, requires_capability};
 use fqapi_core::endpoints::Params;
 
 use crate::http::{is_media_path, json_error, AppState};
@@ -43,11 +44,15 @@ pub async fn require_token(
     next: Next,
 ) -> Response {
     let path = request.uri().path().to_string();
-    // Account writes and the login-bound comment writes share the switch,
-    // and --account=off closes both families.
+    // Account writes, bookmark writes and the login-bound writes
+    // (comment + interact)
+    // share the switch, and --account=off closes both families. The P2 search/AI POST
+    // surfaces also require the capability/token (requires_capability)
+    // but inject no cookie, so they are not account-write gated:
+    // accepts_stored_cookie is exactly the login-bound subset.
     if (fqapi_core::endpoints::account_write::Action::from_path(&path).is_some()
         || fqapi_core::endpoints::account_bookmark::Action::is_write_path(&path)
-        || (requires_capability(&path) && !path.starts_with("/api/v1/account/")))
+        || accepts_stored_cookie(&path))
         && (!state.account_write || !state.account_routes)
     {
         log::warn!(
@@ -59,10 +64,7 @@ pub async fn require_token(
             "account write is disabled on this server",
         );
     }
-    if requires_capability(&path)
-        && !path.starts_with("/api/v1/account/")
-        && state.cookie_store.cookie().is_none()
-    {
+    if accepts_stored_cookie(&path) && state.cookie_store.cookie().is_none() {
         // Login-bound writes would only earn an upstream 103006/101030;
         // refuse locally with guidance instead of spending the account.
         log::warn!(
@@ -168,6 +170,12 @@ mod tests {
         // Device-bound writes stay closed.
         assert!(needs_token("/api/v1/series/1/comments/add", true));
         assert!(needs_token("/api/v1/comments/1/digg", true));
+        assert!(needs_token("/api/v1/search/ai/post-chat-event", true));
+        assert!(needs_token("/api/v1/search/vision", true));
+        // ...but the search/AI POST surfaces are not login-bound, so the
+        // account-write / stored-cookie gates must not close them.
+        assert!(!accepts_stored_cookie("/api/v1/search/ai/post-chat-event"));
+        assert!(accepts_stored_cookie("/api/v1/series/1/comments/add"));
         // Account routes carry a user cookie.
         assert!(needs_token("/api/v1/account/fanqie/library", true));
         assert!(needs_token("/api/v1/account/fanqie/history", true));

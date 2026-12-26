@@ -1,12 +1,13 @@
-# 账号接口族（网站侧 + App 侧书签/划线/追更/订阅/催更/短剧书架）
+# 账号接口族（网站侧 + App 侧书签/划线/追更/订阅/催更/短剧书架/书单/阅读器工具）
 
 > **状态：已实现。** 书架增删/分组、进度同步、评论发表/段评回复、
 > Cookie 个性化推荐（首页/channels/series-feed）、书签写四面
 > （`bookmarks/add|delete|delete-book|sync`）、追更增删
 > （`chase/update`）、订阅删除、催更与短剧书架更新
-> （`subscribe/delete`、`urge/add`、`video-shelf/update`）
-> 共 17 条路由默认关闭（会改账号状态或带 Cookie 推荐），须
-> `--account=write` /
+> （`subscribe/delete`、`urge/add`、`video-shelf/update`）、书单增改与
+> 阅读器工具写四面（correction/typo/unlock/read-end，typo 2026-12-26
+> 实测 code=0、read-end 达业务层 101115，其余未测）共 24 条路由默认关闭
+> （会改账号状态或带 Cookie 推荐），须 `--account=write` /
 > `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效）显式开启；
 > 书签/划线只读三面（`bookmarks/list|personal-list`、`excerpts/history`）
 > 与 library 追更/书架辅助/阅读进度/订阅/催更状态/短剧书架只读
@@ -14,7 +15,7 @@
 > 绝不放行。书架 add/delete/update 与进度同步已于 2026-12-19 经
 > Maicy 批准真实账号验证并恢复原样，不再称实验性；段评发表四元组
 > 已于 2026-12-19 真实验证成功。书签/划线、追更、订阅/催更/短剧
-> 书架等新增面为 2026-12-26 官方 APK 静态配方，同日真实账号实测并修复（见下表各行；excerpt/history 上游恒 101116、sync del 侧 no-op、delete-book/subscribe-delete/urge-add 未测）。
+> 书架等 P1 新增面为 2026-12-26 官方 APK 静态配方，同日真实账号实测并修复（见下表各行；excerpt/history 上游恒 101116、sync del 侧 no-op、delete-book/subscribe-delete/urge-add 未测）；书单 add 实测上游 404 疑已下线、info/relation 未测（见文末「书单写面」）。
 > 下表其余只读/登录接口（multidetail、用户信息、扫码登录）仍未实现。
 
 ## 来源与证据等级
@@ -32,7 +33,10 @@
   弹幕/剧评回复/digg 四面 2026-12-20 实测上游要求登录态，现统一随
   `--account=write` 门控并注入已保存 Cookie（弹幕、剧评 score=5 均已
   真实验证 code=0；digg 只读核对 user_digg=false/digg_count=0，
-  先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。
+  先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。互动剧集
+  action/进度重置（P2 #19，2026-12-26 新增）同随 `--account=write` 门控并
+  注入已保存 Cookie，上游路径引 APK 静态审计、参数为有界推断，未真实验证，
+  首次真实测试须单独批准。
 
 ## 接口表（网站侧，host 均为 `fanqienovel.com`）
 
@@ -112,11 +116,15 @@ WiFi 传书服务器路由而非上游接口，不提供），
 | `POST /api/v1/account/fanqie/bookmarks/delete-book` | App 侧 reader/bookmark/del_book/（写） | `book_ids` 数字 id 数组 1..100，删整本书全部书签；未真实账号验证 |
 | `POST /api/v1/account/fanqie/bookmarks/sync` | App 侧 reader/bookmark/sync/（写） | `add_bookmark_data`/`del_bookmark_ids` 至少一侧非空；add 侧验证（划线/笔记），del 侧实测 no-op，删条目用 delete |
 | `POST /api/v1/account/fanqie/chase/update` | App 侧 chase_book/update/v1（设备签名 + Cookie） | `update_datas:[{book_id,is_add,book_type}]` 单本；配方来自官方 App 7.4.7.32 静态检查（UpdateChaseBookRequest/UpdateChaseBookData 字段），`book_type` 须 JSON 数字；真实账号 toggle+恢复验证；默认关、串行限速同其它账号写 |
+| `POST /api/v1/account/fanqie/reader/correction` | App 侧 reader/book/chapter/correction/v:version/ | 阅读器纠错（P2 #18）；`book_id`/`item_id`/`text` 必填，`para_index`/`correct_type`/`wrong_words`/`correct_words`/`context_content` 可选。载荷按官方模型（数值 id + `written_report_data`），不可逆未实测 |
+| `POST /api/v1/account/fanqie/reader/typo` | App 侧 reader/feedback/typo/ | 错别字反馈（嵌套 `feedback_data.written_report_data`）。2026-12-26 实测 code=0 |
+| `POST /api/v1/account/fanqie/reader/unlock` | App 侧 bookapi/item/content/unlock/v:version/ | 内容解锁，**可能消耗账号权益**；`book_id`/`item_id` 必填、`chapter_num` 可选，数值 id。未实测 |
+| `POST /api/v1/account/fanqie/reader/read-end` | App 侧 bookapi/permission/read_end/v:version/ | 读完权限上报；`book_id`/`item_id`/`duration`（秒，正数）必填。2026-12-26 首章/进度章/末章 × duration 60/3600 多配方实测均 101115 PERMISSION_NOT_SATISFIED（达业务层、前置条件未满足、未落账） |
 
 **合规要求（硬约束）**：发送任何与真实 Cookie 账号关联的数据包前必须
 合规校验——参数与官方客户端正常请求一致、数值有界，绝不为了测试发
 离谱数值。实现层从严：id 纯数字 ≤19 位且为正、`index` ≤10000、评论
-文本 ≤500 字、分组名 ≤32 字、推荐 `tab_type` 只接受官方值
+文本 ≤500 字、阅读器反馈 text ≤500 字且 para_index ≤100000、分组名 ≤32 字、推荐 `tab_type` 只接受官方值
 {2,5,8,9,11,16,24}、`offset` ≤1000，超界本地 400 绝不透传；时间戳
 服务端生成当前时间；账号操作本地真串行（互斥锁覆盖上游调用，
 带 Cookie 的 recommend 只读同等对待）且两次开始至少间隔 1 秒，
@@ -197,3 +205,18 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
   调用方再议。
 
 以上不是承诺；做到哪一档，由 Maicy 决策。
+
+
+## 书单写面（P2，未真实验证）
+
+`POST /api/v1/account/fanqie/booklist/add|info/update|relation/update`
+转发 App 侧 `reading/bookapi/booklist/add/`、`info/update/`、
+`relation/update/`（签名 POST + Cookie 头 + 真实 device/iid，与段评
+发表同形）。上游路径与载荷模型为官方 7.4.7.32 APK dex 注解/模型
+静态事实（add=`group_name`/`book_list[]`/`booklist_ids[]`、
+info/update=`list_id`/`list_name`/`req_type=1`、
+relation/update=`target_list_id`/`books[]`/`req_type` 1 加 2 删；
+`description` 模型无此字段，带了本地 400）。2026-12-26 实测 add
+上游 404（疑已下线），info/relation 无合法书单 id 未测。本地有界：
+id 纯数字、`title` ≤64 字；add 须 `booklist_id`+`book_id`（加书）
+或 `title`（建单），info/update 须 `title`。

@@ -3,8 +3,14 @@
 //! live-verified against a real account on 2026-12-19 and restored;
 //! paragraph comment add and reply were live-verified 2026-12-19/20.
 //! Subscribe-delete / urge-add / video-shelf-update are APK 7.4.7.32
-//! static RPC recipes and are NOT yet live-verified. The cookie arrives
-//! in the POST body, is forwarded once, and is never logged or echoed.
+//! static RPC recipes and are NOT yet live-verified.
+//! Reader-tool writes (correction/typo/unlock/read-end, P2 #18) and
+//! booklist writes follow the same gate; their upstream
+//! paths/methods/body fields come from fanqie.apk 7.4.7.32 dex
+//! annotations + Request models (2026-12-26; the first cut guessed
+//! field names and drew 100103/101003/404 live). The cookie
+//! arrives in the POST body, is
+//! forwarded once, and is never logged or echoed.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -40,6 +46,13 @@ pub enum Action {
     SubscribeDelete,
     UrgeAdd,
     VideoShelfUpdate,
+    BooklistAdd,
+    BooklistInfoUpdate,
+    BooklistRelationUpdate,
+    ReaderCorrection,
+    ReaderTypo,
+    ReaderUnlock,
+    ReaderReadEnd,
 }
 
 impl Action {
@@ -58,6 +71,13 @@ impl Action {
             "/api/v1/account/fanqie/subscribe/delete" => Self::SubscribeDelete,
             "/api/v1/account/fanqie/urge/add" => Self::UrgeAdd,
             "/api/v1/account/fanqie/video-shelf/update" => Self::VideoShelfUpdate,
+            "/api/v1/account/fanqie/booklist/add" => Self::BooklistAdd,
+            "/api/v1/account/fanqie/booklist/info/update" => Self::BooklistInfoUpdate,
+            "/api/v1/account/fanqie/booklist/relation/update" => Self::BooklistRelationUpdate,
+            "/api/v1/account/fanqie/reader/correction" => Self::ReaderCorrection,
+            "/api/v1/account/fanqie/reader/typo" => Self::ReaderTypo,
+            "/api/v1/account/fanqie/reader/unlock" => Self::ReaderUnlock,
+            "/api/v1/account/fanqie/reader/read-end" => Self::ReaderReadEnd,
             _ => return None,
         })
     }
@@ -76,6 +96,13 @@ impl Action {
             Self::SubscribeDelete => "subscribe_delete",
             Self::UrgeAdd => "urge_add",
             Self::VideoShelfUpdate => "video_shelf_update",
+            Self::BooklistAdd => "booklist_add",
+            Self::BooklistInfoUpdate => "booklist_info_update",
+            Self::BooklistRelationUpdate => "booklist_relation_update",
+            Self::ReaderCorrection => "reader_correction",
+            Self::ReaderTypo => "reader_typo",
+            Self::ReaderUnlock => "reader_unlock",
+            Self::ReaderReadEnd => "reader_read_end",
         }
     }
 }
@@ -112,6 +139,16 @@ struct AccountWriteRequest {
     urge_type: Option<u32>,
     operate_type: Option<u32>,
     book_type: Option<u32>,
+    booklist_id: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    relation_type: Option<i64>,
+    duration: Option<u64>,
+    wrong_words: Option<String>,
+    correct_words: Option<String>,
+    context_content: Option<String>,
+    correct_type: Option<i64>,
+    chapter_num: Option<u64>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -209,9 +246,10 @@ fn para_business_param(book_id: i64, input: &AccountWriteRequest) -> Result<Valu
     )
 }
 
-/// Signed App commentapi call (70132 query bag, real device/iid) shared
-/// by paragraph add/reply; iid=0 is known to return 103001.
-fn app_comment_call(
+/// Signed App POST (70132 query bag, real device/iid) shared by
+/// paragraph add/reply and the booklist writes; iid=0 is known to
+/// return 103001 on the comment surface.
+fn app_signed_post(
     app_origin: &str,
     path: &str,
     cookie: &str,
@@ -241,6 +279,50 @@ fn app_comment_call(
         url: format!("{app_origin}{path}?{query}"),
         headers,
         body: Some(body),
+    }
+}
+
+/// Reader-tool feedback text (correction/typo): trimmed, non-empty,
+/// ≤500 chars, no control characters except newline. Bounded locally
+/// like comment text so an account-bound packet never carries an
+/// absurd payload upstream.
+#[allow(clippy::result_large_err)]
+fn reader_text(input: &AccountWriteRequest) -> Result<&str, Response> {
+    let text = input
+        .text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| failure(400, "缺少 text"))?;
+    if text.chars().count() > 500 {
+        return Err(failure(400, "text 过长"));
+    }
+    if text.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(failure(400, "text 含控制字符"));
+    }
+    Ok(text)
+}
+
+/// Optional paragraph anchor for correction/typo, same bound as the
+/// paragraph-comment shape.
+#[allow(clippy::result_large_err)]
+fn reader_para_index(input: &AccountWriteRequest) -> Result<Option<u64>, Response> {
+    match input.para_index {
+        Some(para) if para > 100_000 => Err(failure(400, "para_index 超出允许范围")),
+        other => Ok(other),
+    }
+}
+
+/// Optional bounded feedback word/context (typo/correction).
+#[allow(clippy::result_large_err)]
+fn reader_bounded_text(value: Option<&str>, max: usize) -> Result<Option<&str>, Response> {
+    let text = value.map(str::trim).filter(|t| !t.is_empty());
+    match text {
+        Some(t) if t.chars().count() > max => Err(failure(400, "反馈文本过长")),
+        Some(t) if t.chars().any(|c| c.is_control() && c != '\n') => {
+            Err(failure(400, "反馈文本含控制字符"))
+        }
+        other => Ok(other),
     }
 }
 
@@ -426,7 +508,7 @@ fn build_call(
                 "group_type": group_type,
                 "text": text,
             });
-            Ok(app_comment_call(
+            Ok(app_signed_post(
                 app_origin,
                 "/novel/commentapi/comment/add/v1/",
                 cookie,
@@ -478,7 +560,7 @@ fn build_call(
                     .ok_or_else(|| failure(400, "reply_to_reply_id 必须是数字 id"))?;
                 payload["reply_to_replyid"] = json!(reply_id.to_string());
             }
-            Ok(app_comment_call(
+            Ok(app_signed_post(
                 app_origin,
                 "/novel/commentapi/reply/add/v1/",
                 cookie,
@@ -530,6 +612,108 @@ fn build_call(
                 headers,
                 body: Some(body),
             })
+        }
+        Action::ReaderCorrection | Action::ReaderTypo => {
+            // Reader feedback writes (P2 #18), body per dex models:
+            // typo = TyposFeedbackRequest{feedback_data:{book_id,
+            // item_id, written_report_data:{wrong_words,
+            // correct_words, context_content, paragraph_index}}};
+            // correction = ChapterCorrectionRequest{book_id, item_id,
+            // correct_type, correct_info, written_report_data}.
+            // Ids are int64 in both models (strings drew 101003).
+            let id = book_id()?;
+            let item = numeric(input.item_id.as_deref())
+                .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
+            let wrong = reader_bounded_text(input.wrong_words.as_deref(), 200)?;
+            let correct = reader_bounded_text(input.correct_words.as_deref(), 200)?;
+            let context = reader_bounded_text(input.context_content.as_deref(), 1000)?;
+            let mut report = json!({});
+            if let Some(w) = wrong {
+                report["wrong_words"] = json!(w);
+            }
+            if let Some(c) = correct {
+                report["correct_words"] = json!(c);
+            }
+            if let Some(c) = context {
+                report["context_content"] = json!(c);
+            }
+            if let Some(para) = reader_para_index(input)? {
+                report["paragraph_index"] = json!(para);
+            }
+            let (path, payload) = if action == Action::ReaderTypo {
+                if wrong.is_none() && correct.is_none() {
+                    // Local text is the correction the caller wants
+                    // recorded; without either word there is nothing
+                    // for upstream to file.
+                    report["correct_words"] = json!(reader_text(input)?);
+                }
+                (
+                    "/reading/reader/feedback/typo/",
+                    json!({"feedback_data": {
+                        "book_id": id,
+                        "item_id": item,
+                        "written_report_data": report,
+                    }}),
+                )
+            } else {
+                let correct_type = input.correct_type.unwrap_or(0);
+                if !(0..=100).contains(&correct_type) {
+                    return Err(failure(400, "correct_type 超出允许范围"));
+                }
+                (
+                    "/reading/reader/book/chapter/correction/v:version/",
+                    json!({
+                        "book_id": id,
+                        "item_id": item,
+                        "correct_type": correct_type,
+                        "correct_info": reader_text(input)?,
+                        "written_report_data": report,
+                    }),
+                )
+            };
+            Ok(app_signed_post(app_origin, path, cookie, &payload, device))
+        }
+        Action::ReaderUnlock | Action::ReaderReadEnd => {
+            // Entitlement-adjacent writes (P2 #18): unlock can spend
+            // the account's reading entitlement and read_end reports
+            // under the account, so both stay behind
+            // `--account=write` with the shared serialization/pacing.
+            // Bodies per dex models: AddReadEndPermissionRequest
+            // {book_id, item_id, duration} and
+            // BookItemContentUnlockRequest{book_id, item_id,
+            // chapter_num, source, unlock_mode}; ids int64 (the
+            // string form drew 100103 live for read-end).
+            if input.text.is_some() || input.para_index.is_some() {
+                return Err(failure(400, "unlock/read-end 不接受 text/para_index"));
+            }
+            let id = book_id()?;
+            let item = numeric(input.item_id.as_deref())
+                .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
+            let (path, payload) = if action == Action::ReaderReadEnd {
+                let duration = input
+                    .duration
+                    .ok_or_else(|| failure(400, "duration 参数必填"))?;
+                if duration == 0 {
+                    return Err(failure(400, "duration 必须为正"));
+                }
+                if duration > 86_400 {
+                    return Err(failure(400, "duration 超出允许范围"));
+                }
+                (
+                    "/reading/bookapi/permission/read_end/v:version/",
+                    json!({"book_id": id, "item_id": item, "duration": duration}),
+                )
+            } else {
+                let mut payload = json!({"book_id": id, "item_id": item});
+                if let Some(chapter_num) = input.chapter_num {
+                    if chapter_num > 100_000 {
+                        return Err(failure(400, "chapter_num 超出允许范围"));
+                    }
+                    payload["chapter_num"] = json!(chapter_num);
+                }
+                ("/reading/bookapi/item/content/unlock/v:version/", payload)
+            };
+            Ok(app_signed_post(app_origin, path, cookie, &payload, device))
         }
         Action::Recommend => {
             // Read-only. Parameters mirror the existing homepage handler
@@ -861,6 +1045,97 @@ fn build_call(
                 device,
             ))
         }
+        Action::BooklistAdd | Action::BooklistInfoUpdate | Action::BooklistRelationUpdate => {
+            // P2 #14 writes, bodies per dex models:
+            // AddBooklistRequest{group_name, book_list: BookUnit[],
+            // booklist_ids: Long[]}; UpdateBooklistInfoRequest
+            // {list_id, list_name, req_type (UpdateMetaInfo=1/
+            // DeleteBookList=2)}; UpdateBooklistRelationRequest
+            // {target_list_id, src_list_ids, books: BookUnit[],
+            // req_type (AddBookRelation=1/DeleteBookRelation=2)}.
+            // The guessed title/booklist_id shape drew upstream 404
+            // for add live; whether the model shape reaches a live
+            // route is retested and recorded in docs/API.md.
+            let booklist_id = match input.booklist_id.as_deref() {
+                Some(v) => Some(
+                    numeric(Some(v)).ok_or_else(|| failure(400, "booklist_id 必须是数字 id"))?,
+                ),
+                None => None,
+            };
+            let title = input
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if title.is_some_and(|s| s.chars().count() > 64) {
+                return Err(failure(400, "title 过长"));
+            }
+            if input.description.is_some() {
+                // No model field carries a description; refuse
+                // locally instead of silently dropping caller data.
+                return Err(failure(400, "description 上游模型无此字段，不接受"));
+            }
+            let book_unit = || -> Result<Value, Response> {
+                Ok(
+                    json!({"book_id": book_id()?.to_string(), "book_type": 0, "modify_time": now_ms}),
+                )
+            };
+            let (path, payload) = match action {
+                Action::BooklistAdd => {
+                    // Create (title -> group_name) and/or add a book
+                    // to existing lists (booklist_ids + book_list).
+                    let mut payload = json!({});
+                    if let Some(title) = title {
+                        payload["group_name"] = json!(title);
+                    }
+                    if input.book_id.is_some() {
+                        payload["book_list"] = json!([book_unit()?]);
+                    }
+                    if let Some(id) = booklist_id {
+                        payload["booklist_ids"] = json!([id]);
+                    }
+                    if title.is_none() && !(booklist_id.is_some() && input.book_id.is_some()) {
+                        return Err(failure(
+                            400,
+                            "booklist/add 需要 title（建单）或 booklist_id+book_id（加书）",
+                        ));
+                    }
+                    ("/reading/bookapi/booklist/add/", payload)
+                }
+                Action::BooklistInfoUpdate => {
+                    let Some(id) = booklist_id else {
+                        return Err(failure(400, "booklist_id 必须是数字 id"));
+                    };
+                    let Some(title) = title else {
+                        return Err(failure(400, "缺少 title"));
+                    };
+                    (
+                        "/reading/bookapi/booklist/info/update/",
+                        json!({"list_id": id, "list_name": title, "req_type": 1}),
+                    )
+                }
+                _ => {
+                    let Some(id) = booklist_id else {
+                        return Err(failure(400, "booklist_id 必须是数字 id"));
+                    };
+                    let relation_type = input
+                        .relation_type
+                        .ok_or_else(|| failure(400, "缺少 relation_type"))?;
+                    if !(1..=2).contains(&relation_type) {
+                        return Err(failure(400, "relation_type 必须是 1（加书）或 2（删书）"));
+                    }
+                    (
+                        "/reading/bookapi/booklist/relation/update/",
+                        json!({
+                            "target_list_id": id,
+                            "books": [book_unit()?],
+                            "req_type": relation_type,
+                        }),
+                    )
+                }
+            };
+            Ok(app_signed_post(app_origin, path, cookie, &payload, device))
+        }
     }
 }
 
@@ -953,12 +1228,19 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
         Action::CommentAdd
             | Action::ChaseUpdate
             | Action::CommentReply
+            | Action::ReaderCorrection
+            | Action::ReaderTypo
+            | Action::ReaderUnlock
+            | Action::ReaderReadEnd
             | Action::Recommend
             | Action::RecommendChannels
             | Action::RecommendSeriesFeed
             | Action::SubscribeDelete
             | Action::UrgeAdd
             | Action::VideoShelfUpdate
+            | Action::BooklistAdd
+            | Action::BooklistInfoUpdate
+            | Action::BooklistRelationUpdate
     ) {
         match ctx.pool.get().await {
             Ok(d) => Some((d.device_id.clone(), d.install_id.clone())),
