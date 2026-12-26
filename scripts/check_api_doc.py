@@ -98,6 +98,13 @@ ROUTE_REQUIRED = {
         "reply_to_user_id",
     },
     ("POST", "/api/v1/account/fanqie/chase/update"): {"cookie", "book_id", "is_add"},
+    ("POST", "/api/v1/account/fanqie/subscribe/delete"): {"cookie", "item_ids"},
+    ("POST", "/api/v1/account/fanqie/urge/add"): {"cookie", "book_id", "item_id"},
+    ("POST", "/api/v1/account/fanqie/video-shelf/update"): {
+        "cookie",
+        "book_id",
+        "operate_type",
+    },
     ("POST", "/api/v1/account/fanqie/recommend"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/channels"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/series-feed"): {"cookie", "cell_id"},

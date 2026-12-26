@@ -54,6 +54,9 @@ async fn disabled_by_default_returns_403_without_upstream_call() {
         "/api/v1/account/fanqie/comments/add",
         "/api/v1/account/fanqie/comments/reply",
         "/api/v1/account/fanqie/recommend",
+        "/api/v1/account/fanqie/subscribe/delete",
+        "/api/v1/account/fanqie/urge/add",
+        "/api/v1/account/fanqie/video-shelf/update",
     ] {
         let resp = dispatch(
             &server,
@@ -636,5 +639,180 @@ async fn chase_update_is_gated_and_pins_update_datas() {
     assert_eq!(body["update_datas"][0]["book_id"], json!(BOOK));
     assert_eq!(body["update_datas"][0]["is_add"], json!(true));
     assert_eq!(body["update_datas"][0]["book_type"], json!("0"));
+    upstream.shutdown();
+}
+
+#[tokio::test]
+async fn subscribe_urge_video_shelf_writes_pin_apk_recipes() {
+    // APK 7.4.7.32 static RPC models; not live-verified. Mock pins
+    // path/body so the recipe cannot drift silently.
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0}))).await;
+    let dir = TempDir::new("account-write-subscribe-urge-video");
+    let server = enabled_server(&upstream, &dir).await;
+
+    for (path, body) in [
+        (
+            "/api/v1/account/fanqie/subscribe/delete",
+            json!({"cookie": FAKE_COOKIE, "item_ids": [BOOK, "123"]}),
+        ),
+        (
+            "/api/v1/account/fanqie/urge/add",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "item_id": "456"}),
+        ),
+        (
+            "/api/v1/account/fanqie/video-shelf/update",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "operate_type": 0}),
+        ),
+        (
+            "/api/v1/account/fanqie/video-shelf/update",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "operate_type": 2,
+                   "group_name": "追剧"}),
+        ),
+    ] {
+        let resp = dispatch(&server, &post(path, body)).await;
+        assert_eq!(resp.status, 200, "{path}");
+    }
+
+    let calls = upstream_calls(&upstream);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0].path, "/reading/user/subscribe/delete/v1/");
+    let body: Value = serde_json::from_slice(&calls[0].body).expect("json");
+    assert_eq!(body["item_id"], json!([BOOK, "123"]));
+    assert_eq!(body["all_select"], json!(false), "never a whole-tab wipe");
+    assert_eq!(body["not_del_item_id"], json!([]));
+    assert_eq!(body["tab_type"], json!(7));
+    assert!(calls[0].query.contains("aid=1967"));
+    assert!(
+        calls[0]
+            .query
+            .contains("device_platform=android&version_code=73932"),
+        "query must not carry stray spaces: {}",
+        calls[0].query
+    );
+    assert!(
+        calls[0].query.contains("version_name=7.3.9.32&device_id="),
+        "query must not carry stray spaces: {}",
+        calls[0].query
+    );
+    assert!(!calls[0].query.contains(' '), "{}", calls[0].query);
+    assert_eq!(calls[0].header("cookie"), Some(FAKE_COOKIE));
+
+    assert_eq!(calls[1].path, "/reading/ugc/urge_update/add/v1/");
+    let body: Value = serde_json::from_slice(&calls[1].body).expect("json");
+    assert_eq!(body["book_id"], json!(BOOK));
+    assert_eq!(body["item_id"], json!("456"));
+    assert_eq!(body["urge_type"], json!(0));
+
+    assert_eq!(calls[2].path, "/reading/bookapi/bookshelf/video/update/v1/");
+    let body: Value = serde_json::from_slice(&calls[2].body).expect("json");
+    let entry = &body["update_bookshelf_video_list"][0];
+    assert_eq!(entry["book_id"], json!(BOOK));
+    assert_eq!(entry["book_type"], json!(2), "Watch");
+    assert_eq!(entry["video_shelf_operate_type"], json!(0), "AddShelf");
+    assert!(entry["modify_time"].as_i64().unwrap() > 0);
+    assert!(entry.get("group_name").is_none());
+    assert_eq!(body["is_cancelled"], json!(false));
+
+    let body: Value = serde_json::from_slice(&calls[3].body).expect("json");
+    let entry = &body["update_bookshelf_video_list"][0];
+    assert_eq!(entry["video_shelf_operate_type"], json!(2), "AddGroup");
+    assert_eq!(entry["group_name"], json!("追剧"));
+    upstream.shutdown();
+}
+
+#[tokio::test]
+async fn subscribe_urge_video_shelf_validation_rejects_before_upstream() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0}))).await;
+    let dir = TempDir::new("account-write-subscribe-urge-video-bad");
+    let server = enabled_server(&upstream, &dir).await;
+    for (path, body) in [
+        (
+            "/api/v1/account/fanqie/subscribe/delete",
+            json!({"cookie": FAKE_COOKIE, "item_ids": []}),
+        ),
+        (
+            "/api/v1/account/fanqie/subscribe/delete",
+            json!({"cookie": FAKE_COOKIE, "item_ids": ["abc"]}),
+        ),
+        (
+            "/api/v1/account/fanqie/subscribe/delete",
+            json!({"cookie": FAKE_COOKIE, "item_ids": [BOOK], "tab_type": 99}),
+        ),
+        (
+            "/api/v1/account/fanqie/urge/add",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK}),
+        ),
+        (
+            "/api/v1/account/fanqie/urge/add",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "item_id": "1",
+                   "urge_type": 5}),
+        ),
+        (
+            "/api/v1/account/fanqie/video-shelf/update",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "operate_type": 9}),
+        ),
+        (
+            "/api/v1/account/fanqie/video-shelf/update",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "operate_type": 2}),
+        ),
+        (
+            "/api/v1/account/fanqie/video-shelf/update",
+            json!({"cookie": FAKE_COOKIE, "book_id": BOOK, "operate_type": 0,
+                   "book_type": 99}),
+        ),
+    ] {
+        let resp = dispatch(&server, &post(path, body)).await;
+        assert_eq!(resp.status, 400, "{path} must reject locally");
+    }
+    assert!(upstream_calls(&upstream).is_empty(), "no upstream call");
+    upstream.shutdown();
+}
+
+#[tokio::test]
+async fn subscribe_urge_video_shelf_reads_pin_apk_recipes() {
+    // Read resources ride the library route and stay available with
+    // account writes off (default read mode).
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0}))).await;
+    let dir = TempDir::new("account-library-subscribe-urge-video");
+    let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
+
+    for body in [
+        json!({"cookie": FAKE_COOKIE, "resource": "subscribe_list"}),
+        json!({"cookie": FAKE_COOKIE, "resource": "urge_get",
+               "book_id": BOOK, "item_id": "456"}),
+        json!({"cookie": FAKE_COOKIE, "resource": "video_shelf_list"}),
+        json!({"cookie": FAKE_COOKIE, "resource": "video_shelf_info",
+               "count": 20, "offset": 40}),
+    ] {
+        let resp = dispatch(&server, &post("/api/v1/account/fanqie/library", body)).await;
+        assert_eq!(resp.status, 200);
+    }
+    // urge_get without book_id and out-of-enum tab_type reject locally.
+    for body in [
+        json!({"cookie": FAKE_COOKIE, "resource": "urge_get"}),
+        json!({"cookie": FAKE_COOKIE, "resource": "subscribe_list",
+               "tab_type": 99}),
+        json!({"cookie": FAKE_COOKIE, "resource": "subscribe_list",
+               "limit": 9999}),
+    ] {
+        let resp = dispatch(&server, &post("/api/v1/account/fanqie/library", body)).await;
+        assert_eq!(resp.status, 400);
+    }
+
+    let calls = upstream_calls(&upstream);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0].method, "GET");
+    assert_eq!(calls[0].path, "/reading/user/subscribe/list/v1/");
+    assert!(calls[0].query.contains("limit=15"), "{}", calls[0].query);
+    assert!(calls[0].query.contains("tab_type=7"), "{}", calls[0].query);
+    assert_eq!(calls[1].path, "/reading/ugc/urge_update/get/v1/");
+    assert!(calls[1].query.contains(&format!("book_id={BOOK}")));
+    assert!(calls[1].query.contains("item_id=456"));
+    assert!(calls[1].query.contains("urge_type=0"));
+    assert_eq!(calls[2].path, "/reading/bookapi/bookshelf/video/list/v1/");
+    assert!(!calls[2].query.contains("target_user_id"));
+    assert_eq!(calls[3].path, "/reading/bookapi/bookshelf/video/info/v1/");
+    assert!(calls[3].query.contains("count=20"));
+    assert!(calls[3].query.contains("offset=40"));
     upstream.shutdown();
 }

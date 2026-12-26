@@ -30,6 +30,10 @@ enum Resource {
     ShelfPanel,
     ProgressRecent,
     ProgressReadItems,
+    SubscribeList,
+    UrgeGet,
+    VideoShelfList,
+    VideoShelfInfo,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +49,15 @@ struct CaptureRequest {
     #[serde(default)]
     book_ids: Vec<String>,
     folder_id: Option<String>,
+    // Subscribe/urge/video-shelf reads (APK 7.4.7.32 RPC models,
+    // static facts only). All optional; per-resource bounds below.
+    limit: Option<u32>,
+    tab_type: Option<u32>,
+    book_id: Option<String>,
+    item_id: Option<String>,
+    urge_type: Option<u32>,
+    target_user_id: Option<String>,
+    count: Option<u32>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -84,6 +97,10 @@ impl Resource {
             Resource::ShelfPanel => "shelf_panel",
             Resource::ProgressRecent => "progress_recent",
             Resource::ProgressReadItems => "progress_read_items",
+            Resource::SubscribeList => "subscribe_list",
+            Resource::UrgeGet => "urge_get",
+            Resource::VideoShelfList => "video_shelf_list",
+            Resource::VideoShelfInfo => "video_shelf_info",
         }
     }
 }
@@ -170,6 +187,25 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
             Resource::ShelfCheck | Resource::ProgressReadItems
         ) && input.book_ids.len() != 1)
         || (matches!(input.resource, Resource::FolderDetail) && input.folder_id.is_none())
+        // SubscribeListTabType enum values in the APK model are 1..=15;
+        // the observed call sites use limit=15, tab_type 7/8.
+        || input.limit.is_some_and(|v| !(1..=50).contains(&v))
+        || input.tab_type.is_some_and(|v| !(1..=15).contains(&v))
+        || input.urge_type.is_some_and(|v| v > 1)
+        || input.count.is_some_and(|v| v > 500)
+        || input
+            .book_id
+            .as_deref()
+            .is_some_and(|id| numeric_id(id).is_none())
+        || input
+            .item_id
+            .as_deref()
+            .is_some_and(|id| numeric_id(id).is_none())
+        || input
+            .target_user_id
+            .as_deref()
+            .is_some_and(|id| numeric_id(id).is_none())
+        || (matches!(input.resource, Resource::UrgeGet) && input.book_id.is_none())
     {
         return failure(400, "书架采集参数超出允许范围");
     }
@@ -213,6 +249,13 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
         Resource::ProgressReadItems => {
             ("POST", "/reading/bookapi/read_progress/read_item_list/v1/")
         }
+        // APK 7.4.7.32 RpcOperation paths (v:version resolved to v1
+        // like the shelf reads above); request-model fields become
+        // query params. Not yet live-verified against a real account.
+        Resource::SubscribeList => ("GET", "/reading/user/subscribe/list/v1/"),
+        Resource::UrgeGet => ("GET", "/reading/ugc/urge_update/get/v1/"),
+        Resource::VideoShelfList => ("GET", "/reading/bookapi/bookshelf/video/list/v1/"),
+        Resource::VideoShelfInfo => ("GET", "/reading/bookapi/bookshelf/video/info/v1/"),
     };
     // Test harnesses point the account family at a local mock via
     // `account_origin_override` (same seam account_write honours);
@@ -320,6 +363,45 @@ pub async fn handle(ctx: &Ctx, req: &Request) -> Response {
                 "book_id": input.book_ids[0],
                 "clientItemProgressTime": [],
             }));
+        }
+        Resource::SubscribeList => {
+            // GetUserSubscribeListRequest subset the official call
+            // sites set (offset/limit/tab_type); the model's other
+            // fields stay at their null/zero defaults and are omitted.
+            url.query_pairs_mut().extend_pairs([
+                ("offset", input.offset.to_string()),
+                ("limit", input.limit.unwrap_or(15).to_string()),
+                ("tab_type", input.tab_type.unwrap_or(7).to_string()),
+            ]);
+        }
+        Resource::UrgeGet => {
+            // GetUrgeUpdateListRequest: call sites set book_id+item_id
+            // and leave urge_type at its 0 default (one site sets 1).
+            url.query_pairs_mut().extend_pairs([
+                ("book_id", input.book_id.clone().unwrap_or_default()),
+                ("urge_type", input.urge_type.unwrap_or(0).to_string()),
+            ]);
+            if let Some(item_id) = &input.item_id {
+                url.query_pairs_mut().append_pair("item_id", item_id);
+            }
+        }
+        Resource::VideoShelfList => {
+            // GetBookShelfVideoListRequest has only target_user_id
+            // (null default = own shelf); omit when not given.
+            if let Some(target) = &input.target_user_id {
+                url.query_pairs_mut().append_pair("target_user_id", target);
+            }
+        }
+        Resource::VideoShelfInfo => {
+            // GetBookShelfVideoInfoRequest; one official path sends
+            // the all-default request (count/offset 0, no target).
+            url.query_pairs_mut().extend_pairs([
+                ("count", input.count.unwrap_or(0).to_string()),
+                ("offset", input.offset.to_string()),
+            ]);
+            if let Some(target) = &input.target_user_id {
+                url.query_pairs_mut().append_pair("target_user_id", target);
+            }
         }
     }
     let body = match body.map(|value| serde_json::to_vec(&value)).transpose() {
