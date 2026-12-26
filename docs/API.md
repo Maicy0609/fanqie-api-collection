@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 57 个 API，本文列出 80 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 70 个 API，本文列出 93 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -37,7 +37,7 @@ router 会去掉一个尾斜杠，部分 matcher 还会忽略额外尾段或回�
 | `/src`、`/src/*` | **永远**要凭证；额外接受 `?token=<token>`（`<img>`/`<video>` 发不了 header） |
 | `/api/v1/account/*` | 永远要 token；用 `--account=off` / `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 关闭后返回 `403` |
 | 账号写/个性化推荐（见账号节） | **默认关闭**（会改账号状态，须显式开启），关时 `403`；`--account=write` / `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 开启；`--anonymous-read` 绝不放行，`--account=off` 一并关闭 |
-| 登录绑定写路由（剧评/弹幕/回复/digg） | 永远要 token、必须 POST，且须 `--account=write` + 已保存 Cookie |
+| 登录绑定写路由（剧评/弹幕/回复/digg、互动 action/进度重置） | 永远要 token、必须 POST，且须 `--account=write` + 已保存 Cookie |
 | 其余 dispatch 路径 | 默认要 token；`--anonymous-read` 时按路径放行，包括未知路径与核心 `/health`，不按方法判断只读 |
 
 `?token=` 只在 `/src/*` 生效，打 API 路由会被拒。若 `/src/*` 请求同时带了可解析
@@ -173,6 +173,34 @@ https 时下发；备用链仅 https、无 userinfo、无非默认端口、无 f
 为主，它返回 `200` 但 body 为空时，改用 V5 签名的 `video_tab` 回退门（同一设备身份），
 并把空门冷却一段时间；连续多轮全空才换身份。**这些都在服务端完成，客户端只看
 `video_url` / `key_hex` / `variants[]`，不需要知道走的是哪条门。**
+
+## 互动小说与短剧增强
+
+上游路径来自 7.4.7.32 APK 静态字符串审计（2026-12-26，P2 #19/#20）；
+参数名为有界推断、**未真实验证**（仅 mock 契约测试，未用账号 Cookie 探测），
+响应原样透传上游信封。所有参数本地白名单校验（id 纯数字、`offset` 0–10000、
+`count` 1–50、`book_ids` 去重后 ≤20 个），超界本地 `400` 不打上游。
+
+| 方法 | 路径 | 必填 | 常用可选 | 说明 |
+|---|---|---|---|---|
+| GET | `/api/v1/interact-novels` | — | `offset`(0) `count`(20) | 互动小说列表（上游 `interact_novel/list/v`） |
+| GET | `/api/v1/interact-novels/conf` | — | `book_id` | 互动小说配置（上游 `interact_novel/conf/v`） |
+| GET | `/api/v1/interact-novels/multi-info` | `book_ids` | — | 互动小说批量信息（上游 `interact_novel/multi_info/v`），逗号分隔、去重保序 |
+| GET | `/api/v1/series/{series_id}/interactive` | — | `item_id` | 互动剧集信息（上游 `interactive/series/v`，id 同时以 `series_id`/`book_id` 下发） |
+| GET | `/api/v1/series/{series_id}/interactive/point` | — | `item_id` | 互动节点（上游 `interactive/series/point/v`） |
+| GET | `/api/v1/series/{series_id}/interactive/backpack` | — | `item_id` | 背包面板（上游 `interactive/series/backpack_panel/v`） |
+| GET | `/api/v1/series/{series_id}/interactive/ad-strategy` | — | `item_id` | 广告策略（上游 `interactive/series/ad_strategy/v`） |
+| POST | `/api/v1/series/{series_id}/interactive/action` | — | `action_type`(0) `point_id` `item_id` | 互动动作（登录绑定写：须 `--account=write` + 已保存 Cookie，`action_type` 0–100，上游只尝试一次不自动重试；上游 `interactive/series/action/v`） |
+| POST | `/api/v1/series/{series_id}/interactive/progress/reset` | — | `item_id` | 重置互动进度（登录绑定写，同上；上游 `interactive/series/progress/reset/v`） |
+| GET | `/api/v1/videos/continue-watch-ab` | — | `series_id` | 续看 AB 配置（上游 `video_tab/continue_watch_ab/v`；保留段，不落取流） |
+| GET | `/api/v1/videos/{video_id}/recommend-book` | — | `series_id` | 短剧关联推荐书（上游 `video_tab/video_recommend_book/v`） |
+| GET | `/api/v1/books/{book_id}/related-video` | — | `item_id` `offset`(0) `count`(20) | 阅读器相关短剧（上游 `reader/related_video/v`） |
+| GET | `/api/v1/videos/{video_id}/feedback-info` | — | `series_id` | 短剧反馈入口信息（上游 `feedback/video_info/v`） |
+
+互动写两条与剧评/弹幕同为**登录绑定写路由**：须 `--account=write` 显式开启并在
+管理页保存 Cookie（服务端自动注入，调用方不传 Cookie），即使开了
+`--anonymous-read` 也必须带令牌；开关关回 `403`、无已保存 Cookie 本地 `400`，
+GET 回 `405`，参数超界本地 `400` 绝不透传，上游只尝试一次（非幂等）。
 
 ## 评论
 

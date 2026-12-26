@@ -52,6 +52,7 @@ pub fn match_rest_path(path: &str, query: &Params) -> Option<RouteMatch> {
             api: "forum_id",
             params: query.clone(),
         }),
+        "interact-novels" => match_interact_novels(tail, query),
         _ => None,
     }
 }
@@ -251,6 +252,10 @@ fn match_books(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             api: "related",
             params: p,
         }),
+        "related-video" => Some(RouteMatch {
+            api: "book_related_video",
+            params: p,
+        }),
         _ => None,
     }
 }
@@ -405,7 +410,29 @@ fn match_videos(parts: &[&str], q: &Params) -> Option<RouteMatch> {
     if parts.is_empty() {
         return None;
     }
+    // 续看 AB 配置（独立维护新增，P2 #20）：保留段，不能被当成
+    // video_id 落到取流。
+    if parts.len() == 1 && parts[0] == "continue-watch-ab" {
+        return Some(RouteMatch {
+            api: "video_continue_watch_ab",
+            params: q.clone(),
+        });
+    }
     let mut p = q.clone();
+    if parts.len() == 2 && parts[1] == "recommend-book" {
+        p.set("video_id", parts[0]);
+        return Some(RouteMatch {
+            api: "video_recommend_book",
+            params: p,
+        });
+    }
+    if parts.len() == 2 && parts[1] == "feedback-info" {
+        p.set("video_id", parts[0]);
+        return Some(RouteMatch {
+            api: "video_feedback_info",
+            params: p,
+        });
+    }
     if parts.len() >= 2 && parts[1] == "detail" {
         p.set("series_id", parts[0]);
         return Some(RouteMatch {
@@ -504,6 +531,39 @@ fn match_series(parts: &[&str], q: &Params) -> Option<RouteMatch> {
                     api: "playlet_share",
                     params: p,
                 });
+            }
+            // 互动剧集（独立维护新增，P2 #19）：未知子段显式 404，
+            // 不落到下面的剧集详情兜底。
+            "interactive" => {
+                return match parts.get(2).copied() {
+                    None => Some(RouteMatch {
+                        api: "interactive_series",
+                        params: p,
+                    }),
+                    Some("point") if parts.len() == 3 => Some(RouteMatch {
+                        api: "interactive_series_point",
+                        params: p,
+                    }),
+                    Some("backpack") if parts.len() == 3 => Some(RouteMatch {
+                        api: "interactive_series_backpack",
+                        params: p,
+                    }),
+                    Some("ad-strategy") if parts.len() == 3 => Some(RouteMatch {
+                        api: "interactive_series_ad_strategy",
+                        params: p,
+                    }),
+                    Some("action") if parts.len() == 3 => Some(RouteMatch {
+                        api: "interactive_series_action",
+                        params: p,
+                    }),
+                    Some("progress") if parts.len() == 4 && parts[3] == "reset" => {
+                        Some(RouteMatch {
+                            api: "interactive_series_progress_reset",
+                            params: p,
+                        })
+                    }
+                    _ => None,
+                };
             }
             _ => {}
         }
@@ -613,6 +673,20 @@ fn match_comments(parts: &[&str], q: &Params) -> Option<RouteMatch> {
         }),
         _ => None,
     }
+}
+
+/// 互动小说（独立维护新增，P2 #19）：列表/配置/批量信息，参数走 query。
+fn match_interact_novels(parts: &[&str], q: &Params) -> Option<RouteMatch> {
+    let api = match parts {
+        [] => "interact_novel_list",
+        ["conf"] => "interact_novel_conf",
+        ["multi-info"] => "interact_novel_multi_info",
+        _ => return None,
+    };
+    Some(RouteMatch {
+        api,
+        params: q.clone(),
+    })
 }
 
 /// Router-level device pinning helper (see `device_session.go`).

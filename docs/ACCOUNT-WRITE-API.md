@@ -24,7 +24,10 @@
   弹幕/剧评回复/digg 四面 2026-12-20 实测上游要求登录态，现统一随
   `--account=write` 门控并注入已保存 Cookie（弹幕、剧评 score=5 均已
   真实验证 code=0；digg 只读核对 user_digg=false/digg_count=0，
-  先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。
+  先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。互动剧集
+  action/进度重置（P2 #19，2026-12-26 新增）同随 `--account=write` 门控并
+  注入已保存 Cookie，上游路径引 APK 静态审计、参数为有界推断，未真实验证，
+  首次真实测试须单独批准。
 
 ## 接口表（网站侧，host 均为 `fanqienovel.com`）
 

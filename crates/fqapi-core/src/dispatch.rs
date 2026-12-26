@@ -181,6 +181,8 @@ const DEVICE_BOUND_WRITE_APIS: &[&str] = &[
     "playlet_comment_add",
     "playlet_comment_digg",
     "playlet_comment_reply",
+    "interactive_series_action",
+    "interactive_series_progress_reset",
 ];
 
 /// APIs that may receive the operator's stored account cookie via the
@@ -191,6 +193,8 @@ const STORED_COOKIE_APIS: &[&str] = &[
     "playlet_comment_add",
     "playlet_comment_digg",
     "playlet_comment_reply",
+    "interactive_series_action",
+    "interactive_series_progress_reset",
 ];
 
 /// Whether `path` may be handed the stored cookie by the shell.
