@@ -12,6 +12,22 @@
 ### Added
 
 - **P2 分类/榜单 + 书单 + 书籍辅助**：新增 19 条只读路由（`category/list|newbooklist|newlist|daily-ranklist|landing|cell|video-info|booklist`、`rank/random|sequence`、`booklists/{id}`、`books/{id}/rank|related-book|update-info|extra|last-page|good-comments|widget|name`）与 3 条默认关闭的书单账号写（`account/fanqie/booklist/add|info/update|relation/update`，随 `--account=write` 门控）。上游路径来自官方 7.4.7.32 APK dex 字符串静态抽取（只取接口事实，未运行、未抄代码）；参数名按既有同类 handler 类推、本地有界校验（超界 400 不打上游），**未真实探测、未用 Cookie**，仅 mock 契约测试。文档路径 80→102、注册 API 57→76，local_only 20→22，已登记 UPSTREAM §3.3。
+- **漫画增强 + 听书/TTS 增强十一面（P2 #16/#17）**：新增
+  `GET /api/v1/manga/books/{book_id}/detail`、`/manga/conf`、
+  `/manga/multi-full-image`、`/manga/recommend`、`/audio/batch-play`、
+  `/audio/playurl`、`/audio/ttsinfo`、`/audio/streamtts/item`、
+  `/audio/streamtts/template`、`/reader/font`、`/reader/font/types`，
+  分别转发官方 `comic_tab/comic_detail/`、`reader/comic/conf/`、
+  `reader/multi_full_image/`、`reader/book/recommend_comic/`、
+  `bookapi/audio/batch_play|playurl/`、`reader/ttsinfo/`、
+  `media/streamtts/item|template/`、`reader/font/get|get_font_types/`。
+  上游路径事实来自 fanqie.apk 7.4.7.32 静态逆向报告（2026-12-26，
+  只抽路径、未抄代码）；参数名按既有漫画/听书面同名约定推断，
+  **未真实探测验证**，响应透传信封（播放类三面对已知 video_model
+  嵌套形状补 `key_hex`）。本地有界校验：id 纯数字 ≤19 位、批量 id
+  去重保序 ≤20 个、分页有界，超界 400 不打上游；参数白名单、不注入
+  Cookie。mock 契约测试钉住路由→上游路径映射。文档路径 102→113、
+  注册 API 76→87，local_only 22→24，已登记 UPSTREAM §3.3。
 
 ### Changed
 

@@ -39,6 +39,7 @@ pub fn match_rest_path(path: &str, query: &Params) -> Option<RouteMatch> {
         "audio" => match_audio(tail, query),
         "authors" => match_authors(tail, query),
         "manga" => match_manga(tail, query),
+        "reader" => match_reader(tail, query),
         "videos" => match_videos(tail, query),
         "series" => match_series(tail, query),
         "recommend" => match_recommend(tail, query),
@@ -366,6 +367,53 @@ fn match_audio(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             params: p,
         });
     }
+    // 听书/TTS 增强（P2 #17，独立维护新增）：静态段先于 books/{id} 拦截。
+    match parts[0] {
+        "batch-play" => {
+            if parts.len() != 1 {
+                return None;
+            }
+            return Some(RouteMatch {
+                api: "audio_batch_play",
+                params: p,
+            });
+        }
+        "playurl" => {
+            if parts.len() != 1 {
+                return None;
+            }
+            return Some(RouteMatch {
+                api: "audio_playurl",
+                params: p,
+            });
+        }
+        "ttsinfo" => {
+            if parts.len() != 1 {
+                return None;
+            }
+            return Some(RouteMatch {
+                api: "audio_ttsinfo",
+                params: p,
+            });
+        }
+        "streamtts" => {
+            if parts.len() == 2 {
+                return match parts[1] {
+                    "item" => Some(RouteMatch {
+                        api: "audio_streamtts_item",
+                        params: p,
+                    }),
+                    "template" => Some(RouteMatch {
+                        api: "audio_streamtts_template",
+                        params: p,
+                    }),
+                    _ => None,
+                };
+            }
+            return None;
+        }
+        _ => {}
+    }
     if parts[0] == "wkcontent" && parts.len() >= 2 {
         p.set("item_ids", parts[1]);
         return Some(RouteMatch {
@@ -425,11 +473,78 @@ fn match_manga(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             params: p,
         });
     }
+    // 漫画增强（P2 #16，独立维护新增）：保留段先于 item_ids 拦截，
+    // 不能被当成章节 id 落到漫画正文。
+    match parts[0] {
+        "books" => {
+            if parts.len() == 3 && parts[2] == "detail" {
+                p.set("book_id", parts[1]);
+                return Some(RouteMatch {
+                    api: "comic_detail",
+                    params: p,
+                });
+            }
+            return None;
+        }
+        "conf" => {
+            if parts.len() != 1 {
+                return None;
+            }
+            return Some(RouteMatch {
+                api: "comic_conf",
+                params: p,
+            });
+        }
+        "multi-full-image" => {
+            if parts.len() != 1 {
+                return None;
+            }
+            return Some(RouteMatch {
+                api: "comic_multi_full_image",
+                params: p,
+            });
+        }
+        "recommend" => {
+            if parts.len() != 1 {
+                return None;
+            }
+            return Some(RouteMatch {
+                api: "comic_recommend",
+                params: p,
+            });
+        }
+        _ => {}
+    }
     p.set("item_ids", parts[0]);
     Some(RouteMatch {
         api: "manga",
         params: p,
     })
+}
+
+/// 阅读器字体（P2 #17，独立维护新增）：`/api/v1/reader/font[/types]`。
+fn match_reader(parts: &[&str], q: &Params) -> Option<RouteMatch> {
+    if parts.is_empty() {
+        return None;
+    }
+    match parts[0] {
+        "font" => {
+            if parts.len() == 1 {
+                return Some(RouteMatch {
+                    api: "reader_font",
+                    params: q.clone(),
+                });
+            }
+            if parts.len() == 2 && parts[1] == "types" {
+                return Some(RouteMatch {
+                    api: "reader_font_types",
+                    params: q.clone(),
+                });
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 fn match_videos(parts: &[&str], q: &Params) -> Option<RouteMatch> {

@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 76 个 API，本文列出 102 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 87 个 API，本文列出 113 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -221,8 +221,18 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 |---|---|---|---|---|
 | GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。优先经 novel DH 路取 picInfos+encrypt_key 解密落地，返回 `images: ["/src/img_<sha256>.<ext>", ...]`；解密路失败才回退 materials 明文远程 URL（2026-12-20 实测主路正文已变 materials 形状、novel 路 picInfos 解密验证通过） |
 | GET | `/api/v1/manga/videos/{pseries_id}` | — | — | 漫剧的剧集目录。返回形状与 `/books/{id}/directory` 相同（`data.item_data_list[]`）；分页参数 `offset`/`count`/`total`/`pseries_type` 上游已不再读取 |
+| GET | `/api/v1/manga/books/{book_id}/detail` | — | — | 漫画详情，转发官方 `comic_tab/comic_detail/`（P2 #16 新增，**未真实探测验证**，见下） |
+| GET | `/api/v1/manga/conf` | — | `book_id` | 漫画阅读配置，转发官方 `reader/comic/conf/`（未验证） |
+| GET | `/api/v1/manga/multi-full-image` | `item_ids` | `book_id` | 漫画多图正文，转发官方 `reader/multi_full_image/`，响应原样透传不解密落地（未验证）；`item_ids` 逗号分隔、去重保序、≤20 个 |
+| GET | `/api/v1/manga/recommend` | `book_id` | `offset`(0) `count`(20) | 相关漫画推荐，转发官方 `reader/book/recommend_comic/`（未验证）；`offset` 0–10000、`count` 1–50 |
 
 `show_html=1` 时返回 `{content: "<img ...>"}`，不与 `images` 同时返回。
+
+漫画增强四面（P2 #16，2026-12-26）上游路径来自 fanqie.apk 7.4.7.32
+静态逆向报告，参数名按既有漫画/听书面同名约定推断、**未真实探测
+验证**：上游是否读取这些参数、响应形状如何均待实测，客户端按信封
+`code` 判断。本地有界校验：id 纯数字 ≤19 位、批量 ≤20 个、分页有界，
+超界 400 不打上游；调用方参数白名单转发，不注入 Cookie。
 
 ## 听书
 
@@ -232,6 +242,18 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 | GET | `/api/v1/audio/books/{book_id}/chapters/{chapter_id}` | — | — | 章节播放信息 |
 | GET | `/api/v1/audio/play` | `item_ids` `book_id` | `tone_id`(0) | 播放源。`tone_id` 是音色 id，取 `/books/{book_id}/tones` 列表；缺省 0 为默认音色。timeline/wkcontent 的 `tone_id` 缺省 99 与此处不同，勿混用 |
 | GET | `/api/v1/audio/wkcontent/{item_ids}` | — | `genre` `tone_id` | 文稿 |
+| GET | `/api/v1/audio/batch-play` | `book_id` `item_ids` | `tone_id`(0) | 批量听书播放，转发官方 `bookapi/audio/batch_play/`（P2 #17 新增，**未真实探测验证**，见下）；`item_ids` ≤20 个去重保序；已知 video_model 嵌套形状补 `key_hex` |
+| GET | `/api/v1/audio/playurl` | `book_id` `item_id` | `tone_id`(0) | 听书播放地址，转发官方 `bookapi/audio/playurl/`（未验证）；同上补 `key_hex` |
+| GET | `/api/v1/audio/ttsinfo` | `book_id` | `item_id` `tone_id` | TTS 信息，转发官方 `reader/ttsinfo/`（未验证） |
+| GET | `/api/v1/audio/streamtts/item` | `item_id` | `book_id` `tone_id`(0) | 流式 TTS 单条，转发官方 `media/streamtts/item/`（未验证）；同上补 `key_hex` |
+| GET | `/api/v1/audio/streamtts/template` | — | `tone_id` | 流式 TTS 模板，转发官方 `media/streamtts/template/`（未验证） |
+| GET | `/api/v1/reader/font` | — | `font_id` | 阅读器字体，转发官方 `reader/font/get/`（未验证；不带 `font_id` 的上游语义待实测） |
+| GET | `/api/v1/reader/font/types` | — | — | 阅读器字体类型，转发官方 `reader/font/get_font_types/`（未验证） |
+
+听书/TTS 增强七面（P2 #17，2026-12-26）与漫画增强同源同口径：
+路径来自 APK 静态逆向、参数推断、**未真实探测验证**，响应透传信封
+（batch-play/playurl/streamtts/item 额外对已知 video_model 嵌套形状
+补 `key_hex`，形状不符不改）。本地有界校验与白名单同漫画增强。
 
 ## 作者与榜单
 
