@@ -9,6 +9,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **订阅/催更 + 短剧书架（APK 静态配方，未真实账号验证）**：只读面进
+  library resource（`subscribe_list`、`urge_get`、`video_shelf_list`、
+  `video_shelf_info`，默认开启档）；写面三条默认关闭、须
+  `--account=write`（`subscribe/delete`、`urge/add`、
+  `video-shelf/update`），参数本地有界（枚举只接受 APK 模型官方值、
+  订阅删除 `all_select` 写死 false、短剧书架单条操作），串行 + 1 秒
+  pacing 与既有账号写一致。配方源自官方 APK 7.4.7.32 的 RPC 注解、
+  请求模型字段与调用点静态事实（只取接口事实、实现自写）；
+  `video/episode/add|del`、`video/series/upsert` 为创作者上传面不做。
+  文档路径 80→83。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为

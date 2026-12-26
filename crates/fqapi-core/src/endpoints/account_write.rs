@@ -2,7 +2,8 @@
 //! recommendation. Shelf add/delete/update and progress sync were
 //! live-verified against a real account on 2026-12-19 and restored;
 //! paragraph comment add and reply were live-verified 2026-12-19/20.
-//! The cookie arrives
+//! Subscribe-delete / urge-add / video-shelf-update are APK 7.4.7.32
+//! static RPC recipes and are NOT yet live-verified. The cookie arrives
 //! in the POST body, is forwarded once, and is never logged or echoed.
 
 use serde::Deserialize;
@@ -30,6 +31,9 @@ pub enum Action {
     Recommend,
     RecommendChannels,
     RecommendSeriesFeed,
+    SubscribeDelete,
+    UrgeAdd,
+    VideoShelfUpdate,
 }
 
 impl Action {
@@ -44,6 +48,9 @@ impl Action {
             "/api/v1/account/fanqie/recommend" => Self::Recommend,
             "/api/v1/account/fanqie/recommend/channels" => Self::RecommendChannels,
             "/api/v1/account/fanqie/recommend/series-feed" => Self::RecommendSeriesFeed,
+            "/api/v1/account/fanqie/subscribe/delete" => Self::SubscribeDelete,
+            "/api/v1/account/fanqie/urge/add" => Self::UrgeAdd,
+            "/api/v1/account/fanqie/video-shelf/update" => Self::VideoShelfUpdate,
             _ => return None,
         })
     }
@@ -58,6 +65,9 @@ impl Action {
             Self::Recommend => "recommend",
             Self::RecommendChannels => "recommend_channels",
             Self::RecommendSeriesFeed => "recommend_series_feed",
+            Self::SubscribeDelete => "subscribe_delete",
+            Self::UrgeAdd => "urge_add",
+            Self::VideoShelfUpdate => "video_shelf_update",
         }
     }
 }
@@ -87,6 +97,11 @@ struct AccountWriteRequest {
     reply_to_comment_id: Option<String>,
     reply_to_user_id: Option<String>,
     reply_to_reply_id: Option<String>,
+    // Subscribe/urge/video-shelf writes (APK 7.4.7.32 RPC models).
+    item_ids: Option<Vec<String>>,
+    urge_type: Option<u32>,
+    operate_type: Option<u32>,
+    book_type: Option<u64>,
 }
 
 fn response(status: u16, payload: Value) -> Response {
@@ -686,6 +701,148 @@ fn build_call(
                 cookie,
             ))
         }
+        Action::SubscribeDelete => {
+            // DelUserSubscribeItemRequest (APK 7.4.7.32 static model +
+            // call sites). all_select is pinned false and not_del empty:
+            // this route deletes exactly the listed items, never a
+            // whole-tab wipe. tab_type is the SubscribeListTabType enum
+            // (1..=15; observed list sites use 7/8).
+            let ids = input
+                .item_ids
+                .as_deref()
+                .filter(|v| !v.is_empty() && v.len() <= 50)
+                .ok_or_else(|| failure(400, "item_ids 须为 1..=50 个数字 id"))?;
+            if ids.iter().any(|id| numeric(Some(id)).is_none()) {
+                return Err(failure(400, "item_ids 必须是数字 id"));
+            }
+            let tab_type = input.tab_type.unwrap_or(7);
+            if !(1..=15).contains(&tab_type) {
+                return Err(failure(400, "tab_type 超出官方枚举范围"));
+            }
+            let payload = json!({
+                "item_id": ids,
+                "all_select": false,
+                "not_del_item_id": [],
+                "is_online": false,
+                "tab_type": tab_type,
+            });
+            Ok(app_rpc_call(
+                app_origin,
+                "/reading/user/subscribe/delete/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
+        }
+        Action::UrgeAdd => {
+            // AddUrgeUpdateRequest: official call sites set book_id +
+            // item_id and leave urge_type at its 0 default.
+            let id = book_id()?;
+            let item = numeric(input.item_id.as_deref())
+                .ok_or_else(|| failure(400, "item_id 必须是数字 id"))?;
+            let urge_type = input.urge_type.unwrap_or(0);
+            if urge_type > 1 {
+                return Err(failure(400, "urge_type 超出官方取值范围"));
+            }
+            let payload = json!({
+                "book_id": id.to_string(),
+                "item_id": item.to_string(),
+                "urge_type": urge_type,
+            });
+            Ok(app_rpc_call(
+                app_origin,
+                "/reading/ugc/urge_update/add/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
+        }
+        Action::VideoShelfUpdate => {
+            // UpdateBookShelfVideoInfoRequest with a single
+            // UpdateBookShelfVideo entry. operate_type is
+            // VideoShelfOperateType (0 AddShelf, 1 DelShelf,
+            // 2 AddGroup, 3 DelGroup); book_type is ReadingBookType
+            // (2 Watch for short series). Group ops need group_name.
+            // Legacy top-level book_id_list/modify_time/shark_extra
+            // stay unset, as in the observed call sites.
+            let id = book_id()?;
+            let operate_type = input
+                .operate_type
+                .filter(|v| *v <= 3)
+                .ok_or_else(|| failure(400, "operate_type 须为 0..=3"))?;
+            let book_type = input.book_type.unwrap_or(2);
+            if !matches!(book_type, 0..=6 | 35) {
+                return Err(failure(400, "book_type 超出官方枚举范围"));
+            }
+            let group_name = input
+                .group_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
+            if matches!(operate_type, 2 | 3) && group_name.is_none() {
+                return Err(failure(400, "分组操作须带 group_name"));
+            }
+            if group_name.is_some_and(|v| v.chars().count() > 32) {
+                return Err(failure(400, "group_name 过长"));
+            }
+            let mut entry = json!({
+                "book_id": id.to_string(),
+                "book_type": book_type,
+                "modify_time": now_ms,
+                "video_shelf_operate_type": operate_type,
+            });
+            if let Some(name) = group_name {
+                entry["group_name"] = json!(name);
+            }
+            let payload = json!({
+                "update_bookshelf_video_list": [entry],
+                "is_cancelled": false,
+            });
+            Ok(app_rpc_call(
+                app_origin,
+                "/reading/bookapi/bookshelf/video/update/v1/",
+                cookie,
+                &payload,
+                device,
+            ))
+        }
+    }
+}
+
+/// Signed App RPC POST (JSON model body) for the subscribe/urge/
+/// video-shelf writes. Query bag mirrors the account_library reads
+/// (73932, real device/iid) so the account family stays on one
+/// profile; recipes are APK 7.4.7.32 static facts, not yet
+/// live-verified against a real account.
+fn app_rpc_call(
+    app_origin: &str,
+    path: &str,
+    cookie: &str,
+    payload: &Value,
+    device: Option<(&str, &str)>,
+) -> UpstreamCall {
+    let body = serde_json::to_vec(payload).unwrap_or_default();
+    let (device_id, install_id) = device.unwrap_or(("0", "0"));
+    let query = format!(
+        "aid=1967&app_name=novelapp&device_platform=android\
+         &version_code=73932&version_name=7.3.9.32\
+         &device_id={device_id}&iid={install_id}"
+    );
+    let mut headers = Manager::new().generate_headers(&query, Some(&body));
+    headers.push(("Cookie".into(), cookie.to_owned()));
+    headers.push((
+        "User-Agent".into(),
+        crate::upstream::client::DEFAULT_USER_AGENT.into(),
+    ));
+    headers.push((
+        "Content-Type".into(),
+        "application/json; charset=utf-8".into(),
+    ));
+    UpstreamCall {
+        method: "POST",
+        url: format!("{app_origin}{path}?{query}"),
+        headers,
+        body: Some(body),
     }
 }
 
@@ -743,6 +900,9 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
             | Action::Recommend
             | Action::RecommendChannels
             | Action::RecommendSeriesFeed
+            | Action::SubscribeDelete
+            | Action::UrgeAdd
+            | Action::VideoShelfUpdate
     ) {
         match ctx.pool.get().await {
             Ok(d) => Some((d.device_id.clone(), d.install_id.clone())),
