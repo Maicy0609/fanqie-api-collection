@@ -44,11 +44,10 @@ DOC = ROOT / "docs" / "API.md"
 ENDPOINTS = ROOT / "crates" / "fqapi-core" / "src" / "endpoints"
 
 # The router names these but nothing registers them, so they answer
-# `404 unsupported api type`. Upstream (`fqapp/rust`) has the same two holes, so
-# this is a ported defect, not a porting mistake. Pinned rather than ignored: a
-# third dead route fails the check, and implementing one of these also fails it
-# until the document is updated.
-KNOWN_UNIMPLEMENTED = {"toutiao_article"}
+# `404 unsupported api type`. Currently empty: the last such dead route
+# (`toutiao_article`, inherited from upstream) was removed 2026-12-26.
+# Pinned rather than ignored: any new dead route fails the check.
+KNOWN_UNIMPLEMENTED = set()
 
 # Routes whose handler requires query/body parameters that `router.rs` does
 # not inject. The section-level union below cannot catch these: names such as

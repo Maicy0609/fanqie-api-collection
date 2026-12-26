@@ -4,13 +4,13 @@
 [![Release](https://img.shields.io/github/v/release/Maicy0609/fanqie-api-collection)](https://github.com/Maicy0609/fanqie-api-collection/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 164 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
+**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：搜索、书籍目录与正文、短剧取流、漫画图片、评论、账号书架等 163 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。
 
 它移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，改成独立服务后前端可以多平台复用、前后端分离、并接入第三方工具。当前发布版本 **v1.0.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 现在支持什么功能
 
-**164 条 API 路径。小说、短剧、漫画、听书、评论、账号，一套服务全包。**
+**163 条 API 路径。小说、短剧、漫画、听书、评论、账号，一套服务全包。**
 
 正文直接解密。短剧直接取流。漫画图片直接解密。登录 Cookie 后，书架、进度、推荐全同步。
 
@@ -217,7 +217,6 @@ CI 六 job：fmt+clippy、cargo test、文档契约+基线+客户端单测、e2e
 - **上游随时可能改协议或轮换签名密钥**，届时只能更新本项目（常量清单见 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §6）。
 - account 路由默认 `read` 档开启只读采集并转发用户 Cookie，账号写默认关闭；不需要采集时 `--account=off` 显式关闭。
 - 默认视频路径服务端缓存整集（预算 512 MiB）；客户端能自解 CENC 可用 `?mode=stream` 避免落地。
-- `/api/v1/articles/{id}` 上游未实现，返回 `404 unsupported api type`。
 - 分发二进制/镜像受 GPL-3.0 约束，须同时提供对应源码。
 
 ## 文档导航

@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 123 个 API，本文列出 164 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 123 个 API，本文列出 163 条路径，其中 1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -344,7 +344,6 @@ streamtts/item 额外对已知 video_model 嵌套形状补 `key_hex`，形状
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
 | GET | `/api/v1/items/{item_ids}` | — | — | 章节信息（不含正文） |
-| GET | `/api/v1/articles/{item_ids}` | — | — | **未实现**：路由存在但没有注册 handler，返回 `404 unsupported api type` |
 | GET | `/api/v1/forum-id` | `author_user_id` `book_id` `item_id` | — | 圈子 id |
 
 ## 阅读器工具

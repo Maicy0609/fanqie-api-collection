@@ -259,12 +259,6 @@ fn rest_paths_match_the_go_route_table() {
             vec![("rank_id", "7098235271900037133")],
         ),
         (
-            "/api/v1/articles/7276663560427471412",
-            vec![],
-            "toutiao_article",
-            vec![("item_ids", "7276663560427471412")],
-        ),
-        (
             "/api/v1/items/7507512821328904729,7507960973773242905",
             vec![],
             "item_info",

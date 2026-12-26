@@ -73,7 +73,6 @@
     "tests/loopback_guard.rs": "96ae6887433cab34f555b6df76e0deca71166e41",
     "tests/manga_end_to_end.rs": "16ee40c30f98512e10e6e50092c03394b36b9de0",
     "tests/mock_upstream_contract.rs": "5dc8c2e4afa0dda84b7b792d2c33ea37c9857771",
-    "tests/router_contract.rs": "802d576ef0f66a55160c6c7389f955afa7598873",
     "tests/shuqi_contract.rs": "de7e9e0d8ea44564e9058484db4f0a078c1b1ef9",
     "tests/shuqi_live.rs": "2aeeb56c1293904b978213501dbca78b78ebccc0",
     "tests/static_and_loopback.rs": "890bf876e74e07acb7da5c65ead7ba34922ac9fd"
@@ -116,6 +115,7 @@
     "tests/full_content_json_snapshot.rs",
     "tests/playback_recovery.rs",
     "tests/playlet_interaction_contract.rs",
+    "tests/router_contract.rs",
     "tests/upstream_retry.rs",
     "tests/video_codec_gate.rs"
   ],
