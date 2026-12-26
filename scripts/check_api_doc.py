@@ -100,6 +100,23 @@ ROUTE_REQUIRED = {
     ("POST", "/api/v1/account/fanqie/recommend"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/channels"): {"cookie"},
     ("POST", "/api/v1/account/fanqie/recommend/series-feed"): {"cookie", "cell_id"},
+    ("GET", "/api/v1/reader/dictionary"): {"word"},
+    ("GET", "/api/v1/reader/bookcard"): {"book_id"},
+    ("GET", "/api/v1/reader/highlight"): {"book_id"},
+    ("POST", "/api/v1/account/fanqie/reader/correction"): {
+        "cookie",
+        "book_id",
+        "item_id",
+        "text",
+    },
+    ("POST", "/api/v1/account/fanqie/reader/typo"): {
+        "cookie",
+        "book_id",
+        "item_id",
+        "text",
+    },
+    ("POST", "/api/v1/account/fanqie/reader/unlock"): {"cookie", "book_id", "item_id"},
+    ("POST", "/api/v1/account/fanqie/reader/read-end"): {"cookie", "book_id", "item_id"},
     ("POST", "/api/v1/account/fanqie/history"): {
         "cookie",
         "offset",
@@ -136,6 +153,7 @@ SECTION_MODULES = {
     "听书": ["audio.rs", "wkcontent.rs"],
     "作者与榜单": ["author.rs"],
     "其它": ["book.rs", "toutiao.rs"],
+    "阅读器工具": ["reader_tools.rs"],
     "书旗": [
         "shuqi/common.rs", "shuqi/search.rs", "shuqi/book.rs",
         "shuqi/toc.rs", "shuqi/content.rs",

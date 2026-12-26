@@ -48,6 +48,7 @@ pub fn match_rest_path(path: &str, query: &Params) -> Option<RouteMatch> {
         "articles" => match_articles(tail, query),
         "items" => match_items(tail, query),
         "comments" => match_comments(tail, query),
+        "reader" => match_reader(tail, query),
         "forum-id" => Some(RouteMatch {
             api: "forum_id",
             params: query.clone(),
@@ -613,6 +614,25 @@ fn match_comments(parts: &[&str], q: &Params) -> Option<RouteMatch> {
         }),
         _ => None,
     }
+}
+
+/// 阅读器工具只读面（独立维护新增，P2 #18）：词典/书卡/高亮。
+/// 写面（correction/typo/unlock/read-end）走账号域
+/// `/api/v1/account/fanqie/reader/*`，不在公开路由表里。
+fn match_reader(parts: &[&str], q: &Params) -> Option<RouteMatch> {
+    if parts.len() != 1 {
+        return None;
+    }
+    let api = match parts[0] {
+        "dictionary" => "reader_dictionary",
+        "bookcard" => "reader_bookcard",
+        "highlight" => "reader_highlight",
+        _ => return None,
+    };
+    Some(RouteMatch {
+        api,
+        params: q.clone(),
+    })
 }
 
 /// Router-level device pinning helper (see `device_session.go`).

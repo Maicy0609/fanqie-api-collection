@@ -1,8 +1,9 @@
 # 网站侧账号接口族（已实现，默认关闭）
 
 > **状态：已实现、默认关闭（会改账号状态，须显式开启）。**
-> 书架增删/分组、进度同步、评论发表/段评回复与 Cookie 个性化推荐
-> （首页/channels/series-feed）共 9 条路由，须 `--account=write` /
+> 书架增删/分组、进度同步、评论发表/段评回复、Cookie 个性化推荐
+> （首页/channels/series-feed）与阅读器工具写四面
+> （correction/typo/unlock/read-end，未真实验证、mock only）共 13 条路由，须 `--account=write` /
 > `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 显式开启；`--account=off`
 > 一并关闭，`--anonymous-read` 绝不放行。书架 add/delete/update 与
 > 进度同步已于 2026-12-19 经 Maicy 批准真实账号验证并恢复原样，
@@ -88,11 +89,15 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 | `POST /api/v1/account/fanqie/recommend` | App 侧 bookmall/tab/v（只读） | 参数与现有 homepage handler 完全一致（reading724 参数袋 + 首页字段），仅多 Cookie 头这一个变量；放账号域而非给公开 homepage 加可选 cookie，保持「带 cookie 的路由都在 /account/*、永远要 token、可整族关闭」的隔离原则 |
 | `POST /api/v1/account/fanqie/recommend/channels` | App 侧 bookmall/tab/v（只读） | 参数与 channel_tabs handler 一致，仅多 Cookie 头；2026-12-19 实测跨条件 Jaccard 0.026 |
 | `POST /api/v1/account/fanqie/recommend/series-feed` | App 侧 bookmall/cell/change/v（只读） | 参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 必填；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
+| `POST /api/v1/account/fanqie/reader/correction` | App 侧 reader/book/chapter/correction/v:version/ | 阅读器纠错（P2 #18）；`book_id`/`item_id`/`text` 必填、`para_index` 可选 ≤100000、text ≤500 字。路径/方法引 fanqie.apk 7.4.7.32 静态字符串，**未真实验证**（mock only） |
+| `POST /api/v1/account/fanqie/reader/typo` | App 侧 reader/feedback/typo/ | 错别字反馈，校验同 correction。未真实验证（mock only） |
+| `POST /api/v1/account/fanqie/reader/unlock` | App 侧 bookapi/item/content/unlock/v:version/ | 内容解锁，**可能消耗账号权益**；只接受 `book_id`/`item_id`。未真实验证（mock only） |
+| `POST /api/v1/account/fanqie/reader/read-end` | App 侧 bookapi/permission/read_end/v:version/ | 读完权限上报；只接受 `book_id`/`item_id`。未真实验证（mock only） |
 
 **合规要求（硬约束）**：发送任何与真实 Cookie 账号关联的数据包前必须
 合规校验——参数与官方客户端正常请求一致、数值有界，绝不为了测试发
 离谱数值。实现层从严：id 纯数字 ≤19 位且为正、`index` ≤10000、评论
-文本 ≤500 字、分组名 ≤32 字、推荐 `tab_type` 只接受官方值
+文本 ≤500 字、阅读器反馈 text ≤500 字且 para_index ≤100000、分组名 ≤32 字、推荐 `tab_type` 只接受官方值
 {2,5,8,9,11,16,24}、`offset` ≤1000，超界本地 400 绝不透传；时间戳
 服务端生成当前时间；账号操作本地真串行（互斥锁覆盖上游调用，
 带 Cookie 的 recommend 只读同等对待）且两次开始至少间隔 1 秒，

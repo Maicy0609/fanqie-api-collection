@@ -19,6 +19,7 @@ pub mod dhcontent;
 pub mod full;
 pub mod home;
 pub mod manga;
+pub mod reader_tools;
 pub mod reader_video;
 pub mod router;
 pub mod search;
@@ -203,6 +204,7 @@ pub mod server {
         audio::register(s);
         video::register(s);
         reader_video::register(s);
+        reader_tools::register(s);
         manga::register(s);
     }
 }

@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 57 个 API，本文列出 80 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 60 个 API，本文列出 87 条路径，其中 1 条只有路由、没有 handler，1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -222,6 +222,18 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 | GET | `/api/v1/articles/{item_ids}` | — | — | **未实现**：路由存在但没有注册 handler，返回 `404 unsupported api type` |
 | GET | `/api/v1/forum-id` | `author_user_id` `book_id` `item_id` | — | 圈子 id |
 
+## 阅读器工具
+
+只读三面走设备签名、不带账号 Cookie；上游路径/方法来自 fanqie.apk 7.4.7.32
+静态字符串，参数名为本地有界契约映射，**未真实探测验证**（mock 契约测试钉住
+形状）。写四面（correction/typo/unlock/read-end）在账号节，默认关闭。
+
+| 方法 | 路径 | 必填 | 常用可选 | 说明 |
+|---|---|---|---|---|
+| GET | `/api/v1/reader/dictionary` | `word` | `book_id` `item_id` | 词典查询，转发官方 `GET /reading/reader/annotation/query_dictionary/v:version/`。`word` 去空白后 1–64 字、无控制字符；可选 id 须纯数字正数，超界本地 400 不打上游 |
+| GET | `/api/v1/reader/bookcard` | `book_id` | `item_id` `word` | 书卡，转发官方 `POST /reading/reader/annotation/get_bookcard/v:version/`（JSON body 只带给了的字段）。id/word 校验同上 |
+| GET | `/api/v1/reader/highlight` | `book_id` | `item_id` | 章节高亮，转发官方 `GET /reading/reader/book/highlight/v:version/`。id 校验同上 |
+
 ## 书旗
 
 书旗是独立于番茄的数据源，走自己的加密网关（keystream + MD5 签名 + `x-sq-public`），
@@ -256,6 +268,10 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 | POST | `/api/v1/account/fanqie/recommend/channels` | `cookie` | **默认关闭、只读**：Cookie 个性化频道表（参数与 channel_tabs handler 一致，仅多 Cookie 头）；可选 `tab_type`；2026-12-19 实测跨条件 Jaccard 0.026 |
 | POST | `/api/v1/account/fanqie/recommend/series-feed` | `cookie` `cell_id` | **默认关闭、只读**：Cookie 个性化短剧 feed（参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 取首页/channels 的 cell）；可选 `tab_type`/`offset`；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
 | POST | `/api/v1/account/fanqie/recommend` | `cookie` | **默认关闭、只读**：Cookie 个性化首页推荐（参数与 homepage handler 一致，仅多 Cookie 头）；可选 `tab_type`/`tab_index`/`offset`（offset 仅 0 有效，session 分页未打通），超界本地拒绝；2026-12-19 多轮对照实测个性化成立（跨条件 id Jaccard 0.00–0.02） |
+| POST | `/api/v1/account/fanqie/reader/correction` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：章节纠错，转发官方 `POST /reading/reader/book/chapter/correction/v:version/`（设备签名 + Cookie）；可选 `para_index`（≤100000），`text` ≤500 字。路径/方法引 APK 静态字符串，字段名未真实验证（mock only） |
+| POST | `/api/v1/account/fanqie/reader/typo` | `cookie` `book_id` `item_id` `text` | **默认关闭、会改账号状态**：错别字反馈，转发官方 `POST /reading/reader/feedback/typo/`；可选 `para_index`，校验同 correction。未真实验证（mock only） |
+| POST | `/api/v1/account/fanqie/reader/unlock` | `cookie` `book_id` `item_id` | **默认关闭、可能消耗账号权益**：内容解锁，转发官方 `POST /reading/bookapi/item/content/unlock/v:version/`；不接受 `text`/`para_index`（带了本地 400）。未真实验证（mock only），开启前请确认愿意消耗权益 |
+| POST | `/api/v1/account/fanqie/reader/read-end` | `cookie` `book_id` `item_id` | **默认关闭、会改账号状态**：读完权限上报，转发官方 `POST /reading/bookapi/permission/read_end/v:version/`；不接受 `text`/`para_index`。未真实验证（mock only） |
 
 `resource` 只能是 `history`、`shelf_list`、`shelf_info`、`progress_list`、
 `progress_batch`、`folder_list`、`folder_detail`、`topping`、`tabs`。library 还接受
@@ -273,13 +289,13 @@ history 仍是实验性适配：`last_min_read_timestamp_ms` 虽为必填字段�
 这两个端点默认开启并转发用户自己的账号 Cookie；不需要时用
 `--account=off` 或 `FQ_ACCOUNT_ROUTES=0`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 关闭，关闭后返回 `403`。
 
-账号写九条（书架增删/分组、进度、评论/段评回复、个性化推荐三面）**默认关闭**，须显式
+账号写十三条（书架增删/分组、进度、评论/段评回复、个性化推荐三面、阅读器工具写四面）**默认关闭**，须显式
 `--account=write` 或 `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效）；关时返回 `403`，
 `--account=off` 一并关闭，`--anonymous-read` 绝不放行。网站侧写要求 Cookie 含
 `passport_csrf_token`（提取进 `x-tt-passport-csrf-token` 头，2026-12-19 实测
 书架 add/delete 成功；`x-secsdk-csrf-token` 单独或双头均 403），缺失本地 `400` 不照发。
 **合规要求**：所有参数本地严格校验（id 纯数字且有界、`index` ≤10000、评论文本
-≤500 字、推荐 `tab_type` 只接受官方值、时间戳服务端生成当前时间），超界本地 `400`
+≤500 字、阅读器反馈 `text` ≤500 字且 `para_index` ≤100000、推荐 `tab_type` 只接受官方值、时间戳服务端生成当前时间），超界本地 `400`
 绝不透传上游；账号操作本地真串行（互斥覆盖上游调用，带 Cookie 的推荐只读
 同等）且两次至少间隔 1 秒，超限 `429`，禁止批量/高频，调用方还应串行并留足
 间隔。书架 add/delete/update 与进度同步已真实验证并恢复原样（2026-12-19），段评发表四元组已真实验证（2026-12-19，group_type=15/data_type=1/comment_type=0/commit_source=2）；配方证据与风险见
