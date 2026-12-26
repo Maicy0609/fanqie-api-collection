@@ -1,13 +1,16 @@
-# 网站侧账号接口族（已实现，默认关闭）
+# 账号接口族（网站侧 + App 侧书签/划线）
 
-> **状态：已实现、默认关闭（会改账号状态，须显式开启）。**
-> 书架增删/分组、进度同步、评论发表/段评回复与 Cookie 个性化推荐
-> （首页/channels/series-feed）共 9 条路由，须 `--account=write` /
-> `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效） 显式开启；`--account=off`
-> 一并关闭，`--anonymous-read` 绝不放行。书架 add/delete/update 与
-> 进度同步已于 2026-12-19 经 Maicy 批准真实账号验证并恢复原样，
-> 不再称实验性；段评发表四元组已于 2026-12-19 真实验证成功。下表其余只读/登录
-> 接口（multidetail、划线、用户信息、扫码登录）仍未实现。
+> **状态：已实现。** 书架增删/分组、进度同步、评论发表/段评回复与
+> Cookie 个性化推荐（首页/channels/series-feed）共 9 条路由默认关闭
+> （会改账号状态或带 Cookie 推荐），须 `--account=write` /
+> `FQ_ACCOUNT_WRITE=1`（旧名，未设 `--account`/`FQ_ACCOUNT` 时生效）显式开启；
+> 书签/划线只读三面（`bookmarks/list|personal-list`、`excerpts/history`）
+> 默认开启，写四面（`bookmarks/add|delete|delete-book|sync`）随
+> `--account=write`；`--account=off` 整族关闭，`--anonymous-read` 绝不放行。
+> 书架 add/delete/update 与进度同步已于 2026-12-19 经 Maicy 批准真实账号
+> 验证并恢复原样，不再称实验性；段评发表四元组已于 2026-12-19 真实验证
+> 成功。书签/划线七面为 2026-12-26 官方 APK 静态配方、**未真实账号验证**。
+> 下表其余只读/登录接口（multidetail、用户信息、扫码登录）仍未实现。
 
 ## 来源与证据等级
 
@@ -88,6 +91,13 @@ mcp-server-fanqie 用 `x-tt-passport-csrf-token`，值都取 Cookie 里的
 | `POST /api/v1/account/fanqie/recommend` | App 侧 bookmall/tab/v（只读） | 参数与现有 homepage handler 完全一致（reading724 参数袋 + 首页字段），仅多 Cookie 头这一个变量；放账号域而非给公开 homepage 加可选 cookie，保持「带 cookie 的路由都在 /account/*、永远要 token、可整族关闭」的隔离原则 |
 | `POST /api/v1/account/fanqie/recommend/channels` | App 侧 bookmall/tab/v（只读） | 参数与 channel_tabs handler 一致，仅多 Cookie 头；2026-12-19 实测跨条件 Jaccard 0.026 |
 | `POST /api/v1/account/fanqie/recommend/series-feed` | App 侧 bookmall/cell/change/v（只读） | 参数与 series_feed handler 一致，仅多 Cookie 头，`cell_id` 必填；2026-12-19 实测同 cell 跨条件 Jaccard 0.067 |
+| `POST /api/v1/account/fanqie/bookmarks/list` | App 侧 reader/bookmark/list/（只读，默认开启） | `book_id` 必填，`limit` 默认 20（1..100）/`offset`/`next_id` 有界；APK 静态配方，未真实账号验证 |
+| `POST /api/v1/account/fanqie/bookmarks/personal-list` | App 侧 reader/bookmark/personal_list/（只读，默认开启） | `limit` 默认 20（官方调用方取值）/`offset` 有界；未真实账号验证 |
+| `POST /api/v1/account/fanqie/excerpts/history` | App 侧 bookapi/excerpt/history/v:version/（只读，默认开启） | 官方请求模型零字段，不接受分页参数；未真实账号验证 |
+| `POST /api/v1/account/fanqie/bookmarks/add` | App 侧 reader/bookmark/add/（写） | `bookmark_data` 1..20 条，枚举只接受官方值，不接受 `item_info`/`position_info_v2`；未真实账号验证 |
+| `POST /api/v1/account/fanqie/bookmarks/delete` | App 侧 reader/bookmark/del/（写） | `bookmark_ids` 数字 id 数组 1..100；未真实账号验证 |
+| `POST /api/v1/account/fanqie/bookmarks/delete-book` | App 侧 reader/bookmark/del_book/（写） | `book_ids` 数字 id 数组 1..100，删整本书全部书签；未真实账号验证 |
+| `POST /api/v1/account/fanqie/bookmarks/sync` | App 侧 reader/bookmark/sync/（写） | `add_bookmark_data`/`del_bookmark_ids` 至少一侧非空；未真实账号验证 |
 
 **合规要求（硬约束）**：发送任何与真实 Cookie 账号关联的数据包前必须
 合规校验——参数与官方客户端正常请求一致、数值有界，绝不为了测试发
@@ -140,7 +150,22 @@ session 分页未打通：next_offset=12 作 offset 回空响应，session+offse
 
 - 已做（默认关闭）：书架增删/分组、进度同步、评论
   发表（段评默认四元组已验证）、Cookie 个性化推荐三面。
-- 未做只读：划线/书签列表、用户信息、书架批量详情、网站侧
+- 已做（2026-12-26，APK 静态配方、未真实账号验证）：书签/划线/笔记
+  只读三面（`bookmarks/list`、`bookmarks/personal-list`、
+  `excerpts/history`，默认开启）与写四面（`bookmarks/add|delete|
+  delete-book|sync`，默认关闭随 `--account=write`，与既有账号写
+  共用串行+pacing 门）。证据：官方 7.4.7.32 APK dex 中 KMP RPC
+  路径字符串 + 请求模型字段/@SerializedName/枚举值
+  （bookmark_type 1..3、bookmark_form_type 1 书签/2 划线/3 笔记、
+  line_type 0..2；`GetExcerptHistoryRequest` 零字段故 history
+  不接受分页参数；personal-list 官方调用方 limit=20）。
+  传输形状沿用已验证账号路由（reading724 query 袋 + 设备签名 +
+  Cookie，GET 字段进 query、POST JSON body）；枚举 JSON 编码
+  （数字）、条目内 `book_id`/`item_id` 字符串编码与字段可选性
+  未经实机确认，首次真实测试须单独批准、写面测完恢复原样。
+  每条路由只接受自身字段（异面字段本地 400），参数校验在取
+  设备之前完成，拒绝的输入不占设备身份。
+- 未做只读：用户信息、书架批量详情、网站侧
   书架/进度列表——与现有域同为只读白名单模型，风险最低。
 - 未做登录：扫码登录涉及凭据保管模型，先定保管还是交回
   调用方再议。

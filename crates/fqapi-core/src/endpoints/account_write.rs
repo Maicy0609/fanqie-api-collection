@@ -16,6 +16,11 @@ use crate::upstream::http::account_transport;
 const WEB_ORIGIN: &str = "https://fanqienovel.com";
 const APP_ORIGIN: &str = "https://api5-normal-sinfonlineb.fqnovel.com";
 const RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
+/// Serialization + pacing gate shared by every account action
+/// (account_write and account_bookmark writes alike): one runs at a
+/// time and consecutive starts respect the pacing gap.
+pub(crate) static ACCOUNT_GATE: tokio::sync::Mutex<Option<std::time::Instant>> =
+    tokio::sync::Mutex::const_new(None);
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
@@ -106,7 +111,7 @@ fn failure(status: u16, message: &str) -> Response {
     response(status, json!({"success": false, "error": message}))
 }
 
-fn numeric(value: Option<&str>) -> Option<i64> {
+pub(crate) fn numeric(value: Option<&str>) -> Option<i64> {
     let v = value?;
     if v.is_empty() || v.len() > 19 || !v.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -121,7 +126,7 @@ fn cookie_field<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-fn valid_cookie(cookie: &str) -> bool {
+pub(crate) fn valid_cookie(cookie: &str) -> bool {
     !cookie.is_empty()
         && cookie.len() <= 12 * 1024
         && cookie.bytes().all(|b| (0x20..=0x7e).contains(&b))
@@ -763,8 +768,6 @@ pub async fn handle(ctx: &Ctx, req: &Request, action: Action) -> Response {
     // cookie-bearing recommend alike) runs at a time, the guard covering
     // the upstream call below, and consecutive starts must respect the
     // pacing gap so a buggy caller cannot burst against the account.
-    static ACCOUNT_GATE: tokio::sync::Mutex<Option<std::time::Instant>> =
-        tokio::sync::Mutex::const_new(None);
     let mut gate = ACCOUNT_GATE.lock().await;
     if ctx.account_write_pacing_ms > 0
         && gate.is_some_and(|t| {

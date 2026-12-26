@@ -9,6 +9,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- **账号书签/划线/笔记 + 划线历史**：新增 7 条 account 路由——只读
+  `bookmarks/list`（单书）、`bookmarks/personal-list`（按书聚合计数）、
+  `excerpts/history`（跨书划线历史，官方请求模型零字段、不接受分页参数）
+  默认开启；写面 `bookmarks/add|delete|delete-book|sync` 须
+  `--account=write`，与既有账号写共用串行+pacing 门。配方来自官方
+  com.dragon.read 7.4.7.32 APK 静态分析（dex 路径字符串 + 请求模型
+  字段/@SerializedName/枚举值，2026-12-26），参数本地有界校验
+  （limit 1..100、条目 ≤20、id 列表 ≤100、枚举只接受官方值），
+  mock 契约测试钉住 method/path/query/body；每条路由只接受自身
+  字段，校验在取设备前完成。**未真实账号验证**，枚举 JSON 编码、
+  条目 id 字符串编码与字段可选性待实机验收。文档路径 80→87，
+  已登记 UPSTREAM §3.3。
+
 ### Changed
 
 - **启动参数清理（破坏兼容）**：`--no-account-routes` 与 `--account-write` 合并为

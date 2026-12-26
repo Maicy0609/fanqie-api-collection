@@ -162,6 +162,7 @@ pub fn request_body_limit(path: &str) -> Option<usize> {
     if path == ACCOUNT_HISTORY_PATH
         || path == ACCOUNT_LIBRARY_PATH
         || crate::endpoints::account_write::Action::from_path(path).is_some()
+        || crate::endpoints::account_bookmark::Action::from_path(path).is_some()
     {
         Some(ACCOUNT_REQUEST_BODY_LIMIT)
     } else {
@@ -214,7 +215,9 @@ pub fn accepts_stored_cookie(path: &str) -> bool {
 pub fn requires_capability(path: &str) -> bool {
     // Experimental account writes post under the user's account; the
     // loopback adapter must never answer them without the capability.
-    if crate::endpoints::account_write::Action::from_path(path).is_some() {
+    if crate::endpoints::account_write::Action::from_path(path).is_some()
+        || crate::endpoints::account_bookmark::Action::is_write_path(path)
+    {
         return true;
     }
     let params = Params::parse("");
@@ -238,6 +241,9 @@ pub async fn dispatch(server: &Server, req: &Request) -> Response {
     }
     if let Some(action) = crate::endpoints::account_write::Action::from_path(path) {
         return crate::endpoints::account_write::handle(ctx, req, action).await;
+    }
+    if let Some(action) = crate::endpoints::account_bookmark::Action::from_path(path) {
+        return crate::endpoints::account_bookmark::handle(ctx, req, action).await;
     }
 
     if path == "/health" {
