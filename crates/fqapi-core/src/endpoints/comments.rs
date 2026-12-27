@@ -243,6 +243,24 @@ fn reading724_large_screen_params() -> Vec<(String, String)> {
     params
 }
 
+/// 回复列表 query 袋：段评回复（`comment_source=503`）降 Android 画像，
+/// 书评回复（501）保持原画像。
+///
+/// 上游按画像里的 Android 版本决定头像图片格式：画像报得越新越可能
+/// 下发 HEIC，不少客户端解不了、头像裂图。503 时把 `os_api` 36→28、
+/// `os_version` 16→9（Android 9 画像）让上游下发 JPEG/PNG。
+/// 行为规格参考 ui70/novel-core `ed9fc40`（GPL-3.0，
+/// fix(comments): request compatible avatars for paragraph replies），
+/// 独立实现未抄代码。段评列表面未动：上游未改、无实测证据前不扩大范围。
+fn comment_replies_params(source: i64) -> Vec<(String, String)> {
+    let mut params = reading724_large_screen_params();
+    if source == 503 {
+        set_param(&mut params, "os_api", "28");
+        set_param(&mut params, "os_version", "9");
+    }
+    params
+}
+
 /// Go's url.Values.Set: replace every existing value for the key.
 fn set_param(params: &mut Vec<(String, String)>, key: &str, value: &str) {
     params.retain(|(k, _)| k != key);
@@ -1219,7 +1237,7 @@ fn handle_comment_replies<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a,
                 mode: UpstreamMode::DeviceSigned,
                 host: HOST_FQNOVEL.to_string(),
                 path: format!("{COMMENT_REPLIES_PATH}{}/v1/", go_path_escape(&comment_id)),
-                params: reading724_large_screen_params(),
+                params: comment_replies_params(source),
                 body: Some(body),
                 headers: dragon_read_json_headers(),
                 ..Default::default()
@@ -1379,4 +1397,36 @@ pub fn register(s: &mut Server) {
     s.add_route("book_comments_legacy", handle_book_comments_legacy);
     s.add_route("comment_replies", handle_comment_replies);
     s.add_route("chapter_summary", handle_chapter_summary);
+}
+
+#[cfg(test)]
+mod comment_replies_params_tests {
+    use super::*;
+
+    fn bag_value<'a>(bag: &'a [(String, String)], key: &str) -> Option<&'a str> {
+        bag.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn paragraph_replies_downgrade_android_profile_for_compatible_avatars() {
+        // 503 段评回复：降到 Android 9 画像，避免上游下发 HEIC 头像。
+        let bag = comment_replies_params(503);
+        assert_eq!(bag_value(&bag, "os_api"), Some("28"));
+        assert_eq!(bag_value(&bag, "os_version"), Some("9"));
+        // 其余画像不变（大屏分辨率仍在）。
+        assert_eq!(bag_value(&bag, "resolution"), Some("1280*2772"));
+        assert_eq!(
+            bag.iter().filter(|(k, _)| k == "os_api").count(),
+            1,
+            "os_api 不得重复"
+        );
+    }
+
+    #[test]
+    fn book_replies_keep_original_android_profile() {
+        // 501 书评回复保持原画像，老调用方行为不变。
+        let bag = comment_replies_params(501);
+        assert_eq!(bag_value(&bag, "os_api"), Some("36"));
+        assert_eq!(bag_value(&bag, "os_version"), Some("16"));
+    }
 }
