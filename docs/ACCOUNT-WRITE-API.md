@@ -33,8 +33,9 @@
   reply_add 配方已于 2026-12-20 真实验证 code=0；其余未实现条目仍未实测。另：剧评/
   弹幕/剧评回复/digg 四面 2026-12-20 实测上游要求登录态，现统一随
   `--account=write` 门控并注入已保存 Cookie（弹幕、剧评 score=5 均已
-  真实验证 code=0；digg 只读核对 user_digg=false/digg_count=0，
-  先前无 code 响应未生效、无需恢复，digg 本身仍未验证成功）。互动剧集
+  真实验证 code=0；digg 已于 2026-12-27 真实账号闭环验证生效，
+  段评 target_type=1 点赞 digg_count 2→3、取消 3→2 恢复原样，
+  短剧 target_type=5 未取证）。互动剧集
   action/进度重置（P2 #19，2026-12-26 新增）同随 `--account=write` 门控并
   注入已保存 Cookie，上游路径与请求模型引 APK 静态审计，未真实验证
   （无合法互动剧集 id），首次真实测试须单独批准。
