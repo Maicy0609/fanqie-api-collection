@@ -11,6 +11,13 @@
 
 ### Fixed
 
+- **digg 点赞文档口径更新为已验证**：2026-12-27 真实账号闭环实测
+  生效（段评 `target_type=1`：点赞 `digg_count` 2→3、取消点赞
+  3→2，恢复原样），master 现行配方（b 机 + reading724 袋 +
+  五字段 body）本来就能用，无需换 host/参数袋；先前两次空 body
+  未生效是直发脚本形状问题。短剧 `target_type=5` 仍未取证。
+  仅文档更新，代码未改。
+
 - **段评回复头像 HEIC 裂图**：`comment_replies` 在 `comment_source=503`
   时把请求画像降为 `os_api=28`/`os_version=9`（Android 9），让上游
   下发 JPEG/PNG 头像而非不少客户端解不了的 HEIC；书评回复（501）
