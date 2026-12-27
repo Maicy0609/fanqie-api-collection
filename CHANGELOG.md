@@ -9,6 +9,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **段评回复头像 HEIC 裂图**：`comment_replies` 在 `comment_source=503`
+  时把请求画像降为 `os_api=28`/`os_version=9`（Android 9），让上游
+  下发 JPEG/PNG 头像而非不少客户端解不了的 HEIC；书评回复（501）
+  保持原画像。行为规格参考 ui70/novel-core `ed9fc40`（GPL-3.0），
+  独立实现；契约测试钉住 503→28/9、501→36/16。comments.rs 原已是
+  deviates，基线计数不变。
+
 ### Removed
 
 - **删除死路由 `/api/v1/articles/{item_id}`**（内部名 `toutiao_article`）：上游 fqapp 遗留、从未注册 handler、恒返回 `404 unsupported api type`，2026-12-26 维护者决定删除。router 分支、API.md/README 标注与检查器 `KNOWN_UNIMPLEMENTED` 清单（现为空集）一并清理；文档路径 164→163，注册 API 仍 123，基线 identical 68→67 / deviates 39→40。
