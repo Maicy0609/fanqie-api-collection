@@ -9,6 +9,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **阅读器策略 `books/{book_id}/strategy`**：新增只读路由，转发官方
+  `GET /reading/reader/strategy/v`（c 机、DeviceSigned + reading724
+  参数袋 + Cronet 列表头 + cdid，完结页推荐开关读
+  `data.book_end_strategy.enable_recommend`，响应原样透传）。配方事实
+  引 ui70/novel-core 静态审计（GPL-3.0），独立实现；不发送
+  `klink_egdi`（chapters/infos 已实机证明可省）；book_id 非数字本地
+  400 不打上游。mock 契约测试钉住 method/path/query/头，未真实验证。
+  文档路径 163→164，注册 API 123→124，基线计数不变，已登记
+  UPSTREAM §3.3。
+
 ### Fixed
 
 - **V5 gorgon 风险标志清零**：`generate_v5_gorgon` 输出前缀的 legacy

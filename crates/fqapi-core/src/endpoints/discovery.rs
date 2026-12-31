@@ -21,8 +21,9 @@ use serde_json::{json, Value};
 
 use crate::endpoints::base::{
     dragon_read_headers, dragon_read_json_headers, reading724_params, Upstream, UpstreamMode,
-    UpstreamRequestSpec, HOST_FQNOVEL,
+    UpstreamRequestSpec, HOST_FQNOVEL, HOST_FQNOVELC,
 };
+use crate::endpoints::book::novel_detail_headers;
 use crate::endpoints::{Ctx, Params, Server};
 use crate::error::{ApiError, ApiResult};
 
@@ -397,6 +398,39 @@ handler!(
         ..BOOK
     }
 );
+/// Reader strategy (end-of-book recommendation switch,
+/// `data.book_end_strategy.enable_recommend`). Recipe facts from a
+/// static audit of ui70/novel-core `reader_strategy`
+/// (rust/src/endpoints/book.rs, GPL-3.0); implementation rewritten
+/// here. Unlike the generic BOOK spec above it follows that recipe:
+/// c host, the Cronet list headers shared with novel_detail, and a
+/// `cdid` placeholder the device substitution fills in. The
+/// upstream recipe also sends `klink_egdi`; it is deliberately
+/// omitted because chapters/infos proved live (2026-12-24, code=0)
+/// that the list surfaces answer without it, and this project
+/// removed the constant rather than keep a grey-release identifier
+/// it does not need. Not yet live-verified.
+fn reader_strategy<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let book_id = params.get_str("book_id");
+        if !valid_id(&book_id) {
+            return Err(bad("缺少参数 book_id 或不是数字 id"));
+        }
+        let mut query = reading724_params();
+        set_param(&mut query, "book_id", &book_id);
+        set_param(&mut query, "cdid", "{cdid}");
+        Upstream::new(ctx.up.clone())
+            .json(&UpstreamRequestSpec {
+                mode: UpstreamMode::DeviceSigned,
+                host: HOST_FQNOVELC.to_string(),
+                path: "/reading/reader/strategy/v".to_string(),
+                params: query,
+                headers: novel_detail_headers(),
+                ..Default::default()
+            })
+            .await
+    })
+}
 handler!(
     book_last_page,
     Spec {
@@ -490,6 +524,7 @@ pub fn register(s: &mut Server) {
     s.add_route("booklist_get", booklist_get);
     s.add_route("book_update_query", book_update_query);
     s.add_route("book_extra", book_extra);
+    s.add_route("reader_strategy", reader_strategy);
     s.add_route("book_last_page", book_last_page);
     s.add_route("book_good_comments", book_good_comments);
     s.add_route("book_widget", book_widget);

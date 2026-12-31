@@ -267,6 +267,10 @@ fn match_books(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             api: "book_extra",
             params: p,
         }),
+        "strategy" => Some(RouteMatch {
+            api: "reader_strategy",
+            params: p,
+        }),
         "last-page" => Some(RouteMatch {
             api: "book_last_page",
             params: p,

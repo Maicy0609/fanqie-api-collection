@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 123 个 API，本文列出 163 条路径，其中 1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 124 个 API，本文列出 164 条路径，其中 1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -177,6 +177,7 @@ delete-message-range、update-feedback、answer-card、content-feedback）
 | GET | `/api/v1/books/{book_id}/rank` | — | — | P2 详情榜单（`detail/rank/v`） |
 | GET | `/api/v1/books/{book_id}/update-info` | — | — | P2 书籍更新查询（`book_update/query/v`） |
 | GET | `/api/v1/books/{book_id}/extra` | — | — | P2 书籍附加信息（`book_extra/v`） |
+| GET | `/api/v1/books/{book_id}/strategy` | — | — | 阅读器策略（官方 `reader/strategy/v`，c 机 + Cronet 列表头；完结页推荐开关读 `data.book_end_strategy.enable_recommend`，响应原样透传）。配方事实引 ui70/novel-core 静态审计（GPL-3.0），独立实现，不发送 `klink_egdi`；book_id 非数字本地 400。未真实验证 |
 | GET | `/api/v1/books/{book_id}/last-page` | — | — | P2 末页详情（`last_page/detail/`） |
 | GET | `/api/v1/books/{book_id}/good-comments` | — | `offset`(0) `count`(20) `session_id` | P2 好评（`good_comment/book/`，官方模型仅 offset/limit/session_id、不带 book_id）。2026-12-26 实测 `101116 SERVICE_ERROR`（含首页 session）；补试 Cookie/完整 Cronet UA 仍 101116、POST 与 `/v/`、`/v:version/` 段上游 404（此前 74732 袋/host-c 亦然），判定上游坏/已下线，保留官方路径 |
 | GET | `/api/v1/books/{book_id}/widget` | — | — | P2 书籍小部件（`widgets/book/`） |

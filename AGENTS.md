@@ -4,7 +4,7 @@
 
 ## 项目是什么
 
-fanqie-api-collection（原 fanqie-lite-api）：番茄小说/短剧/漫画/听书的独立 HTTP 后端，Rust workspace，GPL-3.0。独立维护，不跟随 Novel Sound 研发进度。当前 163 条文档路径 / 123 个注册 API。功能总览见 `README.md`「现在支持什么功能」（随版本及时更新），接口明细见 `docs/API.md`。
+fanqie-api-collection（原 fanqie-lite-api）：番茄小说/短剧/漫画/听书的独立 HTTP 后端，Rust workspace，GPL-3.0。独立维护，不跟随 Novel Sound 研发进度。当前 164 条文档路径 / 124 个注册 API。功能总览见 `README.md`「现在支持什么功能」（随版本及时更新），接口明细见 `docs/API.md`。
 
 ## 结构
 
