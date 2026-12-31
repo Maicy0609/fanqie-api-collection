@@ -9,6 +9,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
 ### Added
 
 - **阅读器策略 `books/{book_id}/strategy`**：新增只读路由，转发官方
