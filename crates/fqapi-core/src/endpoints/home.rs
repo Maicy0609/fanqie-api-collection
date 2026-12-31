@@ -384,7 +384,7 @@ fn series_related<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResu
 /// `progress_recommend` 静态审计，实现独立重写：c 域、DeviceSigned、
 /// reading724 参数袋，匿名可拉、响应原样透传。与上游有意不同：不发送
 /// `klink_egdi`（chapters/infos 已实机证明可省，该常量已移除，不重新
-/// 引入）；参数本地有界校验，超界 400 不打上游。未真实验证。
+/// 引入）；参数本地有界校验，超界 400 不打上游。2026-12-31 实机 code=0。
 fn progress_recommend<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         // landing_tab_type 是 tab 枚举而非任意整数：官方取值都在两位数内，

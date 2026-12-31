@@ -409,7 +409,7 @@ handler!(
 /// omitted because chapters/infos proved live (2026-12-24, code=0)
 /// that the list surfaces answer without it, and this project
 /// removed the constant rather than keep a grey-release identifier
-/// it does not need. Not yet live-verified.
+/// it does not need. Live-verified 2026-12-31 (code=0).
 fn reader_strategy<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
     Box::pin(async move {
         let book_id = params.get_str("book_id");
