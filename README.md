@@ -143,7 +143,7 @@ data/
 | `--gzip-json` | 关 | 按 `Accept-Encoding` gzip（>256 字节） |
 | `--account` | `read` | 三档：`off` 关闭全部账号路由与登录绑定写（403）；`read`（默认）只开只读采集（library/history/书签只读三面）；`write` 另开启 24 条默认关闭路由（21 条账号写 + Cookie 个性化推荐三面）与登录绑定写（会改账号状态）。旧开关 `--no-account-routes`/`--account-write` 已删除、传了报错 |
 
-对应环境变量 `FQ_DATA_DIR`、`FQ_LISTEN`、`FQ_API_TOKENS`、`FQ_ANONYMOUS_READ`、`FQ_CORS_ORIGINS`、`FQ_GZIP_JSON`、`FQ_ACCOUNT`；仅环境变量：`FQ_MAX_CONCURRENCY`（默认 60，dispatch 并发上限）、`FQ_TIMEOUT_SECS`（默认 60）、`FQ_UPSTREAM_ORIGIN`（离线测试/mock 改写上游，account 路由不改写）；`FQ_POOL_KEY` 单独注入池密钥。token/CORS 环境变量与命令行合并。旧环境变量 `FQ_ACCOUNT_ROUTES=0` / `FQ_ACCOUNT_WRITE=1` 在未设 `--account`/`FQ_ACCOUNT` 时仍生效。
+对应环境变量 `FQ_DATA_DIR`、`FQ_LISTEN`、`FQ_API_TOKENS`、`FQ_ANONYMOUS_READ`、`FQ_CORS_ORIGINS`、`FQ_GZIP_JSON`、`FQ_ACCOUNT`；仅环境变量：`FQ_MAX_CONCURRENCY`（默认 60，dispatch 并发上限）、`FQ_TIMEOUT_SECS`（默认 60）、`FQ_UPSTREAM_ORIGIN`（离线测试/mock 改写上游，account 路由不改写）；`FQ_BROWSER` 网页登录指定 Chrome/Edge/Chromium 可执行文件路径，覆盖自动发现且路径无效直接报错不回退，管理页与 `login` 子命令共用（子命令另有 `--browser` 且优先）；`FQ_POOL_KEY` 单独注入池密钥。token/CORS 环境变量与命令行合并。旧环境变量 `FQ_ACCOUNT_ROUTES=0` / `FQ_ACCOUNT_WRITE=1` 在未设 `--account`/`FQ_ACCOUNT` 时仍生效。
 
 ### 鉴权
 
