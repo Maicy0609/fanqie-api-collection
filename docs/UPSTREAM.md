@@ -404,6 +404,8 @@ observer 的 outcome 分类（按服务 × outcome、熔断拒绝不计入传输
 
 | 独立维护 | `src/endpoints/comments.rs` | 段评回复头像兼容（2026-12-27）：`comment_replies` 在 `comment_source=503` 时 query 画像降 `os_api` 36→28、`os_version` 16→9，避免上游按新 Android 画像下发 HEIC 头像导致客户端裂图；501 书评回复不变。行为规格参考 ui70/novel-core `ed9fc40`（GPL-3.0），独立实现未抄代码；段评列表面未动（上游未改、无实测证据）。comments.rs 原已是 deviates，计数不变 | **有**：段评回复头像 URL 格式改 JPEG/PNG，响应形状不变 |
 
+| 独立维护 | `src/endpoints/comments.rs`、`tests/book_series_comments_fallback.rs`（local_only） | 书评/段评回复 cursor 分页（2026-12-31）：`comment_replies` 透传上游不透明 `cursor`（本地有界校验 ≤512、无空白/控制字符，超限 400 不打上游），非空时写入 body 且 `business_param.need_count=false`，首页面不带 cursor 字段、need_count=true，与旧请求形状一致。行为规格参考 ui70/novel-core `16f1e47`（GPL-3.0），独立实现未抄代码；mock 契约钉住首页面/翻页/超限三态，未真实上游探测。comments.rs 原已是 deviates，测试文件原已是 local_only，计数不变 | **有**：回复列表可翻页，响应形状不变 |
+
 | 独立维护 | `src/endpoints/router.rs` | 删除上游遗留死路由 `articles/{item_id}` → `toutiao_article`（2026-12-26）：从未注册 handler、恒 `404 unsupported api type`，维护者决定删除而非实现；router 分支与契约测试用例移除，`scripts/check_api_doc.py` 的 `KNOWN_UNIMPLEMENTED` 清空。router 原已是 deviates；契约测试删死路由用例后由 identical 转 deviates（identical 68→67、deviates 39→40） | **有**：`GET /api/v1/articles/{item_id}` 不再存在（未知路径 404）；文档路径 164→163 |
 
 | 独立维护 | `src/sign/gorgon.rs`、`src/sign/v5.rs` | V5 gorgon 风险标志清零（2026-12-31）：`generate_v5_gorgon` 前缀的 legacy risk flags `0x40,0x01` 改 `0,0`，与已清零的 medusa FLAGS 对齐；番茄上游 2026-12-02 收紧后拒绝这两个标志、播放门回 HTTP 200 空 body，行为规格参考 ui70/novel-core `bc7b9ed`（GPL-3.0），独立实现未抄代码。legacy `generate_x_gorgon` 未动（仅设备注册用，上游亦未改）。v5.rs 测试向量同步（`840434124001…` → `840434120000…`）。两文件原已是 deviates，基线计数不变。未做真实上游探测，待实机验证 | **有**：播放/章节信封的 x-gorgon 前缀标志字节清零，响应形状不变 |

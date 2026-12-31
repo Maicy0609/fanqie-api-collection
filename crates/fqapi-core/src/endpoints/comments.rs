@@ -1200,10 +1200,23 @@ fn handle_comment_replies<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a,
         let source = int_default(&params.get_str("comment_source"), 501);
         let comment_type = int_default(&params.get_str("comment_type"), 2);
         let group_type = int_default(&params.get_str("group_type"), 1);
+        // 回复分页靠上游下发的不透明 cursor：不透传就永远只能拿到第一页
+        // （count 上限 50）。行为规格参考 ui70/novel-core `16f1e47`
+        // （GPL-3.0，fix(comments): forward reply pagination cursor），
+        // 独立实现未抄代码。cursor 只做与 search.rs 分页游标相同的本地
+        // 有界校验（≤512、无空白/控制字符），超限 400、不打上游，
+        // 避免把任意长字符串塞进签名请求。
+        let cursor = params.get_str("cursor");
+        if cursor.len() > 512 || cursor.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(ApiError::BadRequest(
+                "cursor 不合法或超出允许范围".to_string(),
+            ));
+        }
         let mut body = json!({
             "business_param": {
                 "book_id": book_id,
-                "need_count": true,
+                // 首页面需要 total，后续页官方由 cursor 非空推导不再计数。
+                "need_count": cursor.is_empty(),
             },
             "comment_id": comment_id,
             "comment_source": source,
@@ -1229,6 +1242,10 @@ fn handle_comment_replies<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a,
         }
         if let Ok(para_index) = params.get_str("para_index").trim().parse::<i64>() {
             body["business_param"]["para_index"] = json!(para_index);
+        }
+        // 首页面不带 cursor 字段，与旧请求形状逐字一致；翻页才透传。
+        if !cursor.is_empty() {
+            body["cursor"] = json!(cursor);
         }
         let body = serde_json::to_vec(&body).map_err(|e| ApiError::Internal(e.to_string()))?;
 

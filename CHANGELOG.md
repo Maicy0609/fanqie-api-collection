@@ -26,6 +26,14 @@
   ui70/novel-core `bc7b9ed`（GPL-3.0），独立实现；单测钉住
   真值/回退。argus.rs 由 identical 转 deviates（identical 67→66、
   deviates 40→41）。未真实上游探测，待实机验证。
+- **书评/段评回复 cursor 分页**：`comment_replies` 此前不透传
+  `cursor`、`need_count` 写死 true，回复超过一页（count 上限 50）
+  无法翻页。现读取 `cursor` 参数（本地有界校验 ≤512、无空白/
+  控制字符，超限 400 不打上游），非空时写入上游 body 并令
+  `need_count=false`；首页面请求形状不变。行为规格参考
+  ui70/novel-core `16f1e47`（GPL-3.0），独立实现；mock 契约
+  测试钉住首页面/翻页/超限三态。comments.rs 原已是 deviates，
+  基线计数不变。未真实上游探测。
 
 - **digg 点赞文档口径更新为已验证**：2026-12-27 真实账号闭环实测
   生效（段评 `target_type=1`：点赞 `digg_count` 2→3、取消点赞
