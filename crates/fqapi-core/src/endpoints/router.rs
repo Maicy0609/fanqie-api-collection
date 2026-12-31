@@ -790,6 +790,13 @@ fn match_recommend(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             params: q.clone(),
         });
     }
+    // 开屏/首页「继续阅读」推荐（官方 `read_progress/recommend`）。
+    if parts[0] == "read-progress" {
+        return Some(RouteMatch {
+            api: "progress_recommend",
+            params: q.clone(),
+        });
+    }
     if parts[0] == "ugc-stories" {
         return Some(RouteMatch {
             api: "ugc_stories",

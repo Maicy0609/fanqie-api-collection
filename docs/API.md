@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 124 个 API，本文列出 164 条路径，其中 1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 125 个 API，本文列出 165 条路径，其中 1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -76,6 +76,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/recommend/channels` | — | `tab_type`(16) `last_tab_type`(-1) | 频道表，`data.tab_item[]` 逐条下发 |
 | GET | `/api/v1/recommend/series-feed` | `cell_id` | `tab_type`(16) `offset` `session_id` `client_req_type`(2) `client_template`(2) `unlimited_selector_change_type`(2) `screen_width_px`(1281) `cell_name` `cell_sub_id` `selected_items` `sub_selected_items` `filter_ids` | 短剧 feed。`cell_id` 来自首页响应。分页靠 `offset` + 首页响应下发的 `session_id` 一起传（只加 offset 不带 session 会拿到新一轮推荐而非下一页）；首屏 `unlimited_selector_change_type=2`，翻页官方传 `1` |
 | GET | `/api/v1/recommend/ugc-stories` | — | `offset` `session_id` | 官方短篇故事 feed（`tab_type_new=8`）。`offset` 必须是非负整数，写错直接 400 |
+| GET | `/api/v1/recommend/read-progress` | — | `landing_tab_type`(16) `latest_launch_time` | 开屏/首页「继续阅读」推荐，转发官方 `read_progress/recommend/`（c 域、设备签名、匿名可拉，响应原样透传）。`landing_tab_type` 须为 0–100 整数；`latest_launch_time` 为秒级时间戳，缺省用当前时间，提供了须在 2000–2100 年间，超界直接 400 不打上游。配方引 ui70/novel-core（GPL-3.0）静态审计，独立实现，不发送 `klink_egdi`；未真实验证 |
 | GET | `/api/v1/series/{series_id}/related` | `series_id` | — | 相关短剧 |
 
 榜单目录链：先打 `recommend/homepage`，在响应 cell 中找榜单卡片，取其 `cell_id_str` 作 `/rank/{rank_id}` 的 `rank_id`，分类目录在卡片 `rank_with_category_data.rank_algo_list[]` / `sub_info_list[]`；没有独立榜单目录接口，跳过首页直接猜 rank_id 只会拿到零条目。

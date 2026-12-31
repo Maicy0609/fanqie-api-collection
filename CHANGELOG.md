@@ -20,6 +20,17 @@
   400 不打上游。mock 契约测试钉住 method/path/query/头，未真实验证。
   文档路径 163→164，注册 API 123→124，基线计数不变，已登记
   UPSTREAM §3.3。
+- **继续阅读推荐 `recommend/read-progress`**：新增
+  `GET /api/v1/recommend/read-progress`，转发官方
+  `read_progress/recommend/`（c 域、DeviceSigned、reading724 参数袋、
+  cdid），开屏/首页「继续阅读」推荐，匿名可拉、响应原样透传。
+  配方事实引 ui70/novel-core（GPL-3.0）静态审计，独立实现；
+  与上游有意不同：不发送 `klink_egdi`（已实机证明可省），
+  `landing_tab_type` 限 0–100、`latest_launch_time` 限
+  2000–2100 年间秒级时间戳（缺省当前时间），超界 400 不打上游。
+  mock 契约测试钉住 method/path/query；未真实验证。
+  文档路径 164→165、注册 API 124→125，基线 identical 66→65 /
+  deviates 40→41 / local_only 31→32，已登记 UPSTREAM §3.3。
 
 ### Fixed
 
