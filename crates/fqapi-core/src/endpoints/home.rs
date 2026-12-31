@@ -6,7 +6,8 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 
 use crate::endpoints::base::{dragon_read_headers, Upstream, UpstreamMode, UpstreamRequestSpec};
-use crate::endpoints::base::{HOST_FQNOVEL, HOST_FQNOVELA};
+use crate::endpoints::base::{HOST_FQNOVEL, HOST_FQNOVELA, HOST_FQNOVELC};
+use crate::endpoints::comments::strict_int;
 use crate::endpoints::session::{record_device_session, session_id_from_response};
 use crate::endpoints::util::{default_val, raw_json};
 use crate::endpoints::{Ctx, Params, Server, INTERNAL_DEVICE_PIN_KEY};
@@ -16,6 +17,7 @@ const HOMEPAGE_RECOMMEND_PATH: &str = "/reading/bookapi/bookmall/tab/v";
 const SERIES_FEED_PATH: &str = "/reading/bookapi/bookmall/cell/change/v";
 const SERIES_RELATED_PATH: &str = "/reading/bookapi/plan/v";
 const UGC_STORY_FEED_PATH: &str = "/reading/ugc/feed/cell_data/v";
+const PROGRESS_RECOMMEND_PATH: &str = "/reading/bookapi/read_progress/recommend/";
 
 /// Go's `reading724Params` (content_util.go), in `Params` form.
 pub(crate) fn reading724_params() -> Params {
@@ -376,12 +378,69 @@ fn series_related<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResu
     })
 }
 
+/// 开屏/首页「继续阅读」推荐（官方 `read_progress/recommend`）。
+///
+/// 配方事实引 ui70/novel-core（GPL-3.0）`rust/src/endpoints/home.rs` 的
+/// `progress_recommend` 静态审计，实现独立重写：c 域、DeviceSigned、
+/// reading724 参数袋，匿名可拉、响应原样透传。与上游有意不同：不发送
+/// `klink_egdi`（chapters/infos 已实机证明可省，该常量已移除，不重新
+/// 引入）；参数本地有界校验，超界 400 不打上游。2026-12-31 实机 code=0。
+fn progress_recommend<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        // landing_tab_type 是 tab 枚举而非任意整数：官方取值都在两位数内，
+        // 给 0..=100 的余量足够，离谱值本地拒绝而不是让上游猜语境。
+        let landing_tab_type = strict_int(
+            "landing_tab_type",
+            params.get_str("landing_tab_type"),
+            16,
+            0..=100,
+        )?;
+        let latest_launch_time = latest_launch_time(&params.get_str("latest_launch_time"))?;
+
+        let mut p = reading724_params();
+        p.set("landing_tab_type", landing_tab_type.to_string());
+        p.set("client_ab_group", "1");
+        p.set("latest_launch_time", latest_launch_time.to_string());
+        p.set("cdid", "{cdid}");
+        Upstream::new(ctx.up.clone())
+            .json(&UpstreamRequestSpec {
+                mode: UpstreamMode::DeviceSigned,
+                host: HOST_FQNOVELC.to_string(),
+                path: PROGRESS_RECOMMEND_PATH.to_string(),
+                params: p.to_pairs(),
+                headers: dragon_read_headers(),
+                ..Default::default()
+            })
+            .await
+    })
+}
+
+/// `latest_launch_time` 是客户端上次启动的秒级时间戳：缺省用当前时间，
+/// 提供了就必须是 2000–2100 年间的纯数字秒级值。毫秒级（13 位）或
+/// 负数/带符号的写法都不是官方形状，本地 400，不把离谱数值发给上游。
+fn latest_launch_time(raw: &str) -> ApiResult<i64> {
+    if raw.is_empty() {
+        return Ok(crate::timeutil::now_secs());
+    }
+    let invalid = || ApiError::BadRequest("latest_launch_time 必须是秒级时间戳".to_string());
+    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let value: i64 = raw.parse().map_err(|_| invalid())?;
+    // 2000-01-01T00:00:00Z ..= 2100-01-01T00:00:00Z
+    if !(946_684_800..=4_102_444_800).contains(&value) {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+
 pub fn register(s: &mut Server) {
     s.add_route("homepage_recommend", homepage_recommend);
     s.add_route("ugc_stories", ugc_stories);
     s.add_route("channel_tabs", channel_tabs);
     s.add_route("series_feed", series_feed);
     s.add_route("series_related", series_related);
+    s.add_route("progress_recommend", progress_recommend);
 }
 
 #[cfg(test)]

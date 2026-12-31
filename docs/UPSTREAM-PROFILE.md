@@ -33,7 +33,7 @@
 | bean `f1` | `1_077_940_818` | `src/sign/argus.rs:191` |
 | bean `f8` | `v04.04.05-ov-android` | `src/sign/argus.rs:203,209` |
 | bean `f9` | `134_744_640` | `src/sign/argus.rs:204,210` |
-| bean `f23` | `{NX551J, 8196, 0x80E0D800}` | `src/sign/argus.rs:237-238` |
+| bean `f23` | `{<query 的 device_type，缺失回退 NX551J>, 8196, 0x80E0D800}` | `src/sign/argus.rs` `bean_device_type` |
 | `aid` | `1967` | `src/sign/mod.rs:43` |
 | `license_id` | `1_611_921_764` | `src/sign/mod.rs:44` |
 

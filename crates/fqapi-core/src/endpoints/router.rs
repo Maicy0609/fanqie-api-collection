@@ -267,6 +267,10 @@ fn match_books(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             api: "book_extra",
             params: p,
         }),
+        "strategy" => Some(RouteMatch {
+            api: "reader_strategy",
+            params: p,
+        }),
         "last-page" => Some(RouteMatch {
             api: "book_last_page",
             params: p,
@@ -783,6 +787,13 @@ fn match_recommend(parts: &[&str], q: &Params) -> Option<RouteMatch> {
     if parts[0] == "series-feed" {
         return Some(RouteMatch {
             api: "series_feed",
+            params: q.clone(),
+        });
+    }
+    // 开屏/首页「继续阅读」推荐（官方 `read_progress/recommend`）。
+    if parts[0] == "read-progress" {
+        return Some(RouteMatch {
+            api: "progress_recommend",
             params: q.clone(),
         });
     }

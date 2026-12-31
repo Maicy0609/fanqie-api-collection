@@ -154,6 +154,12 @@ fn read_cases() -> Vec<(String, String, &'static str, Vec<&'static str>)> {
         vec!["limit=20", "session_id=42"],
     ));
     cases.push((
+        format!("/api/v1/books/{BOOK}/strategy"),
+        "".into(),
+        "/reading/reader/strategy/v",
+        vec!["book_id=7052671314246503454", "cdid="],
+    ));
+    cases.push((
         format!("/api/v1/books/{BOOK}/name"),
         "".into(),
         "/reading/bookapi/bookname/v",
@@ -169,7 +175,7 @@ async fn discovery_reads_forward_to_pinned_upstream_paths() {
     let server = build_server(&dir, Some(upstream.origin.clone()), &[], &[], &pool_json(5)).await;
 
     let cases = read_cases();
-    assert_eq!(cases.len(), 21);
+    assert_eq!(cases.len(), 22);
     for (path, query, _, _) in &cases {
         let resp = dispatch(&server, &get(path, query)).await;
         assert_eq!(resp.status, 200, "{path}");
@@ -206,6 +212,22 @@ async fn discovery_reads_forward_to_pinned_upstream_paths() {
                 call.query
             );
         }
+        if path.ends_with("/strategy") {
+            // Cronet list headers (novel_detail set), and no
+            // klink_egdi: chapters/infos proved it omissible live.
+            assert!(
+                call.header("user-agent")
+                    .is_some_and(|ua| ua.contains("Cronet/TTNetVersion")),
+                "{path} user-agent {:?}",
+                call.header("user-agent")
+            );
+            assert_eq!(call.header("x-ss-dp"), Some("1967"), "{path}");
+            assert!(
+                !call.query.contains("klink_egdi"),
+                "klink_egdi must stay omitted: {}",
+                call.query
+            );
+        }
         if path.contains("/rank/") {
             assert!(
                 !call.query.contains("algo_type="),
@@ -234,6 +256,8 @@ async fn discovery_reads_reject_out_of_bounds_locally() {
         ("/api/v1/booklists/notanid", ""),
         ("/api/v1/books/0/extra", ""),
         ("/api/v1/books/abc/name", ""),
+        ("/api/v1/books/0/strategy", ""),
+        ("/api/v1/books/abc/strategy", ""),
     ] {
         let resp = dispatch(&server, &get(path, query)).await;
         assert_eq!(resp.status, 400, "{path}?{query}");

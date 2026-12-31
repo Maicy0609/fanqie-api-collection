@@ -1,6 +1,6 @@
 # API 参考
 
-服务端登记了 123 个 API，本文列出 163 条路径，其中 1 条服务端契约路径由 HTTP 外壳直接回答。
+服务端登记了 125 个 API，本文列出 165 条路径，其中 1 条服务端契约路径由 HTTP 外壳直接回答。
 多数业务响应保留上游 JSON 形状，但并非全部原样透传：服务端会注入签名、解密正文、
 归一化部分媒体/音频字段、把媒体落盘成 `/src/...`，书旗与 account 路由还会返回本地
 包装结构。客户端应以各节说明为准，不要假设所有字段都与上游逐字节一致。
@@ -76,6 +76,7 @@ sidecar，`/src` 服务时按 `Range` 在内存解密；clear 文件按原字节
 | GET | `/api/v1/recommend/channels` | — | `tab_type`(16) `last_tab_type`(-1) | 频道表，`data.tab_item[]` 逐条下发 |
 | GET | `/api/v1/recommend/series-feed` | `cell_id` | `tab_type`(16) `offset` `session_id` `client_req_type`(2) `client_template`(2) `unlimited_selector_change_type`(2) `screen_width_px`(1281) `cell_name` `cell_sub_id` `selected_items` `sub_selected_items` `filter_ids` | 短剧 feed。`cell_id` 来自首页响应。分页靠 `offset` + 首页响应下发的 `session_id` 一起传（只加 offset 不带 session 会拿到新一轮推荐而非下一页）；首屏 `unlimited_selector_change_type=2`，翻页官方传 `1` |
 | GET | `/api/v1/recommend/ugc-stories` | — | `offset` `session_id` | 官方短篇故事 feed（`tab_type_new=8`）。`offset` 必须是非负整数，写错直接 400 |
+| GET | `/api/v1/recommend/read-progress` | — | `landing_tab_type`(16) `latest_launch_time` | 开屏/首页「继续阅读」推荐，转发官方 `read_progress/recommend/`（c 域、设备签名、匿名可拉，响应原样透传）。`landing_tab_type` 须为 0–100 整数；`latest_launch_time` 为秒级时间戳，缺省用当前时间，提供了须在 2000–2100 年间，超界直接 400 不打上游。配方引 ui70/novel-core（GPL-3.0）静态审计，独立实现，不发送 `klink_egdi`；2026-12-31 实机 code=0 |
 | GET | `/api/v1/series/{series_id}/related` | `series_id` | — | 相关短剧 |
 
 榜单目录链：先打 `recommend/homepage`，在响应 cell 中找榜单卡片，取其 `cell_id_str` 作 `/rank/{rank_id}` 的 `rank_id`，分类目录在卡片 `rank_with_category_data.rank_algo_list[]` / `sub_info_list[]`；没有独立榜单目录接口，跳过首页直接猜 rank_id 只会拿到零条目。
@@ -177,6 +178,7 @@ delete-message-range、update-feedback、answer-card、content-feedback）
 | GET | `/api/v1/books/{book_id}/rank` | — | — | P2 详情榜单（`detail/rank/v`） |
 | GET | `/api/v1/books/{book_id}/update-info` | — | — | P2 书籍更新查询（`book_update/query/v`） |
 | GET | `/api/v1/books/{book_id}/extra` | — | — | P2 书籍附加信息（`book_extra/v`） |
+| GET | `/api/v1/books/{book_id}/strategy` | — | — | 阅读器策略（官方 `reader/strategy/v`，c 机 + Cronet 列表头；完结页推荐开关读 `data.book_end_strategy.enable_recommend`，响应原样透传）。配方事实引 ui70/novel-core 静态审计（GPL-3.0），独立实现，不发送 `klink_egdi`；book_id 非数字本地 400。2026-12-31 实机 code=0 |
 | GET | `/api/v1/books/{book_id}/last-page` | — | — | P2 末页详情（`last_page/detail/`） |
 | GET | `/api/v1/books/{book_id}/good-comments` | — | `offset`(0) `count`(20) `session_id` | P2 好评（`good_comment/book/`，官方模型仅 offset/limit/session_id、不带 book_id）。2026-12-26 实测 `101116 SERVICE_ERROR`（含首页 session）；补试 Cookie/完整 Cronet UA 仍 101116、POST 与 `/v/`、`/v:version/` 段上游 404（此前 74732 袋/host-c 亦然），判定上游坏/已下线，保留官方路径 |
 | GET | `/api/v1/books/{book_id}/widget` | — | — | P2 书籍小部件（`widgets/book/`） |
@@ -279,7 +281,7 @@ GET 回 `405`，参数超界本地 `400` 绝不透传，上游只尝试一次（
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/v1/comments/{comment_id}/replies` | `group_id` `book_id` | `count` `comment_source` `comment_type` `group_type` `server_channel` `item_id` `item_version` `para_index` | 回复列表。`group_id` / `book_id` 用于定位评论容器；上游按 `comment_source` / `comment_type` / `group_type`（可选 `server_channel`）四元组切分评论命名空间，默认 501 / 2 / 1，`server_channel` 未传或不是整数时不发送；四元组错一个不报错但 `reply_list` 为空；`count` 默认 20，范围 1–50；段评回复（`comment_source=503`）请求画像降 `os_api=28`/`os_version=9`，避免上游下发 HEIC 头像导致客户端裂图（规格参考 ui70/novel-core `ed9fc40`，GPL-3.0），书评回复保持原画像 |
+| GET | `/api/v1/comments/{comment_id}/replies` | `group_id` `book_id` | `count` `comment_source` `comment_type` `group_type` `server_channel` `item_id` `item_version` `para_index` `cursor` | 回复列表。`cursor` 为上游下发的不透明分页游标（≤512、无空白/控制字符，超限 400 不打上游）：首页面不传，后续页原样回传上一页响应里的 cursor；带 cursor 时服务端 `need_count=false`，不带时为 true 且请求 body 不含 cursor 字段。`group_id` / `book_id` 用于定位评论容器；上游按 `comment_source` / `comment_type` / `group_type`（可选 `server_channel`）四元组切分评论命名空间，默认 501 / 2 / 1，`server_channel` 未传或不是整数时不发送；四元组错一个不报错但 `reply_list` 为空；`count` 默认 20，范围 1–50；段评回复（`comment_source=503`）请求画像降 `os_api=28`/`os_version=9`，避免上游下发 HEIC 头像导致客户端裂图（规格参考 ui70/novel-core `ed9fc40`，GPL-3.0），书评回复保持原画像 |
 | POST | `/api/v1/comments/{comment_id}/digg` | — | `liked` `target_type`(1) `book_id` `service_id`(1) | 点赞/取消（写，需令牌）。`liked=false` 为取消，`true`/不传为点赞（其余值本地 400）；`target_type` 只允许 1=评论、2=回复、5=短剧评论（短剧 `target_type=5` 未取证）；`book_id` 非空才下发且须数字 id；`service_id` 为评论自带字段、缺省 1。2026-12-27 真实账号闭环验证生效（段评 `target_type=1`：点赞 `digg_count` 2→3、取消 3→2，恢复原样；现行配方无需换 host/参数袋，先前空 body 是直发脚本形状问题）。登录绑定写：须 `--account=write` + 已保存 Cookie。**`series_id` 不生效**（handler 不读，旧文档误记） |
 | POST | `/api/v1/comments/{comment_id}/reply` | `text` `series_id` `reply_to_comment_id` | `reply_to_reply_id` `reply_to_user_id` | 回复剧评（登录绑定写：须 `--account=write` + 已保存 Cookie；id 纯数字、text ≤500 字；未真实验证） |
 | GET | `/api/v1/comments/short-url` | `target` | — | 分享短链解析 |

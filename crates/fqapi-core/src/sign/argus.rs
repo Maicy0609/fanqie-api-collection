@@ -234,7 +234,7 @@ pub fn argus_get_sign(p: &ArgusParams) -> String {
     bean.put_varint(21, 738);
 
     let mut sub23 = ProtoBuf::new();
-    sub23.put_utf8(1, "NX551J");
+    sub23.put_utf8(1, &bean_device_type(&p.query_string));
     sub23.put_varint(2, 8196);
     sub23.put_varint(4, 0x80E0_D800);
     bean.put_protobuf(23, &sub23);
@@ -245,5 +245,53 @@ pub fn argus_get_sign(p: &ArgusParams) -> String {
         argus_encrypt_551(&bean)
     } else {
         argus_encrypt(&bean)
+    }
+}
+
+/// Device model written into bean sub-message 23, field 1.
+///
+/// The bean is part of the same request profile as the query bag, so the
+/// two must name the same device: playback bags carry `PGT-AN10` while this
+/// field used to be pinned to `NX551J`, an envelope that disagreed with
+/// itself. Taking the value from the query keeps every caller consistent
+/// with its own bag; bags without a `device_type` (registerkey) keep the
+/// historical `NX551J`. Behaviour follows ui70/novel-core `bc7b9ed`
+/// (GPL-3.0); implementation written independently.
+fn bean_device_type(query_string: &str) -> String {
+    match crate::sign::query_param(query_string, "device_type") {
+        Some(value) if !value.is_empty() => value,
+        _ => "NX551J".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bean_device_type;
+
+    #[test]
+    fn bean_device_type_follows_the_query_bag() {
+        // Playback bags: the bean must name the same device as the query.
+        assert_eq!(
+            bean_device_type("aid=8662&device_type=PGT-AN10&dragon_device_type=phone"),
+            "PGT-AN10"
+        );
+        // Ordinary reading724 bag.
+        assert_eq!(
+            bean_device_type("device_type=25053RT47C&aid=1967"),
+            "25053RT47C"
+        );
+        // Form encoding is decoded, so a registered model with a space
+        // round-trips instead of landing in the bean percent-encoded.
+        assert_eq!(bean_device_type("device_type=MI+12"), "MI 12");
+    }
+
+    #[test]
+    fn bean_device_type_falls_back_without_a_query_value() {
+        // registerkey's bag has no device_type at all.
+        assert_eq!(bean_device_type("aid=1967&device_id=1&iid=2"), "NX551J");
+        assert_eq!(bean_device_type("device_type=&aid=1967"), "NX551J");
+        assert_eq!(bean_device_type(""), "NX551J");
+        // dragon_device_type is a different field and must not match.
+        assert_eq!(bean_device_type("dragon_device_type=phone"), "NX551J");
     }
 }

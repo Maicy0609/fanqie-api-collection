@@ -190,7 +190,7 @@ fn directory<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Va
 const NOVEL_DETAIL_HOST: &str = "https://api3-normal-sinfonlinea.fqnovel.com";
 const NOVEL_DETAIL_PATH: &str = "/reading/ugc/postdata/detail/v";
 
-fn novel_detail_headers() -> Vec<(String, String)> {
+pub(crate) fn novel_detail_headers() -> Vec<(String, String)> {
     vec![
         ("User-Agent".to_string(), "com.dragon.read/70932 (Linux; U; Android 13; zh_CN; 2112123AC; Build/TKQ1.221114.001; Cronet/TTNetVersion:b9c3e521 2025-09-09 QuicVersion:c67e9834 2025-09-08)".to_string()),
         ("Accept".to_string(), "application/json; charset=utf-8,application/x-protobuf".to_string()),
