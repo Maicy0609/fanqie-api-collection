@@ -19,6 +19,13 @@
   向量同步更新（`840434124001…` → `840434120000…`）。gorgon.rs /
   v5.rs 原已是 deviates，基线计数不变。未做真实上游探测，待实机
   测试确认短剧取流。
+- **x-argus bean 设备型号与 query 袋对齐**：bean 子消息 23 字段 1
+  此前写死 `NX551J`，与播放 query 的 `PGT-AN10`、reading724 袋的
+  `25053RT47C` 等画像不一致；现取 query 的 `device_type` 真值，
+  缺失/为空回退 `NX551J`（registerkey 不变）。行为规格参考
+  ui70/novel-core `bc7b9ed`（GPL-3.0），独立实现；单测钉住
+  真值/回退。argus.rs 由 identical 转 deviates（identical 67→66、
+  deviates 40→41）。未真实上游探测，待实机验证。
 
 - **digg 点赞文档口径更新为已验证**：2026-12-27 真实账号闭环实测
   生效（段评 `target_type=1`：点赞 `digg_count` 2→3、取消点赞
