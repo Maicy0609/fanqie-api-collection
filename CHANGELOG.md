@@ -18,9 +18,13 @@
   marker 0x99），配方来自维护者 fanqie-apk 逆向成果（libmetasec_ml.so
   v04.10.03 Unicorn 仿真 4/4 样本逐字节复现），独立实现；medusa
   设备字段接真实设备 profile。缺省/其他值保持旧签名逐字节不变，
-  设备注册与无 aid 请求保持旧签名。黄金向量钉住 5 头逐字节与
-  medusa 信封层；x-ladon 随机掩码、POST gorgon body 段、medusa
-  f13 非 branch-12 变体待实机验证。基线 identical 65→64 /
+  设备注册与无 aid 请求保持旧签名；新常量是番茄 app（aid=1967）的，
+  其他 aid（如 8662 视频详情袋）用新签上游空回（2026-12-31 实测），
+  故仅 aid=1967 走新 profile。黄金向量钉住 5 头逐字节与
+  medusa 信封层；2026-12-31 沙箱真实请求实测 search/strategy/
+  detail/directory/comments/read-progress/homepage 与 Cookie
+  个性化推荐均 code=0；POST gorgon body 段、medusa
+  f13 非 branch-12 变体仍待更多样本。基线 identical 65→64 /
   deviates 42→43 / local_only 32→33，已登记 UPSTREAM §3.3。
 
 ## [1.1.0] - 2026-12-31

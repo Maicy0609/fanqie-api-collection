@@ -134,8 +134,15 @@ impl Manager {
         // The v04.10.03 native signer only emits its six headers when the
         // query carries aid; without aid it answers X-Neptune only, which
         // we do not reproduce, so those requests (and registration, which
-        // pins Legacy explicitly) keep the legacy envelope.
-        if self.profile == SignProfile::V041003 && query_param(query_string, "aid").is_some() {
+        // pins Legacy explicitly) keep the legacy envelope. The recovered
+        // constants (license, SIGN_KEY) are the fanqie app's (aid=1967);
+        // other apps' bags (e.g. aid=8662 video detail) signed with them
+        // get an empty upstream response (verified 2026-12-31), so they
+        // stay on the legacy envelope too.
+        if self.profile == SignProfile::V041003
+            && aid == 1967
+            && query_param(query_string, "aid").is_some()
+        {
             let mut headers = vec![("x-ss-req-ticket".into(), (ts * 1000).to_string())];
             headers.extend(v041003::generate(
                 query_string,
@@ -208,4 +215,43 @@ pub fn query_param(query_string: &str, name: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header_names(query: &str) -> Vec<String> {
+        let mut manager = Manager::new();
+        manager.profile = SignProfile::V041003;
+        manager
+            .generate_headers_at(
+                query,
+                None,
+                &HeaderOpts::default(),
+                1_700_000_007,
+                [1, 2, 3, 4],
+                Some(7),
+            )
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    #[test]
+    fn v041003_profile_only_signs_the_fanqie_aid() {
+        let fanqie = header_names("aid=1967&device_id=7501234567890");
+        assert!(fanqie.iter().any(|name| name == "x-medusa"));
+        assert!(fanqie.iter().any(|name| name == "x-helios"));
+
+        // aid=8662 bags (video detail) signed with the fanqie constants get
+        // an empty upstream response; they must keep the legacy envelope.
+        let other_app = header_names("aid=8662&device_id=7501234567890");
+        assert!(!other_app.iter().any(|name| name == "x-medusa"));
+        assert!(!other_app.iter().any(|name| name == "x-helios"));
+        assert!(other_app.iter().any(|name| name == "x-argus"));
+
+        let no_aid = header_names("device_id=7501234567890");
+        assert!(!no_aid.iter().any(|name| name == "x-medusa"));
+    }
 }
