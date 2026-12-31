@@ -91,7 +91,7 @@ fn le32(value: u32) -> [u8; 4] {
     value.to_le_bytes()
 }
 
-fn md5_bytes(data: &[u8]) -> [u8; 16] {
+pub(crate) fn md5_bytes(data: &[u8]) -> [u8; 16] {
     let digest = Md5::digest(data);
     let mut output = [0u8; 16];
     output.copy_from_slice(&digest);
@@ -108,6 +108,12 @@ fn process_state(now_ms: i64) -> &'static ProcessState {
             started_ms: now_ms,
         }
     })
+}
+
+/// Process start (ms) recorded by the shared V5 process state; the
+/// v04.10.03 main-chain profile reports it in its device message.
+pub(crate) fn process_started_ms(now_ms: i64) -> i64 {
+    process_state(now_ms).started_ms
 }
 
 fn anonymous_entropy() -> AnonymousEntropy {
@@ -139,13 +145,16 @@ const fn zigzag(value: i64) -> u64 {
     }
 }
 
-enum Field {
+pub(crate) enum Field {
     Sint(i64),
     Bytes(Vec<u8>),
     Float(f32),
+    /// A length-delimited field that must be emitted even when empty
+    /// (the v04.10.03 environment carries an empty field 13).
+    EmptyBytes,
 }
 
-fn proto(fields: &[(u32, Field)]) -> Vec<u8> {
+pub(crate) fn proto(fields: &[(u32, Field)]) -> Vec<u8> {
     let mut output = Vec::new();
     for (tag, field) in fields {
         match field {
@@ -165,16 +174,20 @@ fn proto(fields: &[(u32, Field)]) -> Vec<u8> {
                 varint(((*tag as u64) << 3) | 5, &mut output);
                 output.extend_from_slice(&value.to_le_bytes());
             }
+            Field::EmptyBytes => {
+                varint(((*tag as u64) << 3) | 2, &mut output);
+                varint(0, &mut output);
+            }
         }
     }
     output
 }
 
-fn string_field(tag: u32, value: &str) -> (u32, Field) {
+pub(crate) fn string_field(tag: u32, value: &str) -> (u32, Field) {
     (tag, Field::Bytes(value.as_bytes().to_vec()))
 }
 
-fn bytes_field(tag: u32, value: &[u8]) -> (u32, Field) {
+pub(crate) fn bytes_field(tag: u32, value: &[u8]) -> (u32, Field) {
     (tag, Field::Bytes(value.to_vec()))
 }
 
@@ -211,7 +224,7 @@ fn sum_md5(data: &[u8; 16]) -> u32 {
     (check | 4) ^ 0x0100_0000
 }
 
-fn hash_f13_v5(query_hash: &[u8; 32], body_md5: &[u8; 16], ts: u32) -> [u8; 20] {
+pub(crate) fn hash_f13_v5(query_hash: &[u8; 32], body_md5: &[u8; 16], ts: u32) -> [u8; 20] {
     // The seed, schedule, state layout and tag are V5 wire constants from the
     // public implementations above. They are intentionally transcribed with
     // explicit indices; do not "simplify" them into another hash family.
@@ -684,18 +697,51 @@ fn anonymous_medusa(
         ),
     ]);
 
+    medusa_envelope(
+        &SIGN_KEY,
+        0xca,
+        entropy.medusa_nonce,
+        entropy.packed,
+        query_hash,
+        &f13,
+        ts,
+        &message,
+    )
+}
+
+/// The Medusa wire envelope shared by the playback profile above and the
+/// v04.10.03 main-chain profile (`sign::v041003`): xmxor the message under
+/// `sm3(SIGN_KEY || LE32(nonce) || SIGN_KEY)`, reverse it behind the zeroed
+/// FLAGS, seed-xor, frame it with marker/packed/check, then AesV5-encrypt
+/// under `md5(SIGN_KEY)` halves. The two profiles differ only in SIGN_KEY,
+/// marker and the message itself, so the transform lives here once; the
+/// playback output is byte-identical to before this extraction (pinned by
+/// the lvguo reference-vector test below).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn medusa_envelope(
+    sign_key: &[u8; 32],
+    marker: u8,
+    nonce: u32,
+    packed_word: u32,
+    query_hash: &[u8; 32],
+    f13: &[u8; 20],
+    ts: u32,
+    message: &[u8],
+) -> Result<String, String> {
+    const FLAGS: [u8; 8] = [0; 8];
+
     let mut seed_input = Vec::with_capacity(68);
-    seed_input.extend_from_slice(&SIGN_KEY);
-    seed_input.extend_from_slice(&le32(entropy.medusa_nonce));
-    seed_input.extend_from_slice(&SIGN_KEY);
+    seed_input.extend_from_slice(sign_key);
+    seed_input.extend_from_slice(&le32(nonce));
+    seed_input.extend_from_slice(sign_key);
     let seed_hash = sm3_hash(&seed_input);
 
-    let high = (entropy.medusa_nonce >> 16) & 0xff;
-    let seed_word = (high.wrapping_shl(11) | (entropy.medusa_nonce >> 24)) ^ (high >> 5) ^ high;
+    let high = (nonce >> 16) & 0xff;
+    let seed_word = (high.wrapping_shl(11) | (nonce >> 24)) ^ (high >> 5) ^ high;
     let seed = le32(!seed_word);
 
     let mut transformed = FLAGS.to_vec();
-    transformed.extend_from_slice(&xmxor(&message, &seed_hash));
+    transformed.extend_from_slice(&xmxor(message, &seed_hash));
     transformed.reverse();
     for (index, value) in transformed.iter_mut().enumerate() {
         *value ^= seed[3 - (index & 3)];
@@ -704,15 +750,15 @@ fn anonymous_medusa(
     let check =
         0x1800_0001u32 | (((query_hash[0] as u32) & 63) << 14) | (((f13[0] as u32) & 63) << 8);
     let mut packed = Vec::with_capacity(11 + transformed.len());
-    packed.push(0xca);
-    packed.extend_from_slice(&le32(entropy.packed));
+    packed.push(marker);
+    packed.extend_from_slice(&le32(packed_word));
     packed.extend_from_slice(&le32(check));
     packed.extend_from_slice(&transformed);
-    packed.push((entropy.medusa_nonce >> 16) as u8);
-    packed.push((entropy.medusa_nonce >> 24) as u8);
+    packed.push((nonce >> 16) as u8);
+    packed.push((nonce >> 24) as u8);
 
-    let key = md5_bytes(&SIGN_KEY[..16]);
-    let iv = md5_bytes(&SIGN_KEY[16..]);
+    let key = md5_bytes(&sign_key[..16]);
+    let iv = md5_bytes(&sign_key[16..]);
     let encrypted = AesV5::new(&key, ts).encrypt(&packed, &iv)?;
 
     let mut prefix = le32(5).to_vec();
@@ -723,8 +769,8 @@ fn anonymous_medusa(
     }
 
     let mut output = prefix;
-    output.push(entropy.medusa_nonce as u8);
-    output.push((entropy.medusa_nonce >> 8) as u8);
+    output.push(nonce as u8);
+    output.push((nonce >> 8) as u8);
     output.push(0);
     output.push(1);
     output.extend_from_slice(&encrypted);

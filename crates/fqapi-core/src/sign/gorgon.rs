@@ -11,22 +11,42 @@ use rand::Rng;
 /// the legacy signer below: the KSA assigns `s[i] = s[j]` instead of swapping,
 /// and that quirk is part of the accepted wire output.
 pub(crate) fn generate_v5_gorgon(query: &str, body: &[u8], ts: u32, nonce: u16) -> String {
+    let digest = Md5::digest(body);
+    generate_gorgon_8404(
+        query,
+        [digest[0], digest[1], digest[2], digest[3]],
+        ts,
+        [nonce as u8, (nonce >> 8) as u8],
+        0x40,
+        1,
+        67503104,
+    )
+}
+
+/// The shared 8404 transform. Profiles differ in the plaintext's second
+/// segment and in key bytes 1 and 6: playback uses md5(body)[:4] with
+/// key [74, 0x40, 22, rnd1, 71, 108, 1, rnd0]; the v04.10.03 main chain
+/// uses a zero segment on GET with key [74, 0, 22, rnd1, 71, 108, 0,
+/// rnd0] and version word 0x040A0300 (maintainer's fanqie-apk
+/// findings §3); playback's version word is 67503104 = 0x04060400.
+pub(crate) fn generate_gorgon_8404(
+    query: &str,
+    body_segment: [u8; 4],
+    ts: u32,
+    rnd: [u8; 2],
+    key_byte_1: u8,
+    key_byte_6: u8,
+    version_word: u32,
+) -> String {
     let mut data = Vec::with_capacity(20);
     data.extend_from_slice(&Md5::digest(query.as_bytes())[..4]);
-    data.extend_from_slice(&Md5::digest(body)[..4]);
+    data.extend_from_slice(&body_segment);
     data.extend_from_slice(&[0u8; 4]);
-    data.extend_from_slice(&67503104u32.to_le_bytes());
+    data.extend_from_slice(&version_word.to_le_bytes());
     data.extend_from_slice(&ts.to_be_bytes());
 
     let key = [
-        0x4a,
-        0x40,
-        0x16,
-        (nonce >> 8) as u8,
-        0x47,
-        0x6c,
-        1,
-        nonce as u8,
+        0x4a, key_byte_1, 0x16, rnd[1], 0x47, 0x6c, key_byte_6, rnd[0],
     ];
     let mut table = [0u8; 256];
     for (index, value) in table.iter_mut().enumerate() {
@@ -62,7 +82,7 @@ pub(crate) fn generate_v5_gorgon(query: &str, body: &[u8], ts: u32, nonce: u16) 
     // (ui70/novel-core `bc7b9ed`, GPL-3.0). The medusa FLAGS are zeroed
     // for the same reason; the legacy signer below is untouched because
     // it only runs while a device registers.
-    for byte in [nonce as u8, (nonce >> 8) as u8, 0, 0] {
+    for byte in [rnd[0], rnd[1], 0, 0] {
         out.push_str(&format!("{byte:02x}"));
     }
     for byte in data {

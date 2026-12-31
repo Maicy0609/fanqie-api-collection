@@ -12,6 +12,7 @@ pub mod ladon;
 pub mod protobuf;
 pub mod simon;
 pub mod sm3;
+pub mod v041003;
 pub mod v5;
 mod v5_tables;
 
@@ -19,6 +20,18 @@ use md5::{Digest, Md5};
 use rand::Rng;
 
 pub use argus::{ArgusBeanStyle, ArgusParams};
+
+/// Which main-chain signing generation the Manager emits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SignProfile {
+    /// v04.04.05 generation: long x-argus bean + long x-ladon.
+    #[default]
+    Legacy,
+    /// v04.10.03 generation (APK 7.4.7.32): the six-header envelope in
+    /// `v041003`. Opt-in via `FQ_SIGN_PROFILE=v041003` until it has been
+    /// live-verified; not yet the default.
+    V041003,
+}
 
 /// Effective headers for the novel app (aid=1967): x-ss-req-ticket, x-khronos,
 /// x-argus, x-ladon and (POST only) x-ss-stub. x-gorgon is legacy/dead for the
@@ -29,6 +42,7 @@ pub struct Manager {
     pub license_id: i64,
     pub enable_gorgon: bool,
     pub argus_style: ArgusBeanStyle,
+    pub profile: SignProfile,
 }
 
 impl Default for Manager {
@@ -44,6 +58,13 @@ impl Manager {
             license_id: 1_611_921_764,
             enable_gorgon: false,
             argus_style: ArgusBeanStyle::ArgusBean551,
+            // Read once per Manager construction (account endpoints build
+            // one per request, which is fine: env does not change under a
+            // running process in any supported deployment).
+            profile: match std::env::var("FQ_SIGN_PROFILE").as_deref() {
+                Ok("v041003") => SignProfile::V041003,
+                _ => SignProfile::Legacy,
+            },
         }
     }
 
@@ -108,6 +129,23 @@ impl Manager {
                     stub_hex = hex::encode(hasher.finalize());
                 }
             }
+        }
+
+        // The v04.10.03 native signer only emits its six headers when the
+        // query carries aid; without aid it answers X-Neptune only, which
+        // we do not reproduce, so those requests (and registration, which
+        // pins Legacy explicitly) keep the legacy envelope.
+        if self.profile == SignProfile::V041003 && query_param(query_string, "aid").is_some() {
+            let mut headers = vec![("x-ss-req-ticket".into(), (ts * 1000).to_string())];
+            headers.extend(v041003::generate(
+                query_string,
+                stub_src,
+                &stub_hex,
+                opt,
+                ts,
+                aid,
+            ));
+            return headers;
         }
 
         let mut headers: Vec<(String, String)> = Vec::new();

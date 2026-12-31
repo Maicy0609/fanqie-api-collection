@@ -9,6 +9,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- **主链签名 v04.10.03 profile（可选，未切默认）**：新增
+  `FQ_SIGN_PROFILE=v041003` 开关，启用后含 `aid` 的普通/账号请求改发
+  APK 7.4.7.32 的新 6 头（x-khronos、短 x-argus、x-gorgon、x-helios、
+  短 x-ladon、x-medusa，license 1394812046、fanqie SIGN_KEY、
+  marker 0x99），配方来自维护者 fanqie-apk 逆向成果（libmetasec_ml.so
+  v04.10.03 Unicorn 仿真 4/4 样本逐字节复现），独立实现；medusa
+  设备字段接真实设备 profile。缺省/其他值保持旧签名逐字节不变，
+  设备注册与无 aid 请求保持旧签名。黄金向量钉住 5 头逐字节与
+  medusa 信封层；x-ladon 随机掩码、POST gorgon body 段、medusa
+  f13 非 branch-12 变体待实机验证。基线 identical 65→64 /
+  deviates 42→43 / local_only 32→33，已登记 UPSTREAM §3.3。
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
