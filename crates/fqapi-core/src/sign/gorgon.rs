@@ -56,7 +56,13 @@ pub(crate) fn generate_v5_gorgon(query: &str, body: &[u8], ts: u32, nonce: u16) 
 
     let mut out = String::with_capacity(6 + data.len() * 2);
     out.push_str("8404");
-    for byte in [nonce as u8, (nonce >> 8) as u8, 0x40, 1] {
+    // The legacy risk flags (0x40, 0x01) must stay zeroed: the upstream
+    // tightened its request checks on 2026-12-02 and rejects them, which
+    // surfaced as HTTP 200 with an empty body on the playback doors
+    // (ui70/novel-core `bc7b9ed`, GPL-3.0). The medusa FLAGS are zeroed
+    // for the same reason; the legacy signer below is untouched because
+    // it only runs while a device registers.
+    for byte in [nonce as u8, (nonce >> 8) as u8, 0, 0] {
         out.push_str(&format!("{byte:02x}"));
     }
     for byte in data {

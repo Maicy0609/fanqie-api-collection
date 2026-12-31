@@ -1359,7 +1359,7 @@ mod tests {
     }
 
     #[test]
-    fn the_anonymous_gorgon_matches_the_lvguo_reference_vector() {
+    fn the_anonymous_gorgon_zeroes_the_legacy_risk_flags() {
         let query = anonymous_playback_query(
             &AnonymousV5Identity {
                 device_id: "1234567890",
@@ -1376,7 +1376,10 @@ mod tests {
                 1_700_000_000,
                 0x1234,
             ),
-            "840434124001185d1e30dc93eebe1364e71df6105a46126993f2"
+            // Same lvguo reference vector, except the legacy risk flags
+            // after the nonce are zeroed (`4001` -> `0000`); see
+            // `generate_v5_gorgon`.
+            "840434120000185d1e30dc93eebe1364e71df6105a46126993f2"
         );
     }
 

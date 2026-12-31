@@ -406,6 +406,8 @@ observer 的 outcome 分类（按服务 × outcome、熔断拒绝不计入传输
 
 | 独立维护 | `src/endpoints/router.rs` | 删除上游遗留死路由 `articles/{item_id}` → `toutiao_article`（2026-12-26）：从未注册 handler、恒 `404 unsupported api type`，维护者决定删除而非实现；router 分支与契约测试用例移除，`scripts/check_api_doc.py` 的 `KNOWN_UNIMPLEMENTED` 清空。router 原已是 deviates；契约测试删死路由用例后由 identical 转 deviates（identical 68→67、deviates 39→40） | **有**：`GET /api/v1/articles/{item_id}` 不再存在（未知路径 404）；文档路径 164→163 |
 
+| 独立维护 | `src/sign/gorgon.rs`、`src/sign/v5.rs` | V5 gorgon 风险标志清零（2026-12-31）：`generate_v5_gorgon` 前缀的 legacy risk flags `0x40,0x01` 改 `0,0`，与已清零的 medusa FLAGS 对齐；番茄上游 2026-12-02 收紧后拒绝这两个标志、播放门回 HTTP 200 空 body，行为规格参考 ui70/novel-core `bc7b9ed`（GPL-3.0），独立实现未抄代码。legacy `generate_x_gorgon` 未动（仅设备注册用，上游亦未改）。v5.rs 测试向量同步（`840434124001…` → `840434120000…`）。两文件原已是 deviates，基线计数不变。未做真实上游探测，待实机验证 | **有**：播放/章节信封的 x-gorgon 前缀标志字节清零，响应形状不变 |
+
 ### 3.4 与上游一致的源文件（逐字节一致）
 
 比对基准是**已同步到的上游提交**（当前 `11f463a9`，2026-12-05；这是上游最后一个含

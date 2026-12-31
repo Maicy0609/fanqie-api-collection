@@ -11,6 +11,15 @@
 
 ### Fixed
 
+- **V5 gorgon 风险标志清零**：`generate_v5_gorgon` 输出前缀的 legacy
+  risk flags `0x40,0x01` 改为 `0,0`。番茄上游 2026-12-02 收紧请求
+  校验后拒绝这两个标志，表现为播放门 HTTP 200 空 body（行为规格
+  参考 ui70/novel-core `bc7b9ed`，GPL-3.0）；medusa FLAGS 此前已
+  清零，legacy `generate_x_gorgon`（仅设备注册时用）未动。测试
+  向量同步更新（`840434124001…` → `840434120000…`）。gorgon.rs /
+  v5.rs 原已是 deviates，基线计数不变。未做真实上游探测，待实机
+  测试确认短剧取流。
+
 - **digg 点赞文档口径更新为已验证**：2026-12-27 真实账号闭环实测
   生效（段评 `target_type=1`：点赞 `digg_count` 2→3、取消点赞
   3→2，恢复原样），master 现行配方（b 机 + reading724 袋 +
