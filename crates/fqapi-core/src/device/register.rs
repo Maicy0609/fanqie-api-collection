@@ -247,6 +247,11 @@ impl Registrar {
         let mut sign = Manager::new();
         // registerKey signs with x-gorgon enabled.
         sign.enable_gorgon = true;
+        // Registration stays on the legacy profile even when the main
+        // chain opts into v04.10.03: the native signer's aid branch is
+        // for business requests, and the register flow's acceptance of
+        // the new envelope is unverified.
+        sign.profile = crate::sign::SignProfile::Legacy;
         Ok(Registrar {
             http: HttpTransport::new(30)?,
             sign,

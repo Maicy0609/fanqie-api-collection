@@ -101,6 +101,20 @@ V5 播放签名：
 **签名输入包含 gzip 字节**：`sign/v5.rs` 对"将要发送的 gzip 字节"做哈希，
 所以 `flate2` 的后端（现在是 C zlib）属于签名输入的一部分 —— 见 `docs/UPSTREAM.md` §4.14。
 
+主链签名 v04.10.03 profile（`FQ_SIGN_PROFILE=v041003` 可选启用，未切默认）：
+
+| 候选常量 | 值 | 位置 |
+|---|---|---|
+| `LICENSE_ID` | `1394812046` | `src/sign/v041003.rs` |
+| medusa `SIGN_KEY` / `MARKER` | fanqie 版 32B（`abd3c178…`）/ `0x99` | 同上 |
+| gorgon key / 版本字 | `[74,0,22,rnd1,71,108,0,rnd0]` / `0x040A0300` | 同上 + `src/sign/gorgon.rs` |
+| 开关与 aid 分支 | `SignProfile`，无 aid 与注册保持旧签名 | `src/sign/mod.rs`、`src/device/register.rs` |
+
+配方来源：维护者 fanqie-apk 逆向成果（APK 7.4.7.32
+`libmetasec_ml.so` v04.10.03 Unicorn 仿真逐字节复现）。启用后
+403/空 body 先关开关回旧签名对照；待实机验证项见 CHANGELOG
+Unreleased 与 UPSTREAM §3.3 对应行。
+
 ## 5. 某个端点 HTTP 200 但列表为空
 
 上游大量端点对参数错误**不报错**：照样 `200` + `code=0`，只是列表为空。

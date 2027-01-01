@@ -9,6 +9,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- **主链签名 v04.10.03 profile（可选，未切默认）**：新增
+  `FQ_SIGN_PROFILE=v041003` 开关，启用后含 `aid` 的普通/账号请求改发
+  APK 7.4.7.32 的新 6 头（x-khronos、短 x-argus、x-gorgon、x-helios、
+  短 x-ladon、x-medusa，license 1394812046、fanqie SIGN_KEY、
+  marker 0x99），配方来自维护者 fanqie-apk 逆向成果（libmetasec_ml.so
+  v04.10.03 Unicorn 仿真 4/4 样本逐字节复现），独立实现；medusa
+  设备字段接真实设备 profile。缺省/其他值保持旧签名逐字节不变，
+  设备注册与无 aid 请求保持旧签名；新常量是番茄 app（aid=1967）的，
+  其他 aid（如 8662 视频详情袋）用新签上游空回（2026-12-31 实测），
+  故仅 aid=1967 走新 profile。黄金向量钉住 5 头逐字节与
+  medusa 信封层；2026-12-31 沙箱真实请求实测 search/strategy/
+  detail/directory/comments/read-progress/homepage 与 Cookie
+  个性化推荐均 code=0；POST gorgon body 段仍待更多样本。
+  medusa f13 第二轮成果已同步（fanqie-apk §8）：公共尾字已解
+  （16/16 分支样本命中）、branch 5（MD5 骨架）与 branch 12
+  （SHA 骨架）全 20 字节复现，生产路径把签名 ts 在 ±16 秒内
+  轮询到 branch∈{5,12} 使每请求 f13 全对；剩余 14 分支参数
+  嵌在混淆 VM 字节码中未逆出，被轮询绕过。基线 identical 65→64 /
+  deviates 42→43 / local_only 32→33，已登记 UPSTREAM §3.3。
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
