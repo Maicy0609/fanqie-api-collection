@@ -38,3 +38,5 @@ desktop.ini
 /build/
 /tmp/
 *.tmp
+
+__pycache__/
