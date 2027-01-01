@@ -9,15 +9,18 @@
 //! (AesV5/xmxor/hash_f13_v5/proto) are shared with the playback profile
 //! in `v5.rs` through `medusa_envelope`.
 //!
-//! The profile is opt-in (`FQ_SIGN_PROFILE=v041003`) and not yet the
-//! default: the legacy signer stays byte-identical, device registration
-//! stays legacy, and requests whose query carries no `aid` stay legacy
-//! too (the native signer answers those with only `X-Neptune`, which we
-//! deliberately do not emit). Live-verified 2026-12-31/2027-01-01
-//! against the real upstream (anonymous and account surfaces, all
-//! code=0). The x-ladon mask M is settled: it is client-local entropy
-//! with no unique correct value, generated to the recovered bit
-//! structure (random 19-bit V, alternating parity bit).
+//! The profile is the default since 2027-01-01; the legacy signer
+//! stays byte-identical as the fallback (`FQ_SIGN_PROFILE=legacy`).
+//! Coverage follows findings §9: registration URLs carrying `aid`
+//! get the same six headers (the native signer has no separate
+//! registration chain), aid=8662 bags switch to the 8662 app profile
+//! (the constants the playback signer already carries), and queries
+//! without `aid` get only the per-app `X-Neptune` constant.
+//! Live-verified 2026-12-31/2027-01-01 against the real upstream
+//! (anonymous and account surfaces, all code=0). The x-ladon mask M
+//! is settled: it is client-local entropy with no unique correct
+//! value, generated to the recovered bit structure (random 19-bit
+//! V, alternating parity bit).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,7 +30,7 @@ use rand::Rng;
 
 use super::v5::{
     branch_iv, bytes_field, hash_f13_v5, md5_bytes, medusa_envelope, process_started_ms, proto,
-    string_field, Field,
+    string_field, Field, LICENSE as LICENSE_8662, SIGN_KEY as SIGN_KEY_8662,
 };
 use super::{query_param, HeaderOpts};
 
@@ -44,6 +47,66 @@ const SIGN_KEY: [u8; 32] = [
 const MAGIC: [u8; 16] = [
     0x2d, 0x4b, 0x4f, 0xca, 0x49, 0x75, 0x0d, 0x43, 0x3f, 0xb5, 0xae, 0x2c, 0x22, 0x6d, 0xcc, 0x56,
 ];
+
+/// Per-app constants of the v04.10.03 envelope (findings §9.2): the
+/// two apps share the wire format and differ only in these values.
+/// The 8662 row reuses the playback signer's constants, which are
+/// the 8662 app's own v04.10.03 constants, not a playback-only set.
+struct AppProfile {
+    /// Helios/medusa license (medusa field 6).
+    license: i64,
+    sign_key: [u8; 32],
+    marker: u8,
+    /// Gorgon key bytes 1 and 6 and the plaintext version word.
+    gorgon_key: (u8, u8),
+    gorgon_version: u32,
+    /// Gorgon second plaintext segment when there is no body:
+    /// fanqie samples carry zeros, the 8662 playback signer hashes
+    /// the empty body.
+    empty_body_segment_zero: bool,
+    /// Short argus/ladon (fanqie) vs the full argus bean + long
+    /// ladon under ARGUS_LICENSE (8662, findings §9.2).
+    short_argus_ladon: bool,
+}
+
+const FANQIE: AppProfile = AppProfile {
+    license: LICENSE_ID,
+    sign_key: SIGN_KEY,
+    marker: MARKER,
+    gorgon_key: (0, 0),
+    gorgon_version: 0x040a_0300,
+    empty_body_segment_zero: true,
+    short_argus_ladon: true,
+};
+
+const HONGGUO: AppProfile = AppProfile {
+    license: LICENSE_8662,
+    sign_key: SIGN_KEY_8662,
+    marker: 0xca,
+    gorgon_key: (0x40, 1),
+    gorgon_version: 67503104, // 0x04060400
+    empty_body_segment_zero: false,
+    short_argus_ladon: false,
+};
+
+fn app_profile(aid: i64) -> &'static AppProfile {
+    if aid == 8662 {
+        &HONGGUO
+    } else {
+        &FANQIE
+    }
+}
+
+/// X-Neptune constant for queries without `aid` (findings §9.3):
+/// generated at native config time, per app profile, independent
+/// of URL/ts/call count.
+pub(crate) fn neptune(aid: i64) -> &'static str {
+    if aid == 8662 {
+        "-8|50:51:59:30:40:47:49:39"
+    } else {
+        "-8|30:40:47:50:51:59:49:39"
+    }
+}
 
 /// Per-call entropy, injectable so the golden samples can be replayed
 /// deterministically in tests.
@@ -63,6 +126,10 @@ pub(crate) struct Entropy {
     pub ladon_mask: u32,
     /// 1-based call counter; medusa nested field 15.1 carries it.
     pub call: u64,
+    /// Argus bean field 3 nonce (8662 full-bean argus only).
+    pub argus_rand: i32,
+    /// Long-ladon key bytes (8662 only).
+    pub ladon_random: [u8; 4],
 }
 
 fn random_entropy() -> Entropy {
@@ -84,6 +151,8 @@ fn random_entropy() -> Entropy {
         gorgon_rnd: rng.gen(),
         ladon_mask,
         call,
+        argus_rand: rng.gen(),
+        ladon_random: rng.gen(),
     }
 }
 
@@ -368,6 +437,7 @@ fn medusa_message(
     entropy: &Entropy,
     now_ms: i64,
 ) -> (Vec<u8>, [u8; 32], [u8; 20]) {
+    let profile = app_profile(aid);
     let query_hash = super::sm3::sm3_hash(query.as_bytes());
     let f13 = f13(&query_hash, body_md5, ts);
     let dev = DeviceProfile::from_query(query);
@@ -440,7 +510,7 @@ fn medusa_message(
         (3, Field::Sint(entropy.message as i64)),
         string_field(4, &app_id),
         string_field(5, &dev.device_id),
-        string_field(6, &LICENSE_ID.to_string()),
+        string_field(6, &profile.license.to_string()),
         string_field(7, &dev.version_name),
         string_field(8, "v04.10.03-ml-android"),
         (9, Field::Sint(0x040a_0300)),
@@ -451,7 +521,14 @@ fn medusa_message(
         bytes_field(15, &nested),
         (17, Field::Sint(ts as i64)),
         string_field(20, "none"),
-        (21, Field::Sint(312)),
+        (
+            21,
+            Field::Sint(if aid == 8662 && dev.version_name.starts_with("7.4.7") {
+                369
+            } else {
+                312
+            }),
+        ),
         bytes_field(23, &environment),
         // Same key set as the samples' field 24, with the playback
         // profile's plausible values where the emulation left blanks.
@@ -465,7 +542,13 @@ fn medusa_message(
 
 /// x-gorgon for this profile: the 8404 transform with key bytes
 /// [74, 0, 22, rnd1, 71, 108, 0, rnd0] (findings §3).
-fn x_gorgon(query: &str, body: Option<&[u8]>, ts: u32, rnd: [u8; 2]) -> String {
+fn x_gorgon(
+    query: &str,
+    body: Option<&[u8]>,
+    ts: u32,
+    rnd: [u8; 2],
+    profile: &AppProfile,
+) -> String {
     // GET samples carry eight zero bytes after the query digest. For
     // POST the second segment is inferred to be md5(body)[:4], matching
     // the playback gorgon's plaintext layout; this is unverified until
@@ -476,9 +559,21 @@ fn x_gorgon(query: &str, body: Option<&[u8]>, ts: u32, rnd: [u8; 2]) -> String {
             let digest = Md5::digest(bytes);
             [digest[0], digest[1], digest[2], digest[3]]
         }
-        _ => [0; 4],
+        _ if profile.empty_body_segment_zero => [0; 4],
+        _ => {
+            let digest = Md5::digest([]);
+            [digest[0], digest[1], digest[2], digest[3]]
+        }
     };
-    super::gorgon::generate_gorgon_8404(query, body_segment, ts, rnd, 0, 0, 0x040a_0300)
+    super::gorgon::generate_gorgon_8404(
+        query,
+        body_segment,
+        ts,
+        rnd,
+        profile.gorgon_key.0,
+        profile.gorgon_key.1,
+        profile.gorgon_version,
+    )
 }
 
 fn x_argus(ts: u32) -> String {
@@ -516,9 +611,10 @@ pub(crate) fn generate_at(
     // The envelope only fails on a too-short message, which our fixed
     // layout never produces; fall back to an empty header rather than
     // panicking a request path if that invariant ever breaks.
+    let profile = app_profile(aid);
     let medusa = medusa_envelope(
-        &SIGN_KEY,
-        MARKER,
+        &profile.sign_key,
+        profile.marker,
         entropy.nonce,
         entropy.packed,
         &query_hash,
@@ -530,18 +626,41 @@ pub(crate) fn generate_at(
 
     let mut headers = vec![("x-khronos".to_string(), ts.to_string())];
     if !opt.skip_argus {
-        headers.push(("x-argus".to_string(), x_argus(ts_u32)));
+        // 8662 keeps the full argus bean under ARGUS_LICENSE (the
+        // pair the playback doors already verified); only fanqie
+        // collapsed argus to the 4-byte timestamp form.
+        let argus = if profile.short_argus_ladon {
+            x_argus(ts_u32)
+        } else {
+            super::argus::argus_get_sign(&super::argus::ArgusParams {
+                query_string: query.to_string(),
+                stub_hex: stub_hex.to_string(),
+                timestamp: ts,
+                aid,
+                license_id: 1_611_921_764,
+                device_id: query_param(query, "device_id").unwrap_or_default(),
+                install_id: opt.install_id_field16.clone(),
+                style: super::argus::ArgusBeanStyle::ArgusBean551,
+                rand_field: entropy.argus_rand,
+            })
+        };
+        headers.push(("x-argus".to_string(), argus));
     }
     headers.push((
         "x-gorgon".to_string(),
-        x_gorgon(query, body, ts_u32, entropy.gorgon_rnd),
+        x_gorgon(query, body, ts_u32, entropy.gorgon_rnd, profile),
     ));
     headers.push((
         "x-helios".to_string(),
-        super::ladon::ladon_encrypt(ts, LICENSE_ID, aid, &entropy.helios_rand.to_le_bytes()),
+        super::ladon::ladon_encrypt(ts, profile.license, aid, &entropy.helios_rand.to_le_bytes()),
     ));
     if !opt.skip_ladon {
-        headers.push(("x-ladon".to_string(), x_ladon(ts_u32, entropy.ladon_mask)));
+        let ladon = if profile.short_argus_ladon {
+            x_ladon(ts_u32, entropy.ladon_mask)
+        } else {
+            super::ladon::ladon_encrypt(ts, 1_611_921_764, aid, &entropy.ladon_random)
+        };
+        headers.push(("x-ladon".to_string(), ladon));
     }
     headers.push(("x-medusa".to_string(), medusa));
     if !stub_hex.is_empty() {
@@ -661,6 +780,8 @@ mod tests {
             gorgon_rnd: sample.gorgon_rnd,
             ladon_mask: sample.ladon_mask,
             call,
+            argus_rand: 0,
+            ladon_random: [0; 4],
         }
     }
 
@@ -857,6 +978,8 @@ mod tests {
             gorgon_rnd: [5, 6],
             ladon_mask: 0,
             call: 7,
+            argus_rand: 0,
+            ladon_random: [0; 4],
         };
         let (message, query_hash, _f13) = medusa_message(
             query,
@@ -945,6 +1068,147 @@ mod tests {
             assert_eq!((mask >> 26) & 1, p ^ 1);
             assert_eq!((mask >> 28) & 1, p ^ 1);
         }
+    }
+
+    #[test]
+    fn registration_samples_reproduce_the_six_headers() {
+        // fanqie-apk work/v041003_registration_samples.json (§9.1):
+        // registration URLs carrying aid get the business six
+        // headers. Argus/gorgon/helios/khronos pin byte-for-byte;
+        // ladon is entropy-masked (structure only) and medusa
+        // carries our real device profile, so both pin by shape.
+        let cases = [
+            (
+                "_rticket=1700000500123&aid=1967&app_name=novel&device_platform=android&version_code=74732&version_name=7.4.7.32",
+                1700000507i64,
+                [17631u32, 11313, 19271, 8335],
+                [0xf0u8, 0xeb],
+                "+/JTZQ==",
+                "8404f0eb0000125346764a9b63293d86e5b3a3a7f9681e63a2ad",
+                "30QAAPD57UY86bqozSMnEm+IcE+fomSH5Fh1xqmxsUcQ7ROi",
+            ),
+            (
+                "aid=1967&app_name=novelapp&channel=0&device_id=7501234567890&device_platform=android&iid=7509876543210&os_version=0&version_code=6.1.5.32&version_name=6.1.5.32",
+                1700000707,
+                [5011, 19148, 4886, 2069],
+                [0x40, 0x32],
+                "w/NTZQ==",
+                "840440320000154ecec7e973d28129163406d72e3c7e11086c6a",
+                "kxMAABS9Unmb5opQ/StFprg/g9ML4URuD5nphpSdZHynA80Q",
+            ),
+        ];
+        for (query, ts, rand, gorgon_rnd, argus, gorgon, helios) in cases {
+            let entropy = Entropy {
+                helios_rand: rand[0],
+                message: rand[1],
+                nonce: rand[2],
+                packed: rand[3],
+                gorgon_rnd,
+                ladon_mask: 0x5500_0000,
+                call: 1,
+                argus_rand: 0,
+                ladon_random: [0; 4],
+            };
+            let headers = generate_at(
+                query,
+                None,
+                "",
+                &HeaderOpts::default(),
+                ts,
+                1967,
+                entropy,
+                ts * 1000,
+            );
+            let get = |name: &str| {
+                headers
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("")
+            };
+            assert_eq!(get("x-khronos"), ts.to_string());
+            assert_eq!(get("x-argus"), argus);
+            assert_eq!(get("x-gorgon"), gorgon);
+            assert_eq!(get("x-helios"), helios);
+            assert_eq!(get("x-ladon").len(), 8);
+            assert!(!get("x-medusa").is_empty());
+        }
+    }
+
+    #[test]
+    fn hongguo_profile_uses_8662_constants() {
+        // Structural: message license/f21 by version, full-bean
+        // argus (long) and long ladon, helios under 646637794.
+        for (version, f21_wire) in [("7.1.3.32", 624u64), ("7.4.7.32", 738)] {
+            let query = format!(
+                "aid=8662&device_id=7501234567890&version_name={version}&channel=update_64"
+            );
+            let entropy = Entropy {
+                helios_rand: 7,
+                message: 8,
+                nonce: 9,
+                packed: 10,
+                gorgon_rnd: [1, 2],
+                ladon_mask: 0,
+                call: 1,
+                argus_rand: 11,
+                ladon_random: [3, 4, 5, 6],
+            };
+            let (message, _, _) = medusa_message(
+                &query,
+                &[0; 16],
+                1_700_000_007,
+                8662,
+                &entropy,
+                1_700_000_007_000,
+            );
+            let fields = parse_fields(&message);
+            let text = |tag: u32| {
+                fields
+                    .iter()
+                    .find(|(t, _)| *t == tag)
+                    .and_then(|(_, v)| v.as_text())
+                    .unwrap_or_default()
+            };
+            assert_eq!(text(4), "8662");
+            assert_eq!(text(6), "646637794");
+            let f21 = fields
+                .iter()
+                .find(|(t, _)| *t == 21)
+                .and_then(|(_, v)| match v {
+                    Parsed::Varint(value) => Some(*value),
+                    Parsed::Bytes(_) => None,
+                });
+            assert_eq!(f21, Some(f21_wire), "version {version}");
+
+            let headers = generate_at(
+                &query,
+                Some(b"{}"),
+                "99914B932BD37A50B983C5E7C90AE93B",
+                &HeaderOpts::default(),
+                1_700_000_007,
+                8662,
+                entropy,
+                1_700_000_007_000,
+            );
+            let get = |name: &str| {
+                headers
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("")
+            };
+            // Full bean argus / long ladon are far longer than the
+            // fanqie 4-byte forms; helios stays the 48-char ladon form.
+            assert!(get("x-argus").len() > 100, "argus bean");
+            assert!(get("x-ladon").len() > 20, "long ladon");
+            assert_eq!(get("x-helios").len(), 48);
+            assert!(get("x-gorgon").starts_with("84040102"));
+            assert!(!get("x-medusa").is_empty());
+            assert_eq!(get("x-ss-stub"), "99914B932BD37A50B983C5E7C90AE93B");
+        }
+        assert_eq!(app_profile(8662).marker, 0xca);
+        assert_eq!(app_profile(1967).marker, 0x99);
     }
 
     enum Parsed {

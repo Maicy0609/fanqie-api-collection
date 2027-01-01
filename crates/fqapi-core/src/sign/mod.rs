@@ -24,12 +24,14 @@ pub use argus::{ArgusBeanStyle, ArgusParams};
 /// Which main-chain signing generation the Manager emits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SignProfile {
-    /// v04.04.05 generation: long x-argus bean + long x-ladon.
-    #[default]
+    /// v04.04.05 generation: long x-argus bean + long x-ladon. Kept as
+    /// the fallback (`FQ_SIGN_PROFILE=legacy`) if the upstream ever
+    /// tightens against the new envelope.
     Legacy,
     /// v04.10.03 generation (APK 7.4.7.32): the six-header envelope in
-    /// `v041003`. Opt-in via `FQ_SIGN_PROFILE=v041003` until it has been
-    /// live-verified; not yet the default.
+    /// `v041003`. The default since 2027-01-01, after live verification
+    /// across anonymous, account, registration and aid=8662 surfaces.
+    #[default]
     V041003,
 }
 
@@ -62,8 +64,8 @@ impl Manager {
             // one per request, which is fine: env does not change under a
             // running process in any supported deployment).
             profile: match std::env::var("FQ_SIGN_PROFILE").as_deref() {
-                Ok("v041003") => SignProfile::V041003,
-                _ => SignProfile::Legacy,
+                Ok("legacy") => SignProfile::Legacy,
+                _ => SignProfile::V041003,
             },
         }
     }
@@ -100,7 +102,7 @@ impl Manager {
         // v041003::poll_ts. The deterministic generate_headers_at
         // path never polls.
         if self.profile == SignProfile::V041003
-            && self.aid_from_query(query_string) == 1967
+            && matches!(self.aid_from_query(query_string), 1967 | 8662)
             && query_param(query_string, "aid").is_some()
         {
             let body: Option<&[u8]> = match &opt.stub_body {
@@ -131,6 +133,8 @@ impl Manager {
         argus_rand: Option<i32>,
     ) -> Vec<(String, String)> {
         let aid = self.aid_from_query(query_string);
+        let has_aid = query_param(query_string, "aid").is_some();
+        let v041003 = self.profile == SignProfile::V041003;
 
         let mut stub_hex = String::new();
         let stub_src: Option<&[u8]> = match &opt.stub_body {
@@ -143,22 +147,24 @@ impl Manager {
                     let mut hasher = Md5::new();
                     hasher.update(src);
                     stub_hex = hex::encode(hasher.finalize());
+                    // Stub case follows the caller convention of each
+                    // surface (findings §9): fanqie business requests
+                    // keep the live-verified lowercase; the 8662 bean
+                    // (playback-verified), no-aid Neptune requests and
+                    // registration (opt-in via HeaderOpts) use the
+                    // uppercase MD5 the official caller adds.
+                    if opt.stub_uppercase || (v041003 && (!has_aid || aid == 8662)) {
+                        stub_hex = stub_hex.to_uppercase();
+                    }
                 }
             }
         }
 
-        // The v04.10.03 native signer only emits its six headers when the
-        // query carries aid; without aid it answers X-Neptune only, which
-        // we do not reproduce, so those requests (and registration, which
-        // pins Legacy explicitly) keep the legacy envelope. The recovered
-        // constants (license, SIGN_KEY) are the fanqie app's (aid=1967);
-        // other apps' bags (e.g. aid=8662 video detail) signed with them
-        // get an empty upstream response (verified 2026-12-31), so they
-        // stay on the legacy envelope too.
-        if self.profile == SignProfile::V041003
-            && aid == 1967
-            && query_param(query_string, "aid").is_some()
-        {
+        if v041003 && has_aid && matches!(aid, 1967 | 8662) {
+            // Six-header envelope, constants selected by aid. This
+            // includes registration URLs: the native signer has no
+            // separate registration chain (findings §9.1). Other
+            // aids have no recovered profile and keep legacy below.
             let mut headers = vec![("x-ss-req-ticket".into(), (ts * 1000).to_string())];
             headers.extend(v041003::generate(
                 query_string,
@@ -168,6 +174,20 @@ impl Manager {
                 ts,
                 aid,
             ));
+            return headers;
+        }
+        if v041003 && !has_aid {
+            // Native answers aid-less queries with only the per-app
+            // X-Neptune constant (findings §9.3); the caller adds the
+            // uppercase stub for POST bodies. x-ss-req-ticket stays
+            // because existing callers expect it on every request.
+            let mut headers = vec![
+                ("x-ss-req-ticket".into(), (ts * 1000).to_string()),
+                ("x-neptune".into(), v041003::neptune(self.aid).to_string()),
+            ];
+            if !stub_hex.is_empty() {
+                headers.push(("x-ss-stub".into(), stub_hex));
+            }
             return headers;
         }
 
@@ -221,6 +241,8 @@ pub struct HeaderOpts {
     pub skip_stub: bool,
     /// Sets Argus bean field 16 when non-empty.
     pub install_id_field16: String,
+    /// Emit x-ss-stub as uppercase MD5 (registration surface).
+    pub stub_uppercase: bool,
 }
 
 /// Go's `url.Values.Get` on a raw query string.
@@ -255,19 +277,90 @@ mod tests {
     }
 
     #[test]
-    fn v041003_profile_only_signs_the_fanqie_aid() {
-        let fanqie = header_names("aid=1967&device_id=7501234567890");
-        assert!(fanqie.iter().any(|name| name == "x-medusa"));
-        assert!(fanqie.iter().any(|name| name == "x-helios"));
+    fn v041003_profile_covers_both_aids_and_neptune() {
+        for query in [
+            "aid=1967&device_id=7501234567890",
+            "aid=8662&device_id=7501234567890",
+        ] {
+            let names = header_names(query);
+            for expected in [
+                "x-khronos",
+                "x-argus",
+                "x-gorgon",
+                "x-helios",
+                "x-ladon",
+                "x-medusa",
+            ] {
+                assert!(
+                    names.iter().any(|name| name == expected),
+                    "{query} {expected}"
+                );
+            }
+        }
 
-        // aid=8662 bags (video detail) signed with the fanqie constants get
-        // an empty upstream response; they must keep the legacy envelope.
-        let other_app = header_names("aid=8662&device_id=7501234567890");
-        assert!(!other_app.iter().any(|name| name == "x-medusa"));
-        assert!(!other_app.iter().any(|name| name == "x-helios"));
-        assert!(other_app.iter().any(|name| name == "x-argus"));
-
+        // No aid: only X-Neptune beside the ticket (findings §9.3).
         let no_aid = header_names("device_id=7501234567890");
+        assert!(no_aid.iter().any(|name| name == "x-neptune"));
         assert!(!no_aid.iter().any(|name| name == "x-medusa"));
+        assert!(!no_aid.iter().any(|name| name == "x-argus"));
+
+        // Unknown aids have no recovered profile: legacy envelope.
+        let other = header_names("aid=1234&device_id=7501234567890");
+        assert!(!other.iter().any(|name| name == "x-medusa"));
+        assert!(other.iter().any(|name| name == "x-argus"));
+    }
+
+    #[test]
+    fn legacy_profile_is_unchanged_for_every_aid_shape() {
+        for query in [
+            "aid=1967&device_id=7501234567890",
+            "aid=8662&device_id=7501234567890",
+            "device_id=7501234567890",
+        ] {
+            let mut manager = Manager::new();
+            manager.profile = SignProfile::Legacy;
+            let names: Vec<String> = manager
+                .generate_headers_at(
+                    query,
+                    None,
+                    &HeaderOpts::default(),
+                    1_700_000_007,
+                    [1, 2, 3, 4],
+                    Some(7),
+                )
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            assert!(names.iter().any(|name| name == "x-argus"), "{query}");
+            assert!(names.iter().any(|name| name == "x-ladon"), "{query}");
+            assert!(!names.iter().any(|name| name == "x-medusa"), "{query}");
+            assert!(!names.iter().any(|name| name == "x-neptune"), "{query}");
+        }
+    }
+
+    #[test]
+    fn neptune_constant_follows_manager_aid() {
+        let value = |manager_aid: i64| {
+            let mut manager = Manager::new();
+            manager.profile = SignProfile::V041003;
+            manager.aid = manager_aid;
+            manager
+                .generate_headers_at(
+                    "version_code=74732",
+                    Some(b"{}"),
+                    &HeaderOpts::default(),
+                    1_700_000_007,
+                    [1, 2, 3, 4],
+                    Some(7),
+                )
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let fanqie = value(1967);
+        assert_eq!(fanqie["x-neptune"], "-8|30:40:47:50:51:59:49:39");
+        // POST stub is the caller's uppercase MD5 (findings §9.3).
+        assert_eq!(fanqie["x-ss-stub"], "99914B932BD37A50B983C5E7C90AE93B");
+        let hongguo = value(8662);
+        assert_eq!(hongguo["x-neptune"], "-8|50:51:59:30:40:47:49:39");
     }
 }
