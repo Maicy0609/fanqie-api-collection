@@ -108,7 +108,32 @@ async fn page() -> Response {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], PAGE).into_response()
 }
 
+/// Whether the session cookie should carry `Secure`. Plain local HTTP
+/// (the default 127.0.0.1 deployment) must not set it or the browser
+/// would never send the cookie back; behind a TLS reverse proxy the
+/// proxy says so via `X-Forwarded-Proto`. `FQ_ADMIN_COOKIE_SECURE=1`
+/// forces it for proxies that do not send the header.
+fn cookie_secure(headers: &axum::http::HeaderMap) -> bool {
+    if std::env::var("FQ_ADMIN_COOKIE_SECURE").is_ok_and(|v| v == "1") {
+        return true;
+    }
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+}
+
+fn secure_attr(headers: &axum::http::HeaderMap) -> &'static str {
+    if cookie_secure(headers) {
+        "; Secure"
+    } else {
+        ""
+    }
+}
+
 async fn login(State(state): State<AppState>, request: Request) -> Response {
+    let secure = secure_attr(request.headers());
     // Checked before the body is read: a locked-out caller should not be able to
     // make the server parse anything.
     if let Some(seconds) = state.login_guard.retry_after() {
@@ -130,7 +155,7 @@ async fn login(State(state): State<AppState>, request: Request) -> Response {
     state.login_guard.clear();
     let session = new_session(&state);
     let cookie = format!(
-        "{COOKIE}={session}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age={}",
+        "{COOKIE}={session}; Path=/admin; HttpOnly; SameSite=Strict{secure}; Max-Age={}",
         SESSION_TTL.as_secs()
     );
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -146,11 +171,14 @@ async fn logout(State(state): State<AppState>, request: Request) -> Response {
             sessions.remove(&session);
         }
     }
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_static("fq_admin=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0"),
+    let cookie = format!(
+        "fq_admin=; Path=/admin; HttpOnly; SameSite=Strict{}; Max-Age=0",
+        secure_attr(request.headers())
     );
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
     response
 }
 
@@ -874,6 +902,19 @@ mod tests {
         assert_eq!(files, 2, "directories are not cache files");
         assert_eq!(bytes, 8);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cookie_secure_only_behind_https_proxy() {
+        let mut headers = axum::http::HeaderMap::new();
+        assert!(!cookie_secure(&headers), "plain local http: no Secure");
+        headers.insert("x-forwarded-proto", "http".parse().unwrap());
+        assert!(!cookie_secure(&headers));
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        assert!(cookie_secure(&headers), "TLS proxy: Secure");
+        headers.insert("x-forwarded-proto", "https, http".parse().unwrap());
+        assert!(cookie_secure(&headers), "first hop wins");
+        assert_eq!(secure_attr(&headers), "; Secure");
     }
 
     #[test]
