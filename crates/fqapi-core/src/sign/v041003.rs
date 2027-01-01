@@ -9,8 +9,8 @@
 //! (AesV5/xmxor/hash_f13_v5/proto) are shared with the playback profile
 //! in `v5.rs` through `medusa_envelope`.
 //!
-//! The profile is opt-in (`FQ_SIGN_PROFILE=v041003`) and not yet the
-//! default; the legacy signer stays byte-identical as the fallback.
+//! The profile is the default since 2027-01-01; the legacy signer
+//! stays byte-identical as the fallback (`FQ_SIGN_PROFILE=legacy`).
 //! Coverage follows findings §9: registration URLs carrying `aid`
 //! get the same six headers (the native signer has no separate
 //! registration chain), aid=8662 bags switch to the 8662 app profile

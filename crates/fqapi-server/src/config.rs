@@ -41,10 +41,10 @@ Environment (tokens/CORS merge with flags; other values fill gaps):
   FQ_TIMEOUT_SECS     Dispatch deadline seconds (default 60, env only)
   FQ_UPSTREAM_ORIGIN  Redirect ordinary upstream calls (offline testing;
                       account routes excluded; env only)
-  FQ_SIGN_PROFILE     Main-chain signing profile: v041003 opts into the
-                      APK 7.4.7.32 six-header envelope (per-aid constants,
-                      registration included, X-Neptune without aid;
-                      default legacy)
+  FQ_SIGN_PROFILE     Main-chain signing profile: default v041003 (APK
+                      7.4.7.32 six-header envelope, per-aid constants,
+                      registration included, X-Neptune without aid);
+                      legacy restores the v04.04.05 envelope
   Legacy env still honoured when FQ_ACCOUNT/--account is unset:
   FQ_ACCOUNT_ROUTES=0 (off) and FQ_ACCOUNT_WRITE=1 (write).
 ";

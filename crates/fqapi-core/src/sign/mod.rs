@@ -24,12 +24,14 @@ pub use argus::{ArgusBeanStyle, ArgusParams};
 /// Which main-chain signing generation the Manager emits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SignProfile {
-    /// v04.04.05 generation: long x-argus bean + long x-ladon.
-    #[default]
+    /// v04.04.05 generation: long x-argus bean + long x-ladon. Kept as
+    /// the fallback (`FQ_SIGN_PROFILE=legacy`) if the upstream ever
+    /// tightens against the new envelope.
     Legacy,
     /// v04.10.03 generation (APK 7.4.7.32): the six-header envelope in
-    /// `v041003`. Opt-in via `FQ_SIGN_PROFILE=v041003` until it has been
-    /// live-verified; not yet the default.
+    /// `v041003`. The default since 2027-01-01, after live verification
+    /// across anonymous, account, registration and aid=8662 surfaces.
+    #[default]
     V041003,
 }
 
@@ -62,8 +64,8 @@ impl Manager {
             // one per request, which is fine: env does not change under a
             // running process in any supported deployment).
             profile: match std::env::var("FQ_SIGN_PROFILE").as_deref() {
-                Ok("v041003") => SignProfile::V041003,
-                _ => SignProfile::Legacy,
+                Ok("legacy") => SignProfile::Legacy,
+                _ => SignProfile::V041003,
             },
         }
     }

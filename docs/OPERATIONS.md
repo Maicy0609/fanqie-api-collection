@@ -121,12 +121,12 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   服务会因没有 JS 运行时而启动失败；保持出厂禁用状态。
 - `config/config.json` 的 `anti_crawler` 只影响未知路径：`enabled` 且
   `redirect_url` 非空时返回 302 重定向，不改写上游请求。
-- 主链签名 profile：缺省旧签名（v04.04.05 长 argus/ladon）。
-  `FQ_SIGN_PROFILE=v041003` 后含 `aid` 的普通/账号/注册请求改发
-  APK 7.4.7.32 的新 6 头信封（aid=8662 切 8662 常数），无 `aid`
-  请求只发 X-Neptune 常量（见 CHANGELOG Unreleased）。1967 面已
-  真实请求验证；8662 旧袋与新注册流程待验证，验证时先只读
-  接口、串行低速、看 code 与空 body，异常先关开关回旧签名对照。
+- 主链签名 profile：缺省新签名 v04.10.03（APK 7.4.7.32 的 6 头
+  信封，含 `aid` 的普通/账号/注册请求，aid=8662 切 8662 常数，
+  无 `aid` 请求只发 X-Neptune 常量；见 CHANGELOG Unreleased）。
+  2026-12-31~2027-01-01 已真实请求验证匿名/账号/注册/8662 面。
+  上游异常（空 body/拒绝）时先设 `FQ_SIGN_PROFILE=legacy` 回旧
+  签名（v04.04.05 长 argus/ladon）对照，重启生效。
 - 管理页（`/admin`）用 token 登录换取 HttpOnly session cookie
   （`Path=/admin; SameSite=Strict`，cookie 里不含 token 本身，会话随进程结束）。
   cookie 没有 `Secure` 属性；经 TLS 反代时应在代理层限制来源并避免明文入口。
