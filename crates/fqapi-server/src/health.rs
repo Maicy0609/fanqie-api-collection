@@ -19,9 +19,12 @@ const JSON_CT: &str = "application/json; charset=utf-8";
 /// answers, even with an empty device pool - that is what `/readyz` is for.
 pub async fn healthz(State(state): State<AppState>) -> Response {
     match device_report(&state).await {
-        Some((_, body)) => {
-            (StatusCode::OK, [(header::CONTENT_TYPE, JSON_CT)], body).into_response()
-        }
+        Some((_, body)) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, JSON_CT)],
+            with_sign_health(&state, body),
+        )
+            .into_response(),
         None => json_error(StatusCode::INTERNAL_SERVER_ERROR, "health check failed"),
     }
 }
@@ -31,13 +34,21 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
 /// it does not validate that entry's `secret_key`.
 pub async fn readyz(State(state): State<AppState>) -> Response {
     match device_report(&state).await {
-        Some((devices, body)) if devices > 0 => {
-            (StatusCode::OK, [(header::CONTENT_TYPE, JSON_CT)], body).into_response()
-        }
+        Some((devices, body)) if devices > 0 => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, JSON_CT)],
+            with_sign_health(&state, body),
+        )
+            .into_response(),
         Some((devices, _)) => (
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::CONTENT_TYPE, JSON_CT)],
-            serde_json::json!({ "status": "starting", "devices": devices }).to_string(),
+            serde_json::json!({
+                "status": "starting",
+                "devices": devices,
+                "sign_health": state.sign_health.status().as_str(),
+            })
+            .to_string(),
         )
             .into_response(),
         None => json_error(StatusCode::INTERNAL_SERVER_ERROR, "health check failed"),
@@ -62,6 +73,23 @@ pub(crate) async fn device_report(state: &AppState) -> Option<(u64, Vec<u8>)> {
         .ok()?;
     let devices = count_devices(&body);
     Some((devices, body))
+}
+
+/// Adds the background signature-health verdict to the core payload. The
+/// core owns the device count; the verdict is a server-side concern, so it
+/// is merged here rather than in the core's `/health` route. A payload that
+/// does not parse is passed through untouched.
+fn with_sign_health(state: &AppState, body: Vec<u8>) -> Vec<u8> {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return body;
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "sign_health".to_string(),
+            serde_json::Value::String(state.sign_health.status().as_str().to_string()),
+        );
+    }
+    serde_json::to_vec(&value).unwrap_or(body)
 }
 
 fn count_devices(body: &[u8]) -> u64 {

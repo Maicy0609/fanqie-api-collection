@@ -74,6 +74,8 @@ pub struct AppState {
     /// operator sees success/failure explicitly. Never carries the
     /// cookie value.
     pub cookie_probe: Arc<std::sync::Mutex<crate::admin::CookieProbeState>>,
+    /// Background signature health verdict, shown on the health routes.
+    pub sign_health: Arc<crate::sign_health::SignHealthState>,
 }
 
 impl AppState {
@@ -101,6 +103,7 @@ impl AppState {
             cookie_probe: Arc::new(std::sync::Mutex::new(
                 crate::admin::CookieProbeState::default(),
             )),
+            sign_health: Arc::new(crate::sign_health::SignHealthState::default()),
         }
     }
 }
@@ -353,7 +356,7 @@ async fn dispatch_handler(State(state): State<AppState>, request: Request) -> Re
         );
         response.headers_mut().insert(
             header::CACHE_CONTROL,
-            HeaderValue::from_static("private, max-age=3600"),
+            HeaderValue::from_static("private, max-age=3661"),
         );
     }
     response

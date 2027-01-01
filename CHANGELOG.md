@@ -9,6 +9,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **签名健康自检**：设备池就绪后及每 6 小时用一条匿名只读搜索探测
+  当前签名是否被上游接受；连续 3 次被拒后日志警告并提示试
+  `FQ_SIGN_PROFILE=legacy`，`/healthz`、`/readyz` 新增 `sign_health`
+  字段（`ok`/`degraded`/`unknown`）。网络错误不判死；上游重定向
+  （离线测试）时不探测。不新增 API 路径。
+
 ## [1.2.0] - 2027-01-01
 
 ### Added
