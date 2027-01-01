@@ -17,6 +17,11 @@
   字段（`ok`/`degraded`/`unknown`）。网络错误不判死；上游重定向
   （离线测试）时不探测。不新增 API 路径。
 - Dependabot 每周检查 cargo 与 GitHub Actions 依赖更新。
+- **medusa f13 十六分支全解**：family0 SHA 骨架（0/3/6/9/12/15）、
+  family1 Whirlpool 类变体（1/4/7/10/13）、family2 MD5 骨架
+  （2/5/8/11/14）全部纯算 byte-exact（fanqie-apk findings §10，
+  十六 native 样本全匹配）；生产 ts 轮询到 branch∈{5,12} 退役，
+  签名时间戳不再偏移。
 
 ### Security
 

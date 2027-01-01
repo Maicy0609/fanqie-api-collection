@@ -1,0 +1,98 @@
+name: release-binaries
+
+# Build fqapi-server for Windows x86_64, Linux x86_64 and Linux aarch64
+# and attach the archives (plus SHA256SUMS) to the GitHub Release.
+# Runs when a release is published; manual dispatch takes a tag so an
+# existing release can be backfilled.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload assets to (e.g. v1.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: windows-x86_64
+            exe: fqapi-server.exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: linux-x86_64
+            exe: fqapi-server
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: linux-aarch64
+            exe: fqapi-server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked -p fqapi-server --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          tag="${{ inputs.tag || github.event.release.tag_name }}"
+          name="fanqie-api-collection-${tag}-${{ matrix.asset }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "dist/$name/"
+          cp README.md LICENSE NOTICE "dist/$name/"
+          cd dist
+          if [ "${{ matrix.asset }}" = "windows-x86_64" ]; then
+            7z a "$name.zip" "$name" >/dev/null
+            echo "archive=$name.zip" >> "$GITHUB_ENV"
+          else
+            tar -czf "$name.tar.gz" "$name"
+            echo "archive=$name.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="${{ inputs.tag || github.event.release.tag_name }}"
+          gh release upload "$tag" "dist/$archive" --clobber
+
+  checksums:
+    name: SHA256SUMS
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate and upload SHA256SUMS for binary archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ inputs.tag || github.event.release.tag_name }}"
+          mkdir assets && cd assets
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern "fanqie-api-collection-${tag}-*.zip" \
+            --pattern "fanqie-api-collection-${tag}-*.tar.gz"
+          # Exclude the source tarball (no platform suffix) from the sums.
+          ls fanqie-api-collection-"$tag"-windows-x86_64.zip \
+             fanqie-api-collection-"$tag"-linux-x86_64.tar.gz \
+             fanqie-api-collection-"$tag"-linux-aarch64.tar.gz \
+            | xargs sha256sum > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$tag" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
