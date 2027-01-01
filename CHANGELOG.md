@@ -22,6 +22,11 @@
   （2/5/8/11/14）全部纯算 byte-exact（fanqie-apk findings §10，
   十六 native 样本全匹配）；生产 ts 轮询到 branch∈{5,12} 退役，
   签名时间戳不再偏移。
+- **ECDH 章节内容路线（可选）**：`FQ_CONTENT_ECDH=1` 时图文 DH 正文面
+  改走 secp256r1 ECDH（`advanced=1` 声明，与官方 App
+  `novel_encrypt_config.advanced` 同义），失败自动回退 DH；默认仍 DH。
+  配方来自 fanqie-apk 逆向（`ecdh-content-findings.md`），2027-01-02
+  真实请求验证 code=0 正文解密成功。
 
 ### Security
 

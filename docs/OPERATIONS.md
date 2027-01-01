@@ -134,6 +134,11 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   `FQ_SIGN_PROFILE=legacy`，`/healthz` 与 `/readyz` 的 `sign_health`
   字段变为 `degraded`（`unknown`=尚未测出结论，`ok`=正常）。网络
   错误不判死，保留原结论。
+- 章节内容 ECDH：图文正文面默认 DH；设 `FQ_CONTENT_ECDH=1` 改走
+  secp256r1 ECDH（query `advanced=1`，与官方 App 服务端下发配置
+  `novel_encrypt_config.advanced` 同义），ECDH 失败自动回退 DH 一次。
+  2027-01-02 真实请求验证服务端已支持；上游若下发 advanced 或关停
+  DH，打开此开关即可。
 - 管理页（`/admin`）用 token 登录换取 HttpOnly session cookie
   （`Path=/admin; SameSite=Strict`，cookie 里不含 token 本身，会话随进程结束）。
   cookie 在请求带 `X-Forwarded-Proto: https`（TLS 反代）时自动加
