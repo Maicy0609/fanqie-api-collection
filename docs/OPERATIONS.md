@@ -132,6 +132,24 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   cookie 没有 `Secure` 属性；经 TLS 反代时应在代理层限制来源并避免明文入口。
   **管理页不要直接暴露到公网**。
 
+- 启动参数与环境变量：`--data-dir`（`FQ_DATA_DIR`，默认 `./data`）、
+  `--listen`（`FQ_LISTEN`，默认 `127.0.0.1:18921`）、`--token`
+  （`FQ_API_TOKENS`，可重复或逗号分隔，与命令行合并）、
+  `--anonymous-read`（`FQ_ANONYMOUS_READ`，免 token 放行非例外路由，
+  同时公开 `/metrics`）、`--cors-origin`（`FQ_CORS_ORIGINS`，可重复或
+  逗号分隔）、`--gzip-json`（`FQ_GZIP_JSON`，按 `Accept-Encoding`
+  gzip >256 字节响应）。仅环境变量：`FQ_MAX_CONCURRENCY`（默认 60，
+  dispatch 并发上限）、`FQ_TIMEOUT_SECS`（默认 60）、
+  `FQ_UPSTREAM_ORIGIN`（离线测试/mock 改写上游，account 路由不改写）、
+  `FQ_BROWSER`（网页登录指定 Chrome/Edge/Chromium 路径，覆盖自动发现
+  且路径无效直接报错不回退；管理页与 `login` 子命令共用，子命令另有
+  `--browser` 且优先）、`FQ_POOL_KEY`（外部注入池密钥）。
+- 上游身份（可选）：`<data-dir>/config/config.json` 的 `upstream` 段
+  调整设备注册指纹，`version_name`/`version_code` 必须成对（只配一个
+  拒绝启动），缺失回落内置 `6.5.1.32`/`65132`；`user_agent` 支持
+  `{version_code}`、`{os_version}`、`{device_type}` 占位符。改版本号
+  后旧版本设备下次启动退役重注册；书籍/搜索/视频端点仍带各自固定版本号。
+
 ## 7. 安全现状
 
 **已做到的：**
