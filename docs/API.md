@@ -468,7 +468,7 @@ library/history 与书签只读三面（`bookmarks/list|personal-list`、
 
 | 路径 | 语义 |
 |---|---|
-| `GET /healthz` | 进程活着。恒 `200`，带 `{"status":"ok","devices":N}` |
+| `GET /healthz` | 进程活着。恒 `200`，带 `{"status":"ok","devices":N,"sign_health":"ok\|degraded\|unknown"}`（签名健康自检结论，见 OPERATIONS） |
 | `GET /readyz` | 池中至少 1 个条目时 `200`，否则 `503 {"status":"starting","devices":0}` |
 
 `devices` 是池中条目数，不验证 `secret_key` 是否非空，也不证明上游当前可用。冷启动会

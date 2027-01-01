@@ -127,6 +127,13 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   2026-12-31~2027-01-01 已真实请求验证匿名/账号/注册/8662 面。
   上游异常（空 body/拒绝）时先设 `FQ_SIGN_PROFILE=legacy` 回旧
   签名（v04.04.05 长 argus/ladon）对照，重启生效。
+- 签名健康自检：设备池就绪后、之后每 6 小时，服务用一条匿名只读
+  搜索请求探测当前签名是否被上游接受（串行单请求，不影响正常流量；
+  `FQ_UPSTREAM_ORIGIN` 重定向时不探测）。连续 3 次被拒（空 body 或
+  非零 code，间隔 60 秒确认）后日志警告并提示试
+  `FQ_SIGN_PROFILE=legacy`，`/healthz` 与 `/readyz` 的 `sign_health`
+  字段变为 `degraded`（`unknown`=尚未测出结论，`ok`=正常）。网络
+  错误不判死，保留原结论。
 - 管理页（`/admin`）用 token 登录换取 HttpOnly session cookie
   （`Path=/admin; SameSite=Strict`，cookie 里不含 token 本身，会话随进程结束）。
   cookie 没有 `Secure` 属性；经 TLS 反代时应在代理层限制来源并避免明文入口。

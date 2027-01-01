@@ -519,7 +519,7 @@ async fn cached_media_is_served_with_a_bearer_token() {
         "no-referrer",
         "a media URL may carry the token in its query string"
     );
-    assert_eq!(header(&response, "cache-control"), "private, max-age=3600");
+    assert_eq!(header(&response, "cache-control"), "private, max-age=3661");
     assert_eq!(
         response.bytes().await.expect("body").as_ref(),
         b"0123456789"

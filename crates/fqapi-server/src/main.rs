@@ -133,7 +133,15 @@ async fn run() -> Result<(), String> {
     // on its own. Registration takes seconds per device, so this must not block
     // startup.
     let warm_up = tokio::spawn(warm_up(server.ctx.pool.clone()));
-    let app = router(AppState::from_config(server, &cfg))?;
+    let state = AppState::from_config(server, &cfg);
+    // Background signature self-check; skipped when the upstream origin is
+    // redirected, where a probe would only measure the mock.
+    fqapi_server::sign_health::spawn(
+        state.server.clone(),
+        state.sign_health.clone(),
+        !state.upstream_redirected,
+    );
+    let app = router(state)?;
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await

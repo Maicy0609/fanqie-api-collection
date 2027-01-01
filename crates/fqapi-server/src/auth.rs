@@ -25,7 +25,7 @@
 //! break the existing client, which recognises media by that exact prefix
 //! (`fqapp/lib/services/episode_source_cache.dart`). The cost is that the token
 //! can appear in a browser's history or a proxy log; responses therefore carry
-//! `Referrer-Policy: no-referrer` and `Cache-Control: private, max-age=3600`,
+//! `Referrer-Policy: no-referrer` and `Cache-Control: private, max-age=3661`,
 //! and the query
 //! form is accepted for media paths only.
 
