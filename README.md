@@ -88,7 +88,7 @@ python clients/python/fqapi_client.py search 剑来
 - **上游随时可能改协议或轮换签名密钥**，届时接口会失效，只能更新本项目；要改的常量清单在 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §6。
 - **`pool.key` 与加密的 `device_pool.json` 必须成对备份**，整份数据目录按凭据保护（见 [`docs/OPERATIONS.md`](docs/OPERATIONS.md)）。
 - 账号路由默认 `read` 档（只读采集），账号写与个性化推荐须 `--account=write` 开启；不需要采集时 `--account=off`。
-- 核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记（identical 64 / deviates 43 / not_ported 5 / local_only 33），见 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §3。
+- 核心与上游冻结基线 `11f463a9` 的关系以文件为单位登记（identical 63 / deviates 44 / not_ported 5 / local_only 34），见 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) §3。
 
 ## 仓库结构
 

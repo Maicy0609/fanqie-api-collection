@@ -17,6 +17,11 @@
   字段（`ok`/`degraded`/`unknown`）。网络错误不判死；上游重定向
   （离线测试）时不探测。不新增 API 路径。
 - Dependabot 每周检查 cargo 与 GitHub Actions 依赖更新。
+- **ECDH 章节内容路线（可选）**：`FQ_CONTENT_ECDH=1` 时图文 DH 正文面
+  改走 secp256r1 ECDH（`advanced=1` 声明，与官方 App
+  `novel_encrypt_config.advanced` 同义），失败自动回退 DH；默认仍 DH。
+  配方来自 fanqie-apk 逆向（`ecdh-content-findings.md`），2027-01-02
+  真实请求验证 code=0 正文解密成功。
 
 ### Security
 
