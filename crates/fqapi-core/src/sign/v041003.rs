@@ -13,9 +13,11 @@
 //! default: the legacy signer stays byte-identical, device registration
 //! stays legacy, and requests whose query carries no `aid` stay legacy
 //! too (the native signer answers those with only `X-Neptune`, which we
-//! deliberately do not emit). Live acceptance of the random x-ladon
-//! mask and of the POST gorgon body segment is still to be verified
-//! on-device before this can become the default.
+//! deliberately do not emit). Live-verified 2026-12-31/2027-01-01
+//! against the real upstream (anonymous and account surfaces, all
+//! code=0). The x-ladon mask M is settled: it is client-local entropy
+//! with no unique correct value, generated to the recovered bit
+//! structure (random 19-bit V, alternating parity bit).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
