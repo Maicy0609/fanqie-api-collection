@@ -95,22 +95,7 @@ impl Manager {
         post_data: Option<&[u8]>,
         opt: &HeaderOpts,
     ) -> Vec<(String, String)> {
-        let mut ts = timeutil_now_secs();
-        // Production v04.10.03 signing polls ts by a few seconds onto
-        // an f13 branch whose parameters are recovered (5/12), so the
-        // medusa fingerprint is exact on every request; see
-        // v041003::poll_ts. The deterministic generate_headers_at
-        // path never polls.
-        if self.profile == SignProfile::V041003
-            && matches!(self.aid_from_query(query_string), 1967 | 8662)
-            && query_param(query_string, "aid").is_some()
-        {
-            let body: Option<&[u8]> = match &opt.stub_body {
-                Some(bytes) => Some(bytes.as_slice()),
-                None => post_data,
-            };
-            ts = v041003::poll_ts(query_string, body, ts);
-        }
+        let ts = timeutil_now_secs();
         self.generate_headers_at(
             query_string,
             post_data,
