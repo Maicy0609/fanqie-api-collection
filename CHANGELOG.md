@@ -9,6 +9,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Dependabot 每周检查 cargo 与 GitHub Actions 依赖更新。
+
+### Security
+
+- 管理页 session cookie 在 TLS 反代后（`X-Forwarded-Proto: https` 或
+  `FQ_ADMIN_COOKIE_SECURE=1`）自动带 `Secure` 属性；纯本地 http 不加，
+  避免浏览器不回传。
+
 ## [1.2.0] - 2027-01-01
 
 ### Added

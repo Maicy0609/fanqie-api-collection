@@ -32,7 +32,7 @@ Options:
                            (also enable account writes, cookie-personalized
                            recommend and login-bound writes; these modify
                            the user's Fanqie account)
-  -h, --help               Show this help
+  -h, --help               Print this help and exit
 
 Environment (tokens/CORS merge with flags; other values fill gaps):
   FQ_DATA_DIR  FQ_LISTEN  FQ_API_TOKENS  FQ_ANONYMOUS_READ

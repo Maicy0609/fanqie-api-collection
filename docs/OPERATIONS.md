@@ -129,7 +129,10 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   签名（v04.04.05 长 argus/ladon）对照，重启生效。
 - 管理页（`/admin`）用 token 登录换取 HttpOnly session cookie
   （`Path=/admin; SameSite=Strict`，cookie 里不含 token 本身，会话随进程结束）。
-  cookie 没有 `Secure` 属性；经 TLS 反代时应在代理层限制来源并避免明文入口。
+  cookie 在请求带 `X-Forwarded-Proto: https`（TLS 反代）时自动加
+  `Secure` 属性，纯本地 http 不加（否则浏览器不回传）；代理不发该头时
+  可设 `FQ_ADMIN_COOKIE_SECURE=1` 强制。经 TLS 反代时仍应在代理层限制
+  来源并避免明文入口。
   **管理页不要直接暴露到公网**。
 
 - 启动参数与环境变量：`--data-dir`（`FQ_DATA_DIR`，默认 `./data`）、
