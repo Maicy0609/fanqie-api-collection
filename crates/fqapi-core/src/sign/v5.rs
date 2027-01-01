@@ -203,7 +203,7 @@ fn get_iv(initial: u32, data: &[u8]) -> u32 {
     value
 }
 
-fn branch_iv(query_hash: &[u8; 32], body_md5: &[u8; 16], ts: u32) -> u32 {
+pub(crate) fn branch_iv(query_hash: &[u8; 32], body_md5: &[u8; 16], ts: u32) -> u32 {
     let step = get_iv(0x2023_0928, query_hash);
     let step = get_iv(step, body_md5);
     get_iv(step, &le32(ts))

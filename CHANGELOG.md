@@ -23,8 +23,12 @@
   故仅 aid=1967 走新 profile。黄金向量钉住 5 头逐字节与
   medusa 信封层；2026-12-31 沙箱真实请求实测 search/strategy/
   detail/directory/comments/read-progress/homepage 与 Cookie
-  个性化推荐均 code=0；POST gorgon body 段、medusa
-  f13 非 branch-12 变体仍待更多样本。基线 identical 65→64 /
+  个性化推荐均 code=0；POST gorgon body 段仍待更多样本。
+  medusa f13 第二轮成果已同步（fanqie-apk §8）：公共尾字已解
+  （16/16 分支样本命中）、branch 5（MD5 骨架）与 branch 12
+  （SHA 骨架）全 20 字节复现，生产路径把签名 ts 在 ±16 秒内
+  轮询到 branch∈{5,12} 使每请求 f13 全对；剩余 14 分支参数
+  嵌在混淆 VM 字节码中未逆出，被轮询绕过。基线 identical 65→64 /
   deviates 42→43 / local_only 32→33，已登记 UPSTREAM §3.3。
 
 ## [1.1.0] - 2026-12-31

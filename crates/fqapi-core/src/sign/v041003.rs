@@ -24,8 +24,8 @@ use md5::{Digest, Md5};
 use rand::Rng;
 
 use super::v5::{
-    bytes_field, hash_f13_v5, md5_bytes, medusa_envelope, process_started_ms, proto, string_field,
-    Field,
+    branch_iv, bytes_field, hash_f13_v5, md5_bytes, medusa_envelope, process_started_ms, proto,
+    string_field, Field,
 };
 use super::{query_param, HeaderOpts};
 
@@ -126,6 +126,229 @@ impl DeviceProfile {
     }
 }
 
+/// Medusa field 13 (20-byte request fingerprint), second-round
+/// findings (fanqie-apk `v041003-sign-findings.md` §8): the native
+/// signer picks one of 16 variants by `branch_iv(...) & 15`. Only
+/// branch 12 (SHA skeleton, the playback port's `hash_f13_v5` head)
+/// and branch 5 (MD5 skeleton below) have recovered parameters; the
+/// other 14 branches' parameters live in the obfuscated VM bytecode.
+/// The 4-byte tail is common to all branches. Production requests
+/// poll ts (see `poll_ts`) onto branch 5/12 so f13 is exact; on any
+/// other branch the head keeps the branch-12 shape.
+fn f13(query_hash: &[u8; 32], body_md5: &[u8; 16], ts: u32) -> [u8; 20] {
+    let head: [u8; 16] = if branch_iv(query_hash, body_md5, ts) & 15 == 5 {
+        f13_head_md5(query_hash, body_md5, ts)
+    } else {
+        // hash_f13_v5's own tail is the previous generation's sum_md5;
+        // only its 16-byte head is reused here, never for playback.
+        hash_f13_v5(query_hash, body_md5, ts)[..16]
+            .try_into()
+            .expect("head is 16 bytes")
+    };
+    let mut out = [0u8; 20];
+    out[..16].copy_from_slice(&head);
+    out[16..].copy_from_slice(&f13_tail(&head));
+    out
+}
+
+/// Common f13 tail (findings §8.1): APHash variant over the head's
+/// first 8 bytes, then two bit fixups. Verified against all 16
+/// native branch samples and the s0..s3 captures.
+fn f13_tail(head: &[u8; 16]) -> [u8; 4] {
+    let mut h: u32 = 0x2022_0420;
+    for (index, byte) in head[..8].iter().enumerate() {
+        let byte = *byte as u32;
+        h = if index & 1 == 0 {
+            h.wrapping_shl(7) ^ byte ^ (h >> 3) ^ h
+        } else {
+            !((h.wrapping_shl(11) | byte) ^ (h >> 5) ^ h)
+        };
+    }
+    let mut out = h.to_le_bytes();
+    out[0] &= 0xdb;
+    out[3] ^= 1;
+    out
+}
+
+// Branch-5 MD5-skeleton constants, transcribed from the maintainer's
+// fanqie-apk `work/f13_v5_full.py` (findings §8.1; IV/FINAL/K/PAD
+// share lineage with the old branch-2 variant).
+const F13_MD5_IV: [u32; 4] = [0x79e0_f2fb, 0xc8b5_2570, 0xebc2_f8cd, 0x7c10_4d93];
+const F13_MD5_FINAL: [u32; 4] = [0x19be_4866, 0xe859_86b4, 0xe19b_326e, 0x71d1_d7d4];
+const F13_MD5_PAD: [u8; 8] = [0x84, 0x96, 0x77, 0x9d, 0xd4, 0x15, 0x0b, 0xf8];
+const F13_MD5_K: [u32; 64] = [
+    0xa7ae_fe20,
+    0x7149_f1d6,
+    0x47e4_ca07,
+    0xe9b5_8f67,
+    0x93b9_24de,
+    0xc614_d0f5,
+    0x38af_e0ef,
+    0xb2bb_ad73,
+    0xe244_44c3,
+    0x9d3a_ec9b,
+    0xdf7b_37e4,
+    0xd8b1_6d40,
+    0xf8ac_31b8,
+    0x76b9_a90b,
+    0x31d8_33ee,
+    0x953f_ce64,
+    0x6a6b_2b48,
+    0x8c13_8276,
+    0x6d24_a010,
+    0x18da_124b,
+    0xbbeb_82ee,
+    0x39f7_ea56,
+    0x149f_4fe1,
+    0x2299_46bc,
+    0x0327_f309,
+    0xf4f5_0e66,
+    0x62d5_69aa,
+    0x7841_9f92,
+    0x4db0_88a7,
+    0x7430_a018,
+    0xf31d_88f4,
+    0x2f4e_d651,
+    0x9b13_fe59,
+    0x45c5_910d,
+    0x374b_f0ec,
+    0xd5a5_b69e,
+    0xefac_eb16,
+    0x714f_4811,
+    0x4c98_233b,
+    0xc9e6_e7b1,
+    0xd062_3b3f,
+    0xdf5e_4f6f,
+    0xccb3_1244,
+    0xadda_b856,
+    0x6faf_9c9e,
+    0x6280_4e10,
+    0x6fa7_e29d,
+    0x7e42_9d51,
+    0xcdb3_1e01,
+    0xb339_e419,
+    0xe497_a8a3,
+    0xebec_a6bc,
+    0x1746_cd57,
+    0xfbf4_f54a,
+    0xd5ea_2a8b,
+    0xb4f0_2ed2,
+    0x0512_b192,
+    0xefad_4d29,
+    0xd59b_ec05,
+    0x2a14_36e2,
+    0xfaea_73c1,
+    0x1ebd_bae8,
+    0x8ff2_57bd,
+    0x2d59_351d,
+];
+const F13_MD5_ORDER: [usize; 64] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 10, 5, 14, 3, 4, 15, 13, 6, 1, 12, 8,
+    9, 7, 11, 2, 8, 10, 3, 1, 14, 3, 7, 2, 5, 0, 13, 9, 11, 4, 15, 12, 8, 9, 15, 10, 2, 6, 5, 13,
+    13, 1, 7, 3, 11, 14, 4, 12,
+];
+const F13_MD5_SHIFT: [u32; 64] = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
+    21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+
+/// Branch-5 f13 head: MD5-skeleton compression over
+/// query_sm3 || body_md5 || le32(ts) with ts-rotated constants.
+fn f13_head_md5(query_hash: &[u8; 32], body_md5: &[u8; 16], ts: u32) -> [u8; 16] {
+    let mut input = [0u8; 52];
+    input[..32].copy_from_slice(query_hash);
+    input[32..48].copy_from_slice(body_md5);
+    input[48..].copy_from_slice(&ts.to_le_bytes());
+    let word = |at: usize| u32::from_le_bytes(input[at..at + 4].try_into().expect("word"));
+    let mut pad = [0u8; 8];
+    for (index, byte) in F13_MD5_PAD.iter().enumerate() {
+        pad[index] = byte.rotate_right(ts.wrapping_sub(1) & 7);
+    }
+    let m = [
+        word(36),
+        word(32),
+        u32::from_le_bytes(pad[..4].try_into().expect("pad word")),
+        word(24),
+        word(40),
+        word(28),
+        u32::from_le_bytes(pad[4..].try_into().expect("pad word")),
+        word(44),
+        word(0),
+        word(4),
+        word(8),
+        0x1a0,
+        word(48),
+        word(16),
+        word(20),
+        word(12),
+    ];
+    let iv = F13_MD5_IV.map(|value| value.rotate_right(ts.wrapping_add(2) & 31));
+    let (mut a, mut b, mut c, mut d) = (iv[0], iv[1], iv[2], iv[3]);
+    for index in 0..64 {
+        let f = match index / 16 {
+            0 => d ^ (b & (c ^ d)),
+            1 => c ^ (d & (b ^ c)),
+            2 => b ^ c ^ d,
+            _ => c ^ (b | !d),
+        };
+        let k = F13_MD5_K[index].rotate_right(ts.wrapping_add(3 + (index / 16) as u32) & 31);
+        let x = a
+            .wrapping_add(f)
+            .wrapping_add(m[F13_MD5_ORDER[index]])
+            .wrapping_add(k);
+        (a, b, c, d) = (d, b.wrapping_add(x.rotate_left(F13_MD5_SHIFT[index])), b, c);
+    }
+    let state = [a, b, c, d];
+    let mut out = [0u8; 16];
+    for index in 0..4 {
+        let value = iv[index].wrapping_add(state[index])
+            ^ F13_MD5_FINAL[index].rotate_right(ts.wrapping_add(8) & 31);
+        out[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
+/// Body digest as f13 sees it: absent/empty body is sixteen zero
+/// bytes, not md5("") (findings §8.1).
+fn body_md5(body: Option<&[u8]>) -> [u8; 16] {
+    match body {
+        Some(bytes) if !bytes.is_empty() => md5_bytes(bytes),
+        _ => [0; 16],
+    }
+}
+
+/// Pick the signing ts nearest `ts` whose f13 branch is one of the
+/// two recovered variants (5 or 12), searching offsets
+/// 0, +1, -1, +2, -2, ... up to ±16 seconds. With 2 of 16 branches
+/// acceptable, ±16 virtually always finds one; if none does, the
+/// original ts is returned and f13 keeps an unrecovered-branch
+/// head, which live probing showed the upstream currently accepts.
+/// All headers and x-ss-req-ticket use the returned ts, so the
+/// envelope stays self-consistent; the query itself is untouched.
+pub(crate) fn poll_ts(query: &str, body: Option<&[u8]>, ts: i64) -> i64 {
+    let query_hash = super::sm3::sm3_hash(query.as_bytes());
+    let digest = body_md5(body);
+    let acceptable = |candidate: i64| {
+        matches!(
+            branch_iv(&query_hash, &digest, candidate as u32) & 15,
+            5 | 12
+        )
+    };
+    if acceptable(ts) {
+        return ts;
+    }
+    for offset in 1..=16i64 {
+        if acceptable(ts + offset) {
+            return ts + offset;
+        }
+        if acceptable(ts - offset) {
+            return ts - offset;
+        }
+    }
+    ts
+}
+
 /// The medusa plaintext message. Field layout follows the captured
 /// samples (findings §4.3); values the emulation left empty
 /// (`!notset!` / -999999 sentinels) are filled from the real device
@@ -144,7 +367,7 @@ fn medusa_message(
     now_ms: i64,
 ) -> (Vec<u8>, [u8; 32], [u8; 20]) {
     let query_hash = super::sm3::sm3_hash(query.as_bytes());
-    let f13 = hash_f13_v5(&query_hash, body_md5, ts);
+    let f13 = f13(&query_hash, body_md5, ts);
     let dev = DeviceProfile::from_query(query);
     let started_ms = process_started_ms(now_ms);
     let app_id = aid.to_string();
@@ -282,15 +505,10 @@ pub(crate) fn generate_at(
 ) -> Vec<(String, String)> {
     let ts_u32 = ts as u32;
     // No body hashes as sixteen zero bytes in this profile, not
-    // md5(""): with a zero body the sample f13 folded half reproduces
-    // exactly on the two samples whose branch_iv is 12 (the branch the
-    // playback port's hash_f13_v5 constants are tuned for). The other
-    // branches and the f13 tail word do not yet reproduce; that gap is
-    // documented in the golden test and awaits live verification.
-    let body_md5 = match body {
-        Some(bytes) if !bytes.is_empty() => md5_bytes(bytes),
-        _ => [0; 16],
-    };
+    // md5("") (findings §8.1). The Manager's production path polls ts
+    // onto f13 branch 5/12 before calling here; this deterministic
+    // entry signs exactly the ts it is given.
+    let body_md5 = body_md5(body);
     let (message, query_hash, f13) =
         medusa_message(query, &body_md5, ts_u32, aid, &entropy, now_ms);
     // The envelope only fails on a too-short message, which our fixed
@@ -484,18 +702,32 @@ mod tests {
             // query_hash is sm3(query): field 14 of every sample is its
             // first six bytes (b99a120f18a8 for this query).
             assert_eq!(hex::encode(&query_hash[..6]), "b99a120f18a8");
-            // Field 13: hash_f13_v5 over a zero body reproduces the
-            // folded half on s0/s2 (branch_iv == 12, the branch the
-            // playback constants are tuned for) but not s1/s3, and the
-            // tail word never matches yet. Pin the current state so a
-            // future branch-aware f13 has to update this test, and use
-            // the sample's own f13 for the envelope check below.
-            let computed = hash_f13_v5(&query_hash, &[0; 16], sample.ts as u32);
+            // Field 13: s0/s2 are branch 12, so the full 20 bytes
+            // reproduce; s1 (branch 2) / s3 (branch 11) keep a wrong
+            // head (parameters unrecovered) but the common tail now
+            // matches. Pin both states; production polling avoids
+            // the unrecovered branches entirely.
+            let computed = f13(&query_hash, &[0; 16], sample.ts as u32);
             if index % 2 == 0 {
-                assert_eq!(
+                assert_eq!(hex::encode(computed), sample.f13_hex, "s{index} f13");
+            } else {
+                assert_ne!(
                     hex::encode(&computed[..16]),
                     &sample.f13_hex[..32],
-                    "s{index} f13 folded"
+                    "s{index} f13 head still unrecovered"
+                );
+                // The tail function itself is exact: applied to the
+                // sample's own head it reproduces the sample tail
+                // (our computed tail differs only because it is
+                // derived from the wrong head).
+                let sample_head: [u8; 16] = hex::decode(&sample.f13_hex[..32])
+                    .expect("sample head hex")
+                    .try_into()
+                    .expect("head is 16 bytes");
+                assert_eq!(
+                    hex::encode(f13_tail(&sample_head)),
+                    &sample.f13_hex[32..],
+                    "s{index} f13 tail"
                 );
             }
             let f13: [u8; 20] = hex::decode(sample.f13_hex)
@@ -515,6 +747,94 @@ mod tests {
             )
             .expect("envelope");
             assert_eq!(medusa, sample.medusa, "s{index} medusa");
+        }
+    }
+
+    // Native f13 samples for all 16 branches (fanqie-apk
+    // work/f13_native_samples.json): same QUERY, zero body, ts swept
+    // until each branch appeared once.
+    const F13_SAMPLES: [(u32, i64, &str); 16] = [
+        (0, 1700000015, "1eec5f1038dc5c69cf4bcc0f20ee5b3090891fa2"),
+        (1, 1700000002, "3449c28e7245f9fb12c1c4c6a118bd5dd8b1f0de"),
+        (2, 1700000021, "8cfe8578432029e96cb5c52411b0c9fbda6af959"),
+        (3, 1700000024, "fda3eab082e78b9b5104960340fadfd9cae2dfdf"),
+        (4, 1700000012, "59e1480c94544f54edc856916a6e2a875abcd8b1"),
+        (5, 1700000001, "39a3f9263b3751b9ac4e0f04a9d6f9a383c1bdf4"),
+        (6, 1700000022, "0bcef795868ca125ce2670cc04efff719234efc1"),
+        (7, 1700000013, "6be6038bb5b432b357d080c32d1e733c0023500b"),
+        (8, 1700000018, "674363e8c7786efa1d97c54b9e8a58d55b847896"),
+        (9, 1700000009, "5fd7fea94961e6efa69bbf00e063f4e741abfb12"),
+        (10, 1700000030, "173b9c8f1071de88379d8e015d310f01493eb852"),
+        (11, 1700000019, "7a0d22ba3f91612564c8baa2afbc68a189e04964"),
+        (12, 1700000007, "9c8f231d7f5ee8734ed05db2f2024a0d88166e9a"),
+        (13, 1700000010, "51ecde3d0c48dabd1dfc9eca3798b79bd322bdb0"),
+        (14, 1700000039, "1cf0c082496cebd0ed03e66a02f64cbbcb5e0166"),
+        (15, 1700000016, "632d13d515959a884287b42bce94780049cabce9"),
+    ];
+
+    #[test]
+    fn f13_tail_matches_all_sixteen_native_branches() {
+        let query_hash = super::super::sm3::sm3_hash(QUERY.as_bytes());
+        for (branch, ts, f13_hex) in F13_SAMPLES {
+            assert_eq!(
+                branch_iv(&query_hash, &[0; 16], ts as u32) & 15,
+                branch,
+                "branch {branch} selector"
+            );
+            let sample: [u8; 20] = hex::decode(f13_hex)
+                .expect("sample f13 hex")
+                .try_into()
+                .expect("f13 is 20 bytes");
+            let head: [u8; 16] = sample[..16].try_into().expect("head");
+            assert_eq!(
+                hex::encode(f13_tail(&head)),
+                &f13_hex[32..],
+                "branch {branch} tail"
+            );
+            // Branches 5 and 12 reproduce in full; the rest keep a
+            // wrong head until their VM parameters are recovered.
+            let computed = f13(&query_hash, &[0; 16], ts as u32);
+            if matches!(branch, 5 | 12) {
+                assert_eq!(hex::encode(computed), f13_hex, "branch {branch} full f13");
+            } else {
+                assert_ne!(
+                    hex::encode(&computed[..16]),
+                    &f13_hex[..32],
+                    "branch {branch} head still unrecovered"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn poll_ts_lands_on_a_recovered_branch_with_minimal_offset() {
+        let query_hash = super::super::sm3::sm3_hash(QUERY.as_bytes());
+        for (body, digest) in [(None, [0; 16]), (Some(&b"{}"[..]), md5_bytes(b"{}"))] {
+            for ts in 1_700_000_000..1_700_000_200i64 {
+                let picked = poll_ts(QUERY, body, ts);
+                assert!((picked - ts).abs() <= 16, "offset bound at {ts}");
+                let branch = branch_iv(&query_hash, &digest, picked as u32) & 15;
+                assert!(
+                    matches!(branch, 5 | 12),
+                    "ts {ts} -> {picked} branch {branch}"
+                );
+                // Minimal: no strictly nearer candidate (in the
+                // 0, +1, -1, ... search order) is acceptable.
+                let order: Vec<i64> = std::iter::once(0)
+                    .chain((1..=16i64).flat_map(|offset| [offset, -offset]))
+                    .collect();
+                let picked_at = order
+                    .iter()
+                    .position(|offset| ts + offset == picked)
+                    .expect("picked within search order");
+                for offset in &order[..picked_at] {
+                    let nearer = branch_iv(&query_hash, &digest, (ts + offset) as u32) & 15;
+                    assert!(
+                        !matches!(nearer, 5 | 12),
+                        "ts {ts} nearer {offset} branch {nearer}"
+                    );
+                }
+            }
         }
     }
 
