@@ -108,7 +108,8 @@ V5 播放签名：
 | `LICENSE_ID` | `1394812046` | `src/sign/v041003.rs` |
 | medusa `SIGN_KEY` / `MARKER` | fanqie 版 32B（`abd3c178…`）/ `0x99` | 同上 |
 | gorgon key / 版本字 | `[74,0,22,rnd1,71,108,0,rnd0]` / `0x040A0300` | 同上 + `src/sign/gorgon.rs` |
-| 开关与 aid 分支 | `SignProfile`，无 aid 与注册保持旧签名 | `src/sign/mod.rs`、`src/device/register.rs` |
+| 开关与 aid 分支 | `SignProfile`；1967/8662 按 app 常数走 6 头（含注册），无 aid 发 X-Neptune | `src/sign/mod.rs`、`src/device/register.rs` |
+| 8662 常数 | SIGN_KEY `b23c2a47…` / license `646637794` / marker `0xca` / gorgon `0x04060400` | `src/sign/v5.rs`（播放共用） |
 
 配方来源：维护者 fanqie-apk 逆向成果（APK 7.4.7.32
 `libmetasec_ml.so` v04.10.03 Unicorn 仿真逐字节复现）。启用后

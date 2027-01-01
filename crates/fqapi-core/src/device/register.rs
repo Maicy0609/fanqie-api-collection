@@ -245,13 +245,12 @@ impl Registrar {
 
     fn build(mock_origin: Option<String>) -> Result<Self, String> {
         let mut sign = Manager::new();
-        // registerKey signs with x-gorgon enabled.
+        // registerKey signs with x-gorgon enabled (legacy envelope).
         sign.enable_gorgon = true;
-        // Registration stays on the legacy profile even when the main
-        // chain opts into v04.10.03: the native signer's aid branch is
-        // for business requests, and the register flow's acceptance of
-        // the new envelope is unverified.
-        sign.profile = crate::sign::SignProfile::Legacy;
+        // No profile pin: the native signer has no separate
+        // registration chain, so with FQ_SIGN_PROFILE=v041003 the
+        // aid-carrying registration URLs get the same six headers
+        // as business requests (fanqie-apk findings §9.1).
         Ok(Registrar {
             http: HttpTransport::new(30)?,
             sign,
@@ -543,7 +542,17 @@ impl Registrar {
         let post_json =
             serde_json::to_vec(&json!({ "content": content })).map_err(|e| e.to_string())?;
         let compressed = gzip(&post_json);
-        let sig_headers = self.sign.generate_headers(&param_string, Some(&compressed));
+        let sig_headers = self.sign.generate_headers_with_opts(
+            &param_string,
+            Some(&compressed),
+            &crate::sign::HeaderOpts {
+                // The official caller adds the uppercase MD5 stub on
+                // registration surfaces (findings §9.1); legacy keeps
+                // its historical lowercase stub.
+                stub_uppercase: self.sign.profile == crate::sign::SignProfile::V041003,
+                ..Default::default()
+            },
+        );
 
         let mut last_err = String::new();
         for _attempt in 0..3 {
