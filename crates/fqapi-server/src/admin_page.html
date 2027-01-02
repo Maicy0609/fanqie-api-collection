@@ -33,7 +33,8 @@
     --warn: #b54708;
     --warn-soft: rgba(181, 71, 8, .12);
     --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 4px 16px rgba(16, 24, 40, .05);
-    --radius: 14px;
+    --radius: 16px;
+    --content-max: 1240px;
     /* 设计令牌：4/8 间距节奏与统一动效（参考 ui-ux-pro-max-skill 的
        quick-reference 清单，MIT，nextlevelbuilder/ui-ux-pro-max-skill；
        仅取设计原则，实现自写） */
@@ -129,7 +130,7 @@
     padding-top: env(safe-area-inset-top);
   }
   .topbar-inner {
-    max-width: 1080px; margin: 0 auto;
+    max-width: var(--content-max); margin: 0 auto;
     padding: 12px calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   }
@@ -145,7 +146,7 @@
   .pill.bad { color: var(--bad); border-color: var(--bad); background: var(--bad-soft); }
   /* ---------- 分区导航 ---------- */
   nav.tabs {
-    max-width: 1080px; margin: 0 auto;
+    max-width: var(--content-max); margin: 0 auto;
     padding: 8px calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
     display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
   }
@@ -166,9 +167,9 @@
   nav.tabs a.active::after { transform: scaleX(1); }
   /* ---------- 主体 ---------- */
   main {
-    max-width: 1080px; margin: 0 auto;
-    padding: 20px calc(16px + env(safe-area-inset-right))
-             calc(72px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    max-width: var(--content-max); margin: 0 auto; width: 100%;
+    padding: 24px calc(clamp(16px, 3vw, 40px) + env(safe-area-inset-right))
+             calc(72px + env(safe-area-inset-bottom)) calc(clamp(16px, 3vw, 40px) + env(safe-area-inset-left));
   }
   @keyframes rise {
     from { opacity: 0; transform: translateY(14px); }
@@ -176,7 +177,7 @@
   }
   section.panel {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    box-shadow: var(--shadow); padding: 20px; margin-bottom: 20px;
+    box-shadow: var(--shadow); padding: 24px; margin-bottom: 24px;
     scroll-margin-top: 118px;
     animation: rise .45s cubic-bezier(.22, .8, .32, 1) both;
   }
@@ -185,22 +186,22 @@
   section.panel:nth-of-type(3) { animation-delay: .12s; }
   section.panel:nth-of-type(4) { animation-delay: .17s; }
   section.panel:nth-of-type(5) { animation-delay: .22s; }
-  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 14px; }
-  .panel-head h2 { font-size: 16px; margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 9px; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
+  .panel-head h2 { font-size: 18px; line-height: 1.35; margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 9px; }
   .panel-head h2::before {
     content: ""; width: 4px; height: 18px; border-radius: 2px; background: var(--accent); flex: none;
   }
   .panel-head .desc { color: var(--muted); font-size: 12px; }
   /* ---------- 概览卡片 ---------- */
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 20px; }
   .card {
     background: var(--surface-2); border: 1px solid var(--border);
-    border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px;
+    border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 8px; min-height: 136px;
     min-width: 0; transition: transform .2s, border-color .2s;
   }
   .card:hover { transform: translateY(-2px); border-color: var(--accent); }
   .card .label { color: var(--muted); font-size: 12px; font-weight: 600; }
-  .card strong { font-size: 22px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .card strong { font-size: 28px; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   /* ---------- Cookie 大状态 ---------- */
   /* 单个状态横幅：有效性结论 + 探测细节都在这一块里，不再叠第二个提示框 */
   .cookie-banner {
@@ -293,7 +294,7 @@
   @media (min-width: 860px) { .steps { grid-template-columns: 1fr 1fr; align-items: start; } }
   .step {
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
-    padding: 18px; transition: border-color .2s;
+    padding: 24px; transition: border-color .2s;
   }
   .step:hover { border-color: var(--accent); }
   .step h3 { font-size: 15px; margin: 0 0 8px; }
@@ -375,7 +376,7 @@
     border-radius: 3px; background: var(--border); margin-left: 8px; overflow: hidden; }
   .usebar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
   @media (min-width: 1024px) {
-    .shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); align-items: start; }
+    .shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); align-items: start; }
     .sidebar {
       display: flex; flex-direction: column; gap: 6px;
       position: sticky; top: 0; height: 100dvh; overflow-y: auto;
@@ -399,9 +400,9 @@
     .sidebar .foot .ver { color: var(--muted); font-size: 12px; }
     /* 顶栏只剩标题与操作；导航/状态在侧边栏 */
     .topbar-inner, nav.tabs { max-width: none; }
-    .content .topbar-inner { padding: 16px 24px 12px; }
+    .content .topbar-inner { padding: 16px clamp(24px, 3vw, 40px) 12px; }
     .content nav.tabs { display: none; }
-    main { max-width: none; padding: 20px 24px calc(40px + env(safe-area-inset-bottom)); }
+    main { padding: 24px clamp(24px, 3vw, 40px) calc(48px + env(safe-area-inset-bottom)); }
     #dashboard { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 20px; }
     #dashboard > section.panel { margin-bottom: 0; scroll-margin-top: 84px; }
     #sec-overview { grid-column: span 12; }
@@ -409,12 +410,13 @@
     #sec-cookie { grid-column: span 5; }
     #sec-tokens { grid-column: span 5; }
     #sec-history { grid-column: span 7; }
-    #sec-cookie .steps { grid-template-columns: 1fr; }
+    #sec-cookie .steps { grid-template-columns: 1fr 1fr; }
+    #sec-tokens form, #sec-tokens .table-wrap { max-width: 880px; }
     .grid { grid-template-columns: repeat(4, 1fr); }
   }
   @media (min-width: 1024px) and (max-width: 1280px) {
     #sec-devices, #sec-cookie, #sec-tokens, #sec-history { grid-column: span 6; }
-    .grid { grid-template-columns: repeat(2, 1fr); }
+    #sec-cookie .steps { grid-template-columns: 1fr; }
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
@@ -429,12 +431,14 @@
   /* ---------- 分区单页：一次只显示一个分区 ---------- */
   #dashboard > section.panel[hidden] { display: none !important; }
   @media (min-width: 1024px) {
-    #dashboard { display: block; max-width: 980px; }
+    #dashboard { display: block; width: 100%; }
+    #dashboard > section.panel { width: 100%; }
     #dashboard > section.panel { grid-column: auto; }
     .grid { grid-template-columns: repeat(4, 1fr); }
   }
   /* ---------- 手机/平板：底部菜单栏 ---------- */
   @media (max-width: 1023px) {
+    .grid { grid-template-columns: repeat(2, 1fr); }
     body:not(.logged-out) main {
       padding-bottom: calc(92px + env(safe-area-inset-bottom));
     }

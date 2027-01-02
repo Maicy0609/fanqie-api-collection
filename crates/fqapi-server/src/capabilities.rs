@@ -14,21 +14,21 @@ pub const PROTOCOL_VERSION: &str = "2.0";
 pub const MANIFEST_VERSION: u32 = 2;
 
 pub const CAPABILITIES: &[&str] = &[
-    "home",
-    "discover",
     "search",
-    "categories",
+    "home",
     "rankings",
+    "discover",
+    "categories",
     "detail",
-    "chapters",
     "content",
-    "bookReviews",
-    "chapterReviews",
-    "commentReplies",
+    "chapters",
     "audio",
+    "comic",
     "drama",
     "motion_comic",
-    "comic",
+    "bookReviews",
+    "commentReplies",
+    "chapterReviews",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

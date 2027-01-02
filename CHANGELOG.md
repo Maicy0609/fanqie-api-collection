@@ -11,6 +11,10 @@
 
 ### Changed
 
+- 管理页宽屏布局：内容区 980px 贴左改为 1240px 居中限宽、左右留白对称，概览卡
+  四列等宽、间距舒展，间距与字号层级按 8pt 网格统一；1920/1366/768/390
+  四档与深浅主题截图量测验证。
+
 - 文档分类整理：历史分析三篇（PORTING-ANALYSIS、backend-analysis、
   CLIENT-MIGRATION）归档至 `docs/archive/`，现行手册保留 `docs/`
   一级并新增 `docs/README.md` 索引；删除 `PROTEST-2026-12-05.md`，
