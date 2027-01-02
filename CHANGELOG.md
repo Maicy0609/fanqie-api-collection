@@ -9,6 +9,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **设备补池失败退避**：自动补池注册失败后指数退避（封顶 60 秒，
+  成功清零），窗口内不再每请求触发注册；管理页 device_pool 状态
+  新增 `retry_after_seconds`。`devices` 计数改为可用设备数
+  （`secret_key` 须 32 位十六进制），空/坏 key 条目不再让
+  `/healthz`、`/readyz` 误报就绪。行为参考 ui70/novel-core
+  `3907382`（GPL-3.0），独立实现。
+
 ### Added
 
 - 文档补记 ECDH 适用范围：仅小说图文单章面 `reader/content/v1`，

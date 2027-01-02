@@ -230,6 +230,11 @@ async fn get_never_delivers_a_device_without_a_secret_key() {
     assert!(err.contains("no secret key"), "unexpected error: {err}");
     assert_eq!(
         pool.count().await,
+        0,
+        "count() reports ready devices; keyless entries do not count"
+    );
+    assert_eq!(
+        pool.devices().await.len(),
         MIN_POOL_SIZE,
         "the failed replacement is put back so the pool is no worse off"
     );
