@@ -110,3 +110,7 @@ docs/                 # API / OPERATIONS / DEVELOPMENT / UPSTREAM 等手册
 ## 许可
 
 GPL-3.0，ch6vip/fqapp 衍生作品，见 `NOTICE` 与 `LICENSE`；分发二进制/镜像须按 GPL-3.0 §6 提供对应源码。与内容提供方无隶属关系；不内置内容库，部署者自行评估缓存存储与分发责任。
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=Maicy0609/fanqie-api-collection&type=Date)](https://www.star-history.com/#Maicy0609/fanqie-api-collection&Date)
