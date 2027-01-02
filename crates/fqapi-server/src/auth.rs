@@ -105,7 +105,10 @@ pub async fn require_token(
         "auth refused status=401 reason=bad_token path={}",
         fqapi_core::core_log::sanitize_log_text(&path, 200)
     );
-    json_error(StatusCode::UNAUTHORIZED, "missing or invalid API token")
+    json_error(
+        StatusCode::UNAUTHORIZED,
+        "a valid API token is required for this route",
+    )
 }
 
 fn needs_token(path: &str, anonymous_read: bool) -> bool {

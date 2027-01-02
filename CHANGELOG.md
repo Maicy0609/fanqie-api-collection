@@ -9,6 +9,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **短剧弹幕改走视频面 transport**：弹幕列表属短视频客户端，
+  阅读面（aid=1967）打它 HTTP 200 但 Code=110001 无数据；改走
+  aid=8662 播放袋 + fqnovela host，body 补 aid/compliance_status/
+  恒发 cursor/guide types，时长缺省给一小时窗口、超一天 clamp
+  （借鉴 ui70/novel-core 4b68c51，GPL-3.0，代码自写）。
+
 ### Added
 
 - 文档补记 ECDH 适用范围：仅小说图文单章面 `reader/content/v1`，
