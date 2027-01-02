@@ -166,6 +166,49 @@ pub struct Device {
     pub registered_version_code: String,
 }
 
+impl Device {
+    /// Whether this entry can actually sign/decrypt: `secret_key` is the
+    /// 32-hex-digit registerKey result. An empty or malformed key still
+    /// occupies a pool slot, but counting it as ready makes health probes
+    /// report a pool that cannot serve decrypting requests.
+    pub fn usable(&self) -> bool {
+        self.secret_key.len() == 32 && self.secret_key.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+}
+
+/// Exponential cool-down after a failed background refill.
+///
+/// Without it, a pool below `MIN_POOL_SIZE` re-triggers a registration
+/// round on every request while upstream is refusing or unreachable -
+/// a retry storm that also raises the account's risk exposure. The
+/// window doubles per consecutive failure (1s, 2s, 4s, ...) capped at
+/// 60s, and any successful refill clears it. Behaviour reference:
+/// ui70/novel-core 3907382 (GPL-3.0), implemented independently.
+#[derive(Debug, Default)]
+struct RefillBackoff {
+    failures: u32,
+    retry_at: Option<Instant>,
+}
+
+impl RefillBackoff {
+    fn retry_after(&self, now: Instant) -> Option<Duration> {
+        self.retry_at
+            .and_then(|at| at.checked_duration_since(now))
+            .filter(|left| !left.is_zero())
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        let secs = (1u64 << self.failures.min(6)).min(60);
+        self.retry_at = Some(now + Duration::from_secs(secs));
+    }
+
+    fn record_success(&mut self) {
+        self.failures = 0;
+        self.retry_at = None;
+    }
+}
+
 /// The on-disk JSON shape (mirrors device_pool.json).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct PoolFile {
@@ -198,6 +241,8 @@ pub struct DevicePool {
     /// Serializes pool-size maintenance while network registration is in flight.
     /// `Arc` so a background top-up can own the lock while it runs.
     maintenance_lock: Arc<Mutex<()>>,
+    /// Cool-down gate for automatic refills after registration failures.
+    refill_backoff: std::sync::Mutex<RefillBackoff>,
     /// Serializes the final file commit against retirement.
     commit: Arc<CommitGate>,
 }
@@ -402,6 +447,7 @@ impl DevicePool {
             },
             register_lock: Mutex::new(()),
             maintenance_lock: Arc::new(Mutex::new(())),
+            refill_backoff: std::sync::Mutex::new(RefillBackoff::default()),
             commit: Arc::new(CommitGate::new()),
         }))
     }
@@ -420,7 +466,7 @@ impl DevicePool {
             s.devices.sort_by(|a, b| a.last_used.cmp(&b.last_used));
             s.devices
                 .iter()
-                .find(|device| device.device_id != device_id && !device.secret_key.is_empty())
+                .find(|device| device.device_id != device_id && device.usable())
                 .cloned()
         };
         picked.ok_or_else(|| format!("no alternate device besides {device_id}"))
@@ -436,7 +482,8 @@ impl DevicePool {
     pub async fn get(self: &Arc<Self>) -> Result<Device, String> {
         let (empty, below_min) = {
             let s = self.state.lock().await;
-            (s.devices.is_empty(), s.devices.len() < MIN_POOL_SIZE)
+            let ready = s.devices.iter().filter(|d| d.usable()).count();
+            (ready == 0, ready < MIN_POOL_SIZE)
         };
         let mut refill_err = None;
         if empty {
@@ -455,7 +502,13 @@ impl DevicePool {
         let mut dev = {
             let mut s = self.state.lock().await;
             s.devices.sort_by(|a, b| a.last_used.cmp(&b.last_used));
-            match s.devices.first().cloned() {
+            match s
+                .devices
+                .iter()
+                .find(|d| d.usable())
+                .or_else(|| s.devices.first())
+                .cloned()
+            {
                 Some(dev) => dev,
                 None => {
                     return Err(match refill_err {
@@ -466,7 +519,7 @@ impl DevicePool {
             }
         };
 
-        if dev.secret_key.is_empty() {
+        if !dev.usable() {
             let _maintenance = self.maintenance_lock.lock().await;
             let current = {
                 self.state
@@ -478,7 +531,7 @@ impl DevicePool {
                     .cloned()
             };
             match current {
-                Some(current) if !current.secret_key.is_empty() => dev = current,
+                Some(current) if current.usable() => dev = current,
                 Some(current) => {
                     self.state
                         .lock()
@@ -492,7 +545,7 @@ impl DevicePool {
                     // "bad secret key" and persists the bad device, so mirror
                     // the `replace_failed` guard and fail instead.
                     let new_dev = match self.register_one().await {
-                        Ok(device) if !device.secret_key.is_empty() => device,
+                        Ok(device) if device.usable() => device,
                         Ok(_) => {
                             self.state.lock().await.devices.push(current);
                             return Err(
@@ -517,7 +570,7 @@ impl DevicePool {
                     dev = s
                         .devices
                         .iter()
-                        .find(|device| !device.secret_key.is_empty())
+                        .find(|device| device.usable())
                         .cloned()
                         .ok_or_else(|| "device pool has no usable device".to_string())?;
                 }
@@ -587,7 +640,7 @@ impl DevicePool {
         const MAX_ATTEMPTS: usize = 5;
         for attempt in 1..=MAX_ATTEMPTS {
             match self.register_one().await {
-                Ok(nd) if !nd.secret_key.is_empty() => {
+                Ok(nd) if nd.usable() => {
                     let previous = {
                         let mut s = self.state.lock().await;
                         match s.devices.iter().position(|d| d.device_id == device_id) {
@@ -683,16 +736,35 @@ impl DevicePool {
 
     /// Reports pool counts for the device_pool admin view and /health.
     pub async fn status(&self) -> serde_json::Value {
-        let count = self.state.lock().await.devices.len();
+        let count = self.count().await;
         serde_json::json!({
             "android_count": count,
             "min_pool_size": MIN_POOL_SIZE,
             "max_pool_size": MAX_POOL_SIZE,
+            "retry_after_seconds": self.refill_retry_after().as_secs(),
         })
     }
 
+    /// Ready devices: entries whose `secret_key` can actually sign and
+    /// decrypt. This is what `/health` reports as `devices`, so a pool
+    /// full of keyless entries no longer reads as healthy.
     pub async fn count(&self) -> usize {
-        self.state.lock().await.devices.len()
+        self.state
+            .lock()
+            .await
+            .devices
+            .iter()
+            .filter(|d| d.usable())
+            .count()
+    }
+
+    /// Remaining automatic-refill cool-down, zero when a refill may run.
+    fn refill_retry_after(&self) -> Duration {
+        self.refill_backoff
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retry_after(Instant::now())
+            .unwrap_or_default()
     }
 
     /// A copy of the pooled devices, in pool order.
@@ -730,7 +802,7 @@ impl DevicePool {
                 // a pool slot under MAX_POOL_SIZE and counts as healthy in
                 // `status()`, while every decrypting request against it fails,
                 // so it is reported as an error instead of admitted.
-                Ok(dev) if !dev.secret_key.is_empty() => {
+                Ok(dev) if dev.usable() => {
                     let mut s = self.state.lock().await;
                     s.devices.push(dev);
                 }
@@ -751,8 +823,9 @@ impl DevicePool {
     /// `MIN_POOL_SIZE`.
     async fn missing_devices(&self) -> usize {
         let s = self.state.lock().await;
+        let ready = s.devices.iter().filter(|d| d.usable()).count();
         MIN_POOL_SIZE
-            .saturating_sub(s.devices.len())
+            .saturating_sub(ready)
             .min(MAX_POOL_SIZE.saturating_sub(s.devices.len()))
     }
 
@@ -774,6 +847,9 @@ impl DevicePool {
     /// at most one top-up is outstanding, and the lock is released even if the
     /// task unwinds.
     fn schedule_refill(self: &Arc<Self>) {
+        if !self.refill_retry_after().is_zero() {
+            return;
+        }
         let Ok(maintenance) = Arc::clone(&self.maintenance_lock).try_lock_owned() else {
             return;
         };
@@ -791,8 +867,36 @@ impl DevicePool {
     async fn refill_to_min(&self) -> Result<(), String> {
         let need = self.missing_devices().await;
         if need == 0 {
+            self.refill_backoff
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .record_success();
             return Ok(());
         }
+        if let Some(left) = self
+            .refill_backoff
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retry_after(Instant::now())
+        {
+            return Err(format!(
+                "device refill cooling down, retry after {}s",
+                left.as_secs().max(1)
+            ));
+        }
+        let result = self.refill_to_min_inner(need).await;
+        let mut backoff = self
+            .refill_backoff
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &result {
+            Ok(()) => backoff.record_success(),
+            Err(_) => backoff.record_failure(Instant::now()),
+        }
+        result
+    }
+
+    async fn refill_to_min_inner(&self, need: usize) -> Result<(), String> {
         let mut last_err = None;
         for _ in 0..need {
             match self.register_one().await {
@@ -801,7 +905,7 @@ impl DevicePool {
                 // a pool slot under MAX_POOL_SIZE and counts as healthy in
                 // `status()`, while every decrypting request against it fails,
                 // so it is reported as an error instead of admitted.
-                Ok(dev) if !dev.secret_key.is_empty() => {
+                Ok(dev) if dev.usable() => {
                     let mut s = self.state.lock().await;
                     s.devices.push(dev);
                 }
@@ -809,18 +913,16 @@ impl DevicePool {
                 Err(e) => last_err = Some(e),
             }
         }
-        let has_any = {
-            let s = self.state.lock().await;
-            !s.devices.is_empty()
-        };
-        if has_any {
+        if self.missing_devices().await == 0 {
             self.save().await?;
             return Ok(());
         }
-        match last_err {
-            Some(e) => Err(e),
-            None => Ok(()),
+        // Persist whatever did register, but report the shortfall so the
+        // caller arms the cool-down instead of retrying next request.
+        if !self.state.lock().await.devices.is_empty() {
+            let _ = self.save().await;
         }
+        Err(last_err.unwrap_or_else(|| "device refill incomplete".to_string()))
     }
 
     async fn register_one(&self) -> Result<Device, String> {
@@ -910,6 +1012,67 @@ impl DevicePool {
             Err(join) if join.is_cancelled() => Ok(()),
             Err(join) => Err(join.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::{Device, RefillBackoff};
+    use std::time::{Duration, Instant};
+
+    fn device(secret_key: &str) -> Device {
+        Device {
+            device_id: "1".into(),
+            install_id: "2".into(),
+            secret_key: secret_key.into(),
+            platform: "android".into(),
+            status: String::new(),
+            created_time: String::new(),
+            last_used: String::new(),
+            use_count: 0,
+            cdid: String::new(),
+            openudid: String::new(),
+            registered_version_code: String::new(),
+        }
+    }
+
+    #[test]
+    fn usable_requires_exactly_32_hex_digits() {
+        assert!(device("0123456789abcdef0123456789ABCDEF").usable());
+        assert!(!device("").usable());
+        assert!(!device("0123456789abcdef").usable());
+        assert!(!device("0123456789abcdef0123456789abcdeg").usable());
+        assert!(!device("0123456789abcdef0123456789abcdef0").usable());
+    }
+
+    #[test]
+    fn backoff_doubles_caps_and_clears_on_success() {
+        let t0 = Instant::now();
+        let mut backoff = RefillBackoff::default();
+        assert_eq!(backoff.retry_after(t0), None);
+        backoff.record_failure(t0);
+        assert_eq!(backoff.retry_after(t0), Some(Duration::from_secs(2)));
+        assert_eq!(
+            backoff.retry_after(t0 + Duration::from_secs(3)),
+            None,
+            "window expires"
+        );
+        for _ in 0..10 {
+            backoff.record_failure(t0);
+        }
+        assert_eq!(
+            backoff.retry_after(t0),
+            Some(Duration::from_secs(60)),
+            "capped at 60s"
+        );
+        backoff.record_success();
+        assert_eq!(backoff.retry_after(t0), None);
+        backoff.record_failure(t0);
+        assert_eq!(
+            backoff.retry_after(t0),
+            Some(Duration::from_secs(2)),
+            "failure count resets after success"
+        );
     }
 }
 

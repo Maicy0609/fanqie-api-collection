@@ -3,8 +3,8 @@
 //! Both routes are answered without a token: a container or load balancer has
 //! no way to present one, and neither reveals content. They reuse the core's
 //! own `/health` route rather than reading pool state directly, so there is one
-//! definition of the pool-entry count. That count includes entries whose
-//! `secret_key` is empty, so it does not prove every entry is usable.
+//! definition of the ready-device count: entries whose `secret_key` is a
+//! usable 32-hex-digit key. It still does not prove upstream is reachable.
 
 use axum::extract::State;
 use axum::http::{header, StatusCode};
@@ -29,9 +29,9 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Readiness: at least one pool entry. A cold start fills the pool to its
-/// minimum in the background, but this can turn ready after the first entry;
-/// it does not validate that entry's `secret_key`.
+/// Readiness: at least one ready device. A cold start fills the pool to its
+/// minimum in the background, but this can turn ready after the first
+/// usable entry lands.
 pub async fn readyz(State(state): State<AppState>) -> Response {
     match device_report(&state).await {
         Some((devices, body)) if devices > 0 => (
@@ -43,12 +43,10 @@ pub async fn readyz(State(state): State<AppState>) -> Response {
         Some((devices, _)) => (
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::CONTENT_TYPE, JSON_CT)],
-            serde_json::json!({
-                "status": "starting",
-                "devices": devices,
-                "sign_health": state.sign_health.status().as_str(),
-            })
-            .to_string(),
+            format!(
+                "{{\"devices\":{devices},\"status\":\"starting\",\"sign_health\":\"{}\"}}",
+                state.sign_health.status().as_str()
+            ),
         )
             .into_response(),
         None => json_error(StatusCode::INTERNAL_SERVER_ERROR, "health check failed"),
@@ -80,16 +78,21 @@ pub(crate) async fn device_report(state: &AppState) -> Option<(u64, Vec<u8>)> {
 /// is merged here rather than in the core's `/health` route. A payload that
 /// does not parse is passed through untouched.
 fn with_sign_health(state: &AppState, body: Vec<u8>) -> Vec<u8> {
-    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
         return body;
     };
-    if let Some(object) = value.as_object_mut() {
-        object.insert(
-            "sign_health".to_string(),
-            serde_json::Value::String(state.sign_health.status().as_str().to_string()),
-        );
-    }
-    serde_json::to_vec(&value).unwrap_or(body)
+    let (Some(devices), Some(status)) = (
+        value.get("devices").and_then(serde_json::Value::as_u64),
+        value.get("status").and_then(serde_json::Value::as_str),
+    ) else {
+        return body;
+    };
+    format!(
+        "{{\"devices\":{devices},\"status\":{},\"sign_health\":\"{}\"}}",
+        serde_json::to_string(status).unwrap_or_else(|_| "\"ok\"".to_string()),
+        state.sign_health.status().as_str()
+    )
+    .into_bytes()
 }
 
 fn count_devices(body: &[u8]) -> u64 {

@@ -468,9 +468,11 @@ library/history 与书签只读三面（`bookmarks/list|personal-list`、
 
 | 路径 | 语义 |
 |---|---|
-| `GET /healthz` | 进程活着。恒 `200`，带 `{"status":"ok","devices":N,"sign_health":"ok\|degraded\|unknown"}`（签名健康自检结论，见 OPERATIONS） |
-| `GET /readyz` | 池中至少 1 个条目时 `200`，否则 `503 {"status":"starting","devices":0}` |
+| `GET /healthz` | 进程活着。恒 `200`，带 `{"devices":N,"status":"ok","sign_health":"ok\|degraded\|unknown"}`（签名健康自检结论，见 OPERATIONS） |
+| `GET /readyz` | 池中至少 1 台可用设备时 `200`，否则 `503 {"devices":0,"status":"starting","sign_health":"unknown"}` |
 
-`devices` 是池中条目数，不验证 `secret_key` 是否非空，也不证明上游当前可用。冷启动会
-在后台把池补到最少 5 个条目，但 readyz 可能在第一个条目出现后就转绿。就绪探针请用
+`devices` 是可用设备数（`secret_key` 为 32 位十六进制才计数，空/坏 key 条目不算），
+但不证明上游当前可用。冷启动会在后台把池补到最少 5 台可用设备，readyz 在第一台
+可用设备出现后就转绿；补池注册失败时自动补池指数退避（封顶 60 秒），管理页
+device_pool 状态带 `retry_after_seconds`。就绪探针请用
 `/readyz`，存活探针用 `/healthz`——就绪失败就重启容器是错的。

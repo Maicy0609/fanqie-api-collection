@@ -30,6 +30,12 @@
   校验文件长度，截断文件不再永久供坏图；HEIC/HEIF brand 识别。
   完整性语义借鉴 ui70/novel-core 漫画提交（091b502/33c13a8，
   GPL-3.0），实现自写。
+- **设备补池失败退避**：自动补池注册失败后指数退避（封顶 60 秒，
+  成功清零），窗口内不再每请求触发注册；管理页 device_pool 状态
+  新增 `retry_after_seconds`。`devices` 计数改为可用设备数
+  （`secret_key` 须 32 位十六进制），空/坏 key 条目不再让
+  `/healthz`、`/readyz` 误报就绪。行为参考 ui70/novel-core
+  `3907382`（GPL-3.0），独立实现。
 
 ### Added
 

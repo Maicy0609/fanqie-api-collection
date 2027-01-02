@@ -80,7 +80,7 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
 
 | 现象 | 处置 |
 |---|---|
-| `/readyz` 长期 503、`devices: 0` | 冷启动会在后台把池补到最少 5 个条目，但 readyz 在第一个条目出现后即可转绿。长期为 0 时看 `rust.log` 的注册错误，按 `docs/UPSTREAM-PROFILE.md` §2 定位 |
+| `/readyz` 长期 503、`devices: 0` | 冷启动会在后台把池补到最少 5 台可用设备（`devices` 只数 `secret_key` 为 32 位十六进制的条目），readyz 在第一台可用设备出现后即可转绿。补池失败自动退避（指数增长、封顶 60 秒，管理页 `retry_after_seconds` 可见），不会每请求重试注册。长期为 0 时看 `rust.log` 的注册错误，按 `docs/UPSTREAM-PROFILE.md` §2 定位 |
 | 池文件损坏 | 无法解析或无法解密的池通常会被改名备份，服务以空池继续并重新注册。先保留备份文件，再恢复成对的 `pool.key` + `device_pool.json` |
 | 部分设备失效 | 行为取决于端点、错误分类、是否 pin 设备及播放身份：部分 401/403 会替换或隔离设备，429/5xx/传输错误通常先重试。不要只凭状态码判断，观察 `rust.log` 与管理页 `has_key` |
 | 按版本号批量退役 | `device/mod.rs` 在加载时退役"用别的 `version_code` 注册"的设备。升级上游版本号后出现批量退役是预期行为；旧池该字段为空表示未知，会被保留 |
