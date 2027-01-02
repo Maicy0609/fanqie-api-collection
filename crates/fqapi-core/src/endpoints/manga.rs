@@ -1,16 +1,21 @@
 //! The manga endpoint.
 //!
-//! Fetches a manga chapter through the same full/batch API as the content
-//! endpoint. Since 2026-12-20 the primary body usually arrives as `materials`
-//! (plain web_uri links, no key); in that case the novel DH route is tried
-//! first for picInfos + encrypt_key so images still decrypt and land under
-//! `/src/img_`, and only its failure falls back to the remote web_uri links.
-//! When a decrypted body carries picInfos + encrypt_key,
-//! downloads each image, AES-256-GCM decrypts it, writes it under the runtime
-//! src dir and returns the served URLs (or an HTML page when show_html=1).
+//! Fetches a manga chapter. The novel DH route is the primary path: its
+//! body carries picInfos + encrypt_key, so each image is AES-256-GCM
+//! decrypted, written under the runtime src dir and returned as a served
+//! `/src/img_` URL (or an HTML page when show_html=1). When the DH route
+//! yields no images (empty body, parse failure, transport error), the
+//! chapter falls back to the `full/mget` copy of the same chapter: its
+//! picInfos if present, else the plain remote web_uri links from
+//! `materials`. An explicit upstream refusal envelope (non-zero code, e.g.
+//! a paid/permission chapter) is passed through as an error and never
+//! routed around. The legacy reader/full + batch_full bag
+//! (reading.snssdk.com, version_code=66.9) returned empty bodies upstream
+//! as of 2027-01-02 and was removed; the endpoint itself stays.
 //!
 //! Signed and device-bound. Query params: item_ids (required),
-//! api_type ("full"|"batch"), book_id (optional), show_html ("1").
+//! book_id (optional; required for the full/mget fallback), show_html ("1").
+//! `api_type` is accepted for compatibility and ignored.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,84 +30,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::endpoints::base::{
-    dragon_read_headers, Upstream, UpstreamMode, UpstreamRequestSpec, UA_WINDOWS_BROWSER,
-};
+use crate::endpoints::base::{Upstream, UpstreamMode, UpstreamRequestSpec, UA_WINDOWS_BROWSER};
 use crate::endpoints::content::full_item_content;
 use crate::endpoints::dhcontent::fetch_novel_reader_content;
 use crate::endpoints::full;
-use crate::endpoints::util::{default_val, user_agent_headers};
+use crate::endpoints::util::user_agent_headers;
 use crate::endpoints::{Ctx, Params, Server};
 use crate::error::{ApiError, ApiResult};
 
 mod download;
-
-const CONTENT_FULL_URL: &str = "https://reading.snssdk.com/reading/reader/full/v/";
-const CONTENT_BATCH_URL: &str =
-    "https://api5-normal-sinfonlineb.fqnovel.com/reading/reader/batch_full/v";
-
-/// buildContentURL (shared with the content endpoint).
-fn build_content_url(item_id: &str, api_type: &str) -> String {
-    if api_type == "full" {
-        format!(
-            "{CONTENT_FULL_URL}?aid=1967&app_name=novelapp&channel=0&device_platform=android&device_id={{device_id}}&device_type=Honor10&item_id={item_id}&os_version=0&version_code=66.9"
-        )
-    } else {
-        format!(
-            "{CONTENT_BATCH_URL}?aid=1967&app_name=novelapp&channel=0&device_platform=android&device_id={{device_id}}&device_type=Honor10&os_version=0&version_code=66.9&book_id=0&item_ids={item_id}&novel_text_type=1&req_type=1"
-        )
-    }
-}
-
-/// mangaContentMeta.
-#[derive(Debug, Default, Deserialize)]
-struct MangaContentMeta {
-    #[serde(default)]
-    data: MangaContentData,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct MangaContentData {
-    #[serde(default)]
-    content: String,
-    #[serde(default)]
-    novel_data: MangaNovelData,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct MangaNovelData {
-    #[serde(default)]
-    book_id: String,
-}
-
-/// Go json.Unmarshal into mangaContentMeta (a top-level null yields the zero
-/// value rather than an error).
-fn parse_content_meta(raw: &[u8]) -> ApiResult<MangaContentMeta> {
-    serde_json::from_slice::<Option<MangaContentMeta>>(raw)
-        .map(|v| v.unwrap_or_default())
-        .map_err(|e| ApiError::Internal(format!("parse upstream json: {e}")))
-}
-
-/// Manga.getContent: fetch and AES-128-CBC decrypt the chapter body.
-async fn get_content(ctx: &Ctx, item_id: &str, q: &Params) -> ApiResult<String> {
-    let api_type = default_val(&q.get_str("api_type"), "full");
-    let (raw, dev) = Upstream::new(ctx.up.clone())
-        .raw_with_device(&UpstreamRequestSpec {
-            mode: UpstreamMode::DeviceSigned,
-            raw_url: Some(build_content_url(item_id, &api_type)),
-            headers: dragon_read_headers(),
-            ..Default::default()
-        })
-        .await?;
-
-    let resp = parse_content_meta(&raw)?;
-    if resp.data.content.is_empty() {
-        return Err(ApiError::Internal("API响应中缺少content字段".to_string()));
-    }
-    let plain = crate::crypto::decrypt_upstream(&resp.data.content, &dev.secret_key)
-        .map_err(|e| ApiError::Internal(format!("decrypt content: {e}")))?;
-    Ok(String::from_utf8_lossy(&plain).into_owned())
-}
 
 /// One chapter's landed images plus page-integrity accounting: `missing`
 /// holds the picInfos/skeleton positions that never made it, so a partial
@@ -154,9 +90,14 @@ async fn fallback_from_full_chapter(
     q: &Params,
     show_html: bool,
 ) -> ApiResult<Value> {
-    let mut book_id = q.get_str("book_id");
+    // The legacy bag that used to resolve book_id from item_id is gone;
+    // without book_id there is no full/mget fallback to ask.
+    let book_id = q.get_str("book_id");
     if book_id.is_empty() {
-        book_id = fetch_manga_book_id(ctx, item_id, q).await?;
+        return Err(ApiError::Internal(
+            "manga chapter unavailable via DH route and book_id missing for full fallback"
+                .to_string(),
+        ));
     }
     let full = full::get_chapters(ctx, &book_id, &[item_id.to_string()]).await?;
     let (content, _title, ok) = full_item_content(&full, item_id);
@@ -172,20 +113,14 @@ async fn fallback_from_full_chapter(
             return Ok(imgs.into_response(show_html));
         }
         if !imgs.urls.is_empty() {
-            // Partial: a complete novel-DH copy wins, else serve the partial
-            // chapter labelled incomplete rather than silently short.
-            if let Some(v) = novel_decrypted_images(ctx, item_id, show_html).await {
-                if v.get("incomplete").is_none() {
-                    return Ok(v);
-                }
-            }
+            // Partial: serve the partial chapter labelled incomplete rather
+            // than silently short (the DH route was already tried first).
             return Ok(imgs.into_response(show_html));
         }
     }
 
-    if let Some(v) = novel_decrypted_images(ctx, item_id, show_html).await {
-        return Ok(v);
-    }
+    // materials web_uri links ride the full/mget (CM) route, not the
+    // removed legacy bag, so this fallback stays.
     let images = extract_manga_material_image_urls(&content);
     if images.urls.is_empty() {
         return Err(ApiError::Internal(
@@ -205,47 +140,66 @@ fn novel_content_text(payload: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Scheme ③ (2026-12-20, verified live): the novel DH body still carries
-/// picInfos + encrypt_key, so prefer decrypting and landing `/src/img_`
-/// images; any failure returns None and the caller falls back to the plain
-/// remote web_uri links from `materials`.
-async fn novel_decrypted_images(ctx: &Ctx, item_id: &str, show_html: bool) -> Option<Value> {
+/// Outcome of the primary DH route, classified for fallback decisions:
+/// an explicit upstream refusal envelope (non-zero `code`/`Code`, the
+/// paid/permission shape) must pass through and never be routed around,
+/// while empty bodies, parse failures and transport errors fall back to
+/// the full/mget copy of the chapter.
+enum DhOutcome {
+    Images(Value),
+    Refused(String),
+    Unavailable,
+}
+
+/// Refusal envelope of a DH payload, if any: `(code, message)` when the
+/// top-level code is present and non-zero.
+fn refusal_envelope(payload: &Value) -> Option<(i64, String)> {
+    let code = payload
+        .get("code")
+        .or_else(|| payload.get("Code"))
+        .and_then(Value::as_i64)?;
+    if code == 0 {
+        return None;
+    }
+    let message = payload
+        .get("message")
+        .or_else(|| payload.get("Message"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Some((code, message))
+}
+
+/// Primary route (2026-12-20, verified live; promoted from scheme ③ on
+/// 2027-01-02 after the legacy bag went empty): the novel DH body carries
+/// picInfos + encrypt_key, so images decrypt and land under `/src/img_`.
+async fn novel_decrypted_images(ctx: &Ctx, item_id: &str, show_html: bool) -> DhOutcome {
     let payload = match fetch_novel_reader_content(ctx, item_id).await {
         Ok(v) => v,
         Err(err) => {
-            log::warn!("manga novel DH route failed, using remote links: {err}");
-            return None;
+            log::warn!("manga novel DH route failed, falling back: {err}");
+            return DhOutcome::Unavailable;
         }
     };
-    let content = novel_content_text(&payload)?;
+    if let Some((code, message)) = refusal_envelope(&payload) {
+        return DhOutcome::Refused(format!(
+            "manga chapter refused upstream: code={code} {message}"
+        ));
+    }
+    let Some(content) = novel_content_text(&payload) else {
+        return DhOutcome::Unavailable;
+    };
     if !content.contains("picInfos") {
-        return None;
+        return DhOutcome::Unavailable;
     }
     let imgs = parse_and_download(ctx, &content, show_html).await;
-    if imgs.urls.is_empty() {
-        log::warn!("manga novel DH images empty, using remote links");
-        return None;
+    if imgs.wanted == 0 {
+        log::warn!("manga novel DH picInfos empty, falling back");
+        return DhOutcome::Unavailable;
     }
-    Some(imgs.into_response(show_html))
-}
-
-/// Manga.fetchMangaBookID.
-async fn fetch_manga_book_id(ctx: &Ctx, item_id: &str, q: &Params) -> ApiResult<String> {
-    let api_type = default_val(&q.get_str("api_type"), "full");
-    let raw = Upstream::new(ctx.up.clone())
-        .raw(&UpstreamRequestSpec {
-            mode: UpstreamMode::DeviceSigned,
-            raw_url: Some(build_content_url(item_id, &api_type)),
-            headers: dragon_read_headers(),
-            ..Default::default()
-        })
-        .await?;
-
-    let resp = parse_content_meta(&raw)?;
-    if resp.data.novel_data.book_id.is_empty() {
-        return Err(ApiError::Internal("manga book_id missing".to_string()));
-    }
-    Ok(resp.data.novel_data.book_id)
+    // Even with every page missing, this is a labelled incomplete chapter,
+    // not an empty success; the caller still tries the fallback copy first.
+    DhOutcome::Images(imgs.into_response(show_html))
 }
 
 /// mangaMaterialPayload.
@@ -3197,38 +3151,26 @@ fn handle<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value
         }
         let show_html = params.get_str("show_html") == "1";
 
-        let content = match get_content(ctx, &item_id, params).await {
-            Ok(c) => c,
-            Err(err) => {
-                log::warn!("manga primary content failed: {err}");
-                // Book-level materials cannot identify this chapter. A failed
-                // chapter fallback must stay an error, never another chapter.
-                return fallback_from_full_chapter(ctx, &item_id, params, show_html).await;
-            }
-        };
-
-        if !content.contains("picInfos") {
-            // Some upstream variants return the same `materials` JSON through
-            // the primary content route instead of `picInfos`.
-            if let Some(v) = novel_decrypted_images(ctx, &item_id, show_html).await {
-                return Ok(v);
-            }
-            let images = extract_manga_material_image_urls(&content);
-            if !images.urls.is_empty() {
-                return Ok(images.into_response(show_html));
-            }
-            return Ok(json!({ "content": content }));
-        }
-
-        let imgs = parse_and_download(ctx, &content, show_html).await;
-        if !imgs.is_complete() {
-            if let Some(v) = novel_decrypted_images(ctx, &item_id, show_html).await {
-                if v.get("incomplete").is_none() || imgs.urls.is_empty() {
-                    return Ok(v);
+        match novel_decrypted_images(ctx, &item_id, show_html).await {
+            DhOutcome::Images(v) if v.get("incomplete").is_none() => Ok(v),
+            // Explicit refusal (paid/permission): pass through, never
+            // route around it via the fallback copy.
+            DhOutcome::Refused(message) => Err(ApiError::Internal(message)),
+            // Partial DH chapter: a complete full/mget copy wins, else the
+            // labelled partial chapter is served as-is.
+            DhOutcome::Images(partial) => {
+                match fallback_from_full_chapter(ctx, &item_id, params, show_html).await {
+                    Ok(v) if v.get("incomplete").is_none() => Ok(v),
+                    _ => Ok(partial),
                 }
             }
+            // Empty/parse/transport failure: fall back to the full/mget
+            // copy (picInfos, else materials web_uri links). A failed
+            // chapter fallback stays an error, never another chapter.
+            DhOutcome::Unavailable => {
+                fallback_from_full_chapter(ctx, &item_id, params, show_html).await
+            }
         }
-        Ok(imgs.into_response(show_html))
     })
 }
 
@@ -3462,5 +3404,25 @@ mod manga_image_fixture {
         other[100] ^= 1;
         assert_ne!(name, image_file_name(&other, "png"));
         assert_ne!(name, image_file_name(&other, "jpg"));
+    }
+
+    #[test]
+    fn refusal_envelope_classifies_explicit_refusals_only() {
+        // Explicit non-zero envelope = refusal, pass through.
+        let refused = json!({"code": 110001, "message": "denied"});
+        assert_eq!(
+            refusal_envelope(&refused),
+            Some((110001, "denied".to_string()))
+        );
+        let refused_cap = json!({"Code": 101116, "Message": "gone"});
+        assert_eq!(
+            refusal_envelope(&refused_cap),
+            Some((101116, "gone".to_string()))
+        );
+        // Success and codeless/empty payloads are not refusals; they fall
+        // back instead of being passed through as errors.
+        assert_eq!(refusal_envelope(&json!({"code": 0, "data": {}})), None);
+        assert_eq!(refusal_envelope(&json!({"data": {}})), None);
+        assert_eq!(refusal_envelope(&Value::Null), None);
     }
 }

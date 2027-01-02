@@ -1,11 +1,10 @@
-//! End-to-end manga chain: business request -> signed upstream -> AES-128-CBC
-//! content decrypt -> per-image download -> AES-256-GCM image decrypt -> file
-//! written under the runtime src dir -> served URL/HTML -> real loopback fetch.
-//!
-//! The chapter body and the encrypted images are produced here with the same
-//! upstream wire shapes
-//! (base64(iv[16] ‖ AES-128-CBC(pkcs7(json))); image: iv[12] ‖ ct ‖ tag[16]).
-//! Nothing touches the network, a device or the real device pool.
+//! End-to-end manga chain: business request -> novel DH chapter body
+//! (picInfos + encrypt_key) -> per-image download -> AES-256-GCM image
+//! decrypt -> file written under the runtime src dir -> served URL/HTML ->
+//! real loopback fetch. The DH mock answers the already-decrypted body
+//! shape (`data.content` as plain picInfos JSON); image wire shape is
+//! iv[12] ‖ ct ‖ tag[16]. Nothing touches the network, a device or the
+//! real device pool.
 
 mod common;
 
@@ -29,18 +28,6 @@ fn fixture_bytes(f: &serde_json::Value, key: &str) -> Vec<u8> {
     base64::engine::general_purpose::STANDARD
         .decode(f[key].as_str().expect(key))
         .expect("base64 fixture")
-}
-
-fn encrypt_upstream(plain: &[u8], secret_key_hex: &str) -> String {
-    use base64::Engine as _;
-    let key = hex::decode(secret_key_hex).expect("key hex");
-    let iv = [0x11u8; 16];
-    let body =
-        fqapi_core::crypto::aes_cbc_encrypt(&fqapi_core::crypto::pkcs7_pad(plain, 16), &key, &iv);
-    let mut raw = Vec::with_capacity(16 + body.len());
-    raw.extend_from_slice(&iv);
-    raw.extend_from_slice(&body);
-    base64::engine::general_purpose::STANDARD.encode(raw)
 }
 
 fn request(path: &str, query: &str) -> Request {
@@ -95,7 +82,8 @@ async fn manga_fixture() -> (TempDir, Arc<Server>, MockUpstream, Vec<u8>, String
             };
         }
         MockReply::json(serde_json::json!({
-            "data": { "book_id": "7000000000000000001", "content": CONTENT.with(|c| c.borrow().clone()) }
+            "code": 0,
+            "data": { "content": CONTENT.with(|c| c.borrow().clone()) }
         }))
     })
     .await;
@@ -113,9 +101,7 @@ async fn manga_fixture() -> (TempDir, Arc<Server>, MockUpstream, Vec<u8>, String
         "picInfos": [ { "picUrl": fixture["manga_image"]["url_png"].as_str().unwrap() } ]
     })
     .to_string();
-    // pool_json's least-recently-used device is index 0, whose secret_key is
-    // 32 hex zeros (AES-128).
-    let content = encrypt_upstream(chapter.as_bytes(), "00000000000000000000000000000000");
+    let content = chapter;
 
     IMAGE.with(|i| *i.borrow_mut() = wire);
     CONTENT.with(|c| *c.borrow_mut() = content);
@@ -127,7 +113,7 @@ async fn manga_fixture() -> (TempDir, Arc<Server>, MockUpstream, Vec<u8>, String
 thread_local! {
     /// The encrypted body the mock upstream returns for the image URL.
     static IMAGE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The AES-128-CBC encrypted chapter body.
+    /// The decrypted DH chapter body (picInfos JSON).
     static CONTENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -153,7 +139,9 @@ async fn manga_chapter_is_downloaded_decrypted_written_and_served() {
     // fetched from the URL carried inside the decrypted chapter body.
     let paths: Vec<String> = mock.requests().iter().map(|r| r.path.clone()).collect();
     assert!(
-        paths.iter().any(|p| p.contains("/reading/reader/")),
+        paths
+            .iter()
+            .any(|p| p.contains("/api/novel/book/reader/content/")),
         "chapter request: {paths:?}"
     );
     assert!(
@@ -223,24 +211,21 @@ async fn a_tampered_image_is_skipped_instead_of_being_published() {
         Some(0),
         "a payload that fails authentication must not be served: {body}"
     );
+    assert_eq!(parsed["incomplete"], true, "labelled incomplete: {body}");
+    assert_eq!(parsed["missing_pages"], serde_json::json!([0]));
 }
 
-/// Builds a chapter body whose picInfos list `urls` in order, encrypted for
-/// the pool's first device (secret key 32 hex zeros).
+/// Builds a decrypted DH chapter body whose picInfos list `urls` in order.
 fn chapter_body(urls: &[&str], encrypt_key_hex: &str) -> String {
     let pic_infos: Vec<serde_json::Value> = urls
         .iter()
         .map(|u| serde_json::json!({ "picUrl": u }))
         .collect();
-    encrypt_upstream(
-        serde_json::json!({
-            "encrypt_key": encrypt_key_hex,
-            "picInfos": pic_infos,
-        })
-        .to_string()
-        .as_bytes(),
-        "00000000000000000000000000000000",
-    )
+    serde_json::json!({
+        "encrypt_key": encrypt_key_hex,
+        "picInfos": pic_infos,
+    })
+    .to_string()
 }
 
 /// A chapter with several pictures must serve them in picInfos order, even
@@ -275,7 +260,8 @@ async fn several_pictures_are_served_in_picinfo_order() {
             }
         } else {
             MockReply::json(serde_json::json!({
-                "data": { "book_id": "7000000000000000001", "content": content }
+                "code": 0,
+                "data": { "content": content }
             }))
         }
     })
@@ -384,7 +370,7 @@ async fn a_failed_image_is_skipped_without_reordering_the_rest() {
     );
 }
 
-/// Regression for issue #241: when the primary manga content path fails, the
+/// Regression for issue #241: when the DH route yields no images, the
 /// chapter-specific `full` endpoint must win over the book-level `book_detail`
 /// fallback. Otherwise every chapter returns the first chapter's materials.
 #[tokio::test]
@@ -393,9 +379,8 @@ async fn manga_falls_back_to_full_chapter_content_instead_of_book_detail() {
         r#"{"materials":{"img_0":{"data":{"web_uri":"novel-pic/chapter-one"},"type":"img"}}}"#;
     let chapter_two =
         r#"{"materials":{"img_0":{"data":{"web_uri":"novel-pic/chapter-two"},"type":"img"}}}"#;
-    let primary = serde_json::json!({
-        "data": { "content": "Invalid", "novel_data": { "book_id": "7000000000000000001" } }
-    });
+    // DH route answers an empty body shape: no content, so fallback engages.
+    let primary = serde_json::json!({ "code": 0, "data": {} });
     let book_detail = serde_json::json!({ "data": { "content": chapter_one } });
     let full = serde_json::json!({
         "code": 0,
@@ -419,7 +404,11 @@ async fn manga_falls_back_to_full_chapter_content_instead_of_book_detail() {
     .await;
     let server = build_server(&dir, Some(mock.origin.clone()), &[], &[], &pool_json(5)).await;
 
-    let (status, body) = body_string(&server, &request("/api/v1/manga/chapter-two", "")).await;
+    let (status, body) = body_string(
+        &server,
+        &request("/api/v1/manga/chapter-two", "book_id=7000000000000000001"),
+    )
+    .await;
     assert_eq!(status, 200, "body: {body}");
     let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
     let images: Vec<&str> = parsed["images"]
