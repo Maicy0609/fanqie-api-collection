@@ -9,6 +9,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 文档分类整理：历史分析三篇（PORTING-ANALYSIS、backend-analysis、
+  CLIENT-MIGRATION）归档至 `docs/archive/`，现行手册保留 `docs/`
+  一级并新增 `docs/README.md` 索引；删除 `PROTEST-2026-12-05.md`，
+  合规立场保留在 UPSTREAM §1.8；修正 UPSTREAM-PROFILE 签名切默认
+  等过时断言，风控登记摘入其 §4。
+
 ### Fixed
 
 - **短剧弹幕改走视频面 transport**：弹幕列表属短视频客户端，

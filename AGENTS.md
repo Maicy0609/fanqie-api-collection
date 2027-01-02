@@ -12,7 +12,7 @@ fanqie-api-collection（原 fanqie-lite-api）：番茄小说/短剧/漫画/听�
 - `crates/fqapi-server`：axum 外壳、鉴权、管理页、指标、部署
 - `clients/python`：Python 客户端与 e2e
 - `scripts/`：`check_api_doc.py`（文档路径与源码一致性）、`check_upstream_blobs.py`（上游基线逐字节核对）
-- `docs/`：`DEVELOPMENT.md` 流程、`CODING.md` 编码、`UPSTREAM.md` 偏离登记（唯一权威）、`UPSTREAM-PROFILE.md` 上游画像、`OPERATIONS.md` 运维、`ACCOUNT-WRITE-API.md` 账号接口、`PLUGIN-PROTOCOL.md` 插件协议
+- `docs/`：现行手册直放（`API.md` 接口、`OPERATIONS.md` 运维、`ACCOUNT-WRITE-API.md` 账号接口、`DEVELOPMENT.md` 流程、`CODING.md` 编码、`UPSTREAM.md` 偏离登记（唯一权威）、`UPSTREAM-PROFILE.md` 协议画像、`PLUGIN-PROTOCOL.md` 插件协议），索引见 `docs/README.md`；`docs/archive/` 为冻结的历史分析（移植/后端/客户端迁移），勿按此实现
 
 单实例设计：多实例会成倍注册设备、放大上游风控暴露。`pool.key` 与加密的 `device_pool.json` 必须成对备份。
 

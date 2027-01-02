@@ -74,8 +74,15 @@
 | 现象 | 含义 | 位置 |
 |---|---|---|
 | 上游 `200` + 空 body | 门返回空实体，触发回退门 | `src/upstream/playback_routes.rs`（`EMPTY_COOLDOWN` 30s / `ERROR_COOLDOWN` 5s / 轮换冷却 30s / 5s） |
-| 上游 `200` + 业务码（如 `101114`） | **上游风控**，不是回归 | 已登记在 `docs/PORTING-ANALYSIS.md` §9.2 |
+| 上游 `200` + 业务码（如 `101114`） | **上游风控**，不是回归 | 见下方风控登记 |
 | 全部档位不可解码 | 编码门拦截 | `src/endpoints/video.rs`（`BYTEVC2_CODEC`、`TRANSCODE_PARAM`、`CODEC_RETRY_BUDGET` 2.5s） |
+
+**风控登记**（原 `docs/archive/PORTING-ANALYSIS.md` §9.2，2027-01-03
+摘入本文）：服务端出口 IP 集中，比单设备更容易被识别——多个设备
+身份共享一个 IP 时，风控可能按 IP 而非 device_id 拦截（如业务码
+`101114`、播放空门）。这不是本项目能解决的（需要出口 IP 池）；
+定位是单实例个人/小团队自托管，不适合对外大规模开放。遇到此类
+拒绝不要绕过、不要猛重试，降速或换出口后观察。
 
 匿名播放身份（**独立于设备池**，不落盘）：
 
@@ -101,7 +108,7 @@ V5 播放签名：
 **签名输入包含 gzip 字节**：`sign/v5.rs` 对"将要发送的 gzip 字节"做哈希，
 所以 `flate2` 的后端（现在是 C zlib）属于签名输入的一部分 —— 见 `docs/UPSTREAM.md` §4.14。
 
-主链签名 v04.10.03 profile（`FQ_SIGN_PROFILE=v041003` 可选启用，未切默认）：
+主链签名 v04.10.03 profile（2027-01-01 已切默认；`FQ_SIGN_PROFILE=legacy` 回退旧签名）：
 
 | 候选常量 | 值 | 位置 |
 |---|---|---|
@@ -112,9 +119,11 @@ V5 播放签名：
 | 8662 常数 | SIGN_KEY `b23c2a47…` / license `646637794` / marker `0xca` / gorgon `0x04060400` | `src/sign/v5.rs`（播放共用） |
 
 配方来源：维护者 fanqie-apk 逆向成果（APK 7.4.7.32
-`libmetasec_ml.so` v04.10.03 Unicorn 仿真逐字节复现）。启用后
-403/空 body 先关开关回旧签名对照；待实机验证项见 CHANGELOG
-Unreleased 与 UPSTREAM §3.3 对应行。
+`libmetasec_ml.so` v04.10.03 Unicorn 仿真逐字节复现），2027-01-01
+切默认并经沙箱与实机真实请求验证。出现 403/空 body 时先以
+`FQ_SIGN_PROFILE=legacy` 回退旧签名对照，定位是签名换代还是上游
+风控；签名健康自检（sign_health）连续拒绝会翻 degraded 并提示
+回退。
 
 ## 5. 某个端点 HTTP 200 但列表为空
 
@@ -206,7 +215,7 @@ Unreleased 与 UPSTREAM §3.3 对应行。
 2. 改完跑 `crypto_vectors`；向量红说明改坏了算法，而不是材料过期。
 3. 任何常量变更都要在 `docs/UPSTREAM.md` 追加一行，写清**行为影响**。
 4. 不要用反编译 `prebuilt/core/*.so` 作为常规手段 —— 既脆弱，也与
-   `PROTEST-2026-12-05.md` 的合规立场冲突；只在协议彻底断裂时考虑，并先做法律评估。
+   本项目的合规立场（见 UPSTREAM.md §1.8）冲突；只在协议彻底断裂时考虑，并先做法律评估。
 
 ---
 
@@ -229,4 +238,4 @@ Unreleased 与 UPSTREAM §3.3 对应行。
    并把新常量写回本文对应小节。
 
 **什么时候该放弃某条链路**：如果上游把某个端点彻底关掉（持续 403 / 业务码拒绝），
-不要试图绕过。把它记进 `docs/PORTING-ANALYSIS.md` 的已知问题，让调用方知道这条链路不可用。
+不要试图绕过。把它记进本文的风控登记（§4）与 `docs/API.md` 对应行标注，让调用方知道这条链路不可用。

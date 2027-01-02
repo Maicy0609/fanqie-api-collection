@@ -19,6 +19,10 @@
 > 书架等 P1 新增面为 2026-12-26 官方 APK 静态配方，同日真实账号实测并修复（见下表各行；excerpt/history 上游恒 101116、sync del 侧 no-op、delete-book/subscribe-delete/urge-add 未测）；书单 add 实测上游 404 疑已下线、info/relation 未测（见文末「书单写面」）。
 > 下表其余只读/登录接口（multidetail、用户信息、扫码登录）仍未实现。
 
+> 签名换代影响（2026-12-31/2027-01-01）：账号面请求已随主链切
+> v04.10.03 六神签名（aid=1967 常数，注册同链），沙箱真实请求
+> 验证书架/历史/个性化推荐 code=0；`FQ_SIGN_PROFILE=legacy` 可回退。
+
 ## 来源与证据等级
 
 - 下游公开项目 `momijineko/fanqie-web-reader`（以本项目为数据源的
