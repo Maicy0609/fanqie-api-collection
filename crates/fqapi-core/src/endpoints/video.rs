@@ -4268,7 +4268,7 @@ pub(crate) fn sweep_stale_cache_parts(src_dir: &Path) -> usize {
         }
     }
     if removed > 0 {
-        log::info!("cache sweep: removed {removed} stale in-flight cache file(s)");
+        log::info!("cache sweep tidied away {removed} stale in-flight cache file(s) left behind");
     }
     removed
 }

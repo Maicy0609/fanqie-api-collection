@@ -16,6 +16,14 @@
   aid=8662 播放袋 + fqnovela host，body 补 aid/compliance_status/
   恒发 cursor/guide types，时长缺省给一小时窗口、超一天 clamp
   （借鉴 ui70/novel-core 4b68c51，GPL-3.0，代码自写）。
+- **漫画章节页完整性**：逐页下载对 CDN 网关失败（502/503/504）与
+  传输错误有限重试（429 一次、其余 4xx 不重试，整章共享重试预算，
+  签名 URL 不进日志）；重试后仍缺页不再静默返回变短列表，响应带
+  `incomplete`/`missing_pages`/`total_pages` 标明缺失页位置；
+  skeleton 重复位置保位置、material 缺口计入缺页；图片缓存命中
+  校验文件长度，截断文件不再永久供坏图；HEIC/HEIF brand 识别。
+  完整性语义借鉴 ui70/novel-core 漫画提交（091b502/33c13a8，
+  GPL-3.0），实现自写。
 
 ### Added
 

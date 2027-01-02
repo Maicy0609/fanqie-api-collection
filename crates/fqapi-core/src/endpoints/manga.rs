@@ -13,6 +13,8 @@
 //! api_type ("full"|"batch"), book_id (optional), show_html ("1").
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use aes::cipher::generic_array::GenericArray;
 use aes::cipher::{BlockEncrypt, KeyInit};
@@ -102,6 +104,45 @@ async fn get_content(ctx: &Ctx, item_id: &str, q: &Params) -> ApiResult<String> 
     Ok(String::from_utf8_lossy(&plain).into_owned())
 }
 
+/// One chapter's landed images plus page-integrity accounting: `missing`
+/// holds the picInfos/skeleton positions that never made it, so a partial
+/// chapter is labelled instead of silently shortened (page-integrity
+/// semantics borrowed from ui70/novel-core 091b502/33c13a8, GPL-3.0;
+/// implementation written independently).
+#[derive(Debug, Default)]
+struct ChapterImages {
+    urls: Vec<String>,
+    html: String,
+    missing: Vec<usize>,
+    wanted: usize,
+}
+
+impl ChapterImages {
+    fn is_complete(&self) -> bool {
+        self.wanted > 0 && self.missing.is_empty()
+    }
+
+    /// Response shape stays `{images}` / `{content}`; an incomplete chapter
+    /// additionally carries `incomplete`, `missing_pages` (0-based positions)
+    /// and `total_pages` so existing clients keep working and new ones can
+    /// tell a short chapter from a whole one.
+    fn into_response(self, show_html: bool) -> Value {
+        let mut v = if show_html {
+            json!({ "content": self.html })
+        } else {
+            json!({ "images": self.urls })
+        };
+        if !self.missing.is_empty() {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("incomplete".to_string(), json!(true));
+                obj.insert("missing_pages".to_string(), json!(self.missing));
+                obj.insert("total_pages".to_string(), json!(self.wanted));
+            }
+        }
+        v
+    }
+}
+
 /// Chapter-specific fallback: ask the `full` endpoint for the requested item
 /// id. Its content is the chapter's own `materials` JSON (HTML-escaped), unlike
 /// `book_detail`, whose material list is book-level and therefore identical for
@@ -126,12 +167,19 @@ async fn fallback_from_full_chapter(
     }
 
     if content.contains("picInfos") {
-        let (imgs, html) = parse_and_download(ctx, &content, show_html).await;
-        if !imgs.is_empty() {
-            if show_html {
-                return Ok(json!({ "content": html }));
+        let imgs = parse_and_download(ctx, &content, show_html).await;
+        if imgs.is_complete() {
+            return Ok(imgs.into_response(show_html));
+        }
+        if !imgs.urls.is_empty() {
+            // Partial: a complete novel-DH copy wins, else serve the partial
+            // chapter labelled incomplete rather than silently short.
+            if let Some(v) = novel_decrypted_images(ctx, item_id, show_html).await {
+                if v.get("incomplete").is_none() {
+                    return Ok(v);
+                }
             }
-            return Ok(json!({ "images": imgs }));
+            return Ok(imgs.into_response(show_html));
         }
     }
 
@@ -139,15 +187,12 @@ async fn fallback_from_full_chapter(
         return Ok(v);
     }
     let images = extract_manga_material_image_urls(&content);
-    if images.is_empty() {
+    if images.urls.is_empty() {
         return Err(ApiError::Internal(
             "manga chapter images missing from full fallback".to_string(),
         ));
     }
-    if show_html {
-        return Ok(json!({ "content": manga_image_html(&images) }));
-    }
-    Ok(json!({ "images": images }))
+    Ok(images.into_response(show_html))
 }
 
 /// Decrypted chapter text out of a novel DH response (`data.content`).
@@ -176,16 +221,12 @@ async fn novel_decrypted_images(ctx: &Ctx, item_id: &str, show_html: bool) -> Op
     if !content.contains("picInfos") {
         return None;
     }
-    let (imgs, html) = parse_and_download(ctx, &content, show_html).await;
-    if imgs.is_empty() {
+    let imgs = parse_and_download(ctx, &content, show_html).await;
+    if imgs.urls.is_empty() {
         log::warn!("manga novel DH images empty, using remote links");
         return None;
     }
-    if show_html {
-        Some(json!({ "content": html }))
-    } else {
-        Some(json!({ "images": imgs }))
-    }
+    Some(imgs.into_response(show_html))
 }
 
 /// Manga.fetchMangaBookID.
@@ -244,74 +285,81 @@ struct MangaSkeletonItem {
     element_info: String,
 }
 
-/// extractMangaMaterialImageURLs.
-fn extract_manga_material_image_urls(content: &str) -> Vec<String> {
+/// extractMangaMaterialImageURLs. Skeleton positions are page positions:
+/// repeated references to one material (blank pages) keep every position,
+/// and a skeleton entry whose material is absent counts as a missing page
+/// instead of silently shortening the chapter. Without a skeleton there is
+/// no position information, so materials are listed once each by key order.
+fn extract_manga_material_image_urls(content: &str) -> ChapterImages {
     let raw = html_unescape(content);
     let start = match raw.find('{') {
         Some(s) => s,
-        None => return Vec::new(),
+        None => return ChapterImages::default(),
     };
     let end = match raw.rfind('}') {
         Some(e) => e,
-        None => return Vec::new(),
+        None => return ChapterImages::default(),
     };
     if end <= start {
-        return Vec::new();
+        return ChapterImages::default();
     }
 
     let payload: MangaMaterialPayload = match serde_json::from_str(&raw[start..end + 1]) {
         Ok(p) => p,
-        Err(_) => return Vec::new(),
+        Err(_) => return ChapterImages::default(),
     };
     let materials = match payload.materials {
         Some(m) if !m.is_empty() => m,
-        _ => return Vec::new(),
+        _ => return ChapterImages::default(),
     };
+
+    if let Some(skeleton) = payload.skeleton.data.filter(|d| !d.is_empty()) {
+        let mut out = ChapterImages {
+            wanted: skeleton.len(),
+            ..Default::default()
+        };
+        for (pos, item) in skeleton.iter().enumerate() {
+            match material_image_url(&materials, &item.element_info) {
+                Some(u) => out.urls.push(u),
+                None => out.missing.push(pos),
+            }
+        }
+        out.html = manga_image_html(&out.urls);
+        return out;
+    }
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut urls: Vec<String> = Vec::new();
-
-    if let Some(skeleton) = payload.skeleton.data {
-        for item in skeleton {
-            add_material_url(&materials, &mut seen, &mut urls, &item.element_info);
-        }
-    }
-    if !urls.is_empty() {
-        return urls;
-    }
-
     let mut keys: Vec<&String> = materials.keys().collect();
     keys.sort();
     for key in keys {
-        add_material_url(&materials, &mut seen, &mut urls, key);
+        if let Some(u) = material_image_url(&materials, key) {
+            if seen.insert(u.clone()) {
+                urls.push(u);
+            }
+        }
     }
-    urls
+    ChapterImages {
+        html: manga_image_html(&urls),
+        wanted: urls.len(),
+        urls,
+        missing: Vec::new(),
+    }
 }
 
-/// The add closure inside extractMangaMaterialImageURLs.
-fn add_material_url(
-    materials: &HashMap<String, MangaMaterial>,
-    seen: &mut HashSet<String>,
-    urls: &mut Vec<String>,
-    key: &str,
-) {
-    let material = match materials.get(key) {
-        Some(m) => m,
-        None => return,
-    };
+/// The image URL one material contributes, if it is an image material with a
+/// usable URI.
+fn material_image_url(materials: &HashMap<String, MangaMaterial>, key: &str) -> Option<String> {
+    let material = materials.get(key)?;
     if material.material_type != "img" {
-        return;
+        return None;
     }
     let mut uri = material.data.web_uri.as_str();
     if uri.is_empty() {
         uri = material.data.encrypt_web_uri.as_str();
     }
     let u = manga_origin_image_url(uri);
-    if u.is_empty() || seen.contains(&u) {
-        return;
-    }
-    seen.insert(u.clone());
-    urls.push(u);
+    (!u.is_empty()).then_some(u)
 }
 
 /// mangaOriginImageURL.
@@ -359,44 +407,53 @@ struct MangaPicInfo {
 }
 
 /// Manga.parseAndDownload: extracts the picInfos JSON, downloads and decrypts
-/// every image, writes them to the src dir, and returns the served URLs / HTML.
-async fn parse_and_download(ctx: &Ctx, content: &str, show_html: bool) -> (Vec<String>, String) {
+/// every image, writes them to the src dir, and returns the served URLs / HTML
+/// plus the positions that never landed.
+async fn parse_and_download(ctx: &Ctx, content: &str, show_html: bool) -> ChapterImages {
     let start = match content.find('{') {
         Some(s) => s,
-        None => return (Vec::new(), String::new()),
+        None => return ChapterImages::default(),
     };
     let end = match content.rfind('}') {
         Some(e) => e,
-        None => return (Vec::new(), String::new()),
+        None => return ChapterImages::default(),
     };
     if end <= start {
-        return (Vec::new(), String::new());
+        return ChapterImages::default();
     }
 
     let payload: MangaPayload = match serde_json::from_str(&content[start..end + 1]) {
         Ok(p) => p,
-        Err(_) => return (Vec::new(), String::new()),
+        Err(_) => return ChapterImages::default(),
     };
     let pic_infos = payload.pic_infos.unwrap_or_default();
     if payload.encrypt_key.is_empty() || pic_infos.is_empty() {
-        return (Vec::new(), String::new());
+        return ChapterImages::default();
     }
     let key_bytes = match hex::decode(&payload.encrypt_key) {
         Ok(k) if k.len() == 32 => k,
-        _ => return (Vec::new(), String::new()),
+        _ => return ChapterImages::default(),
     };
 
     if std::fs::create_dir_all(&ctx.src_dir).is_err() {
-        return (Vec::new(), String::new());
+        return ChapterImages::default();
     }
 
     let wanted = pic_infos.len();
     let downloaded = download::download_pictures(ctx, &key_bytes, &pic_infos).await;
-    let got = downloaded.iter().flatten().count();
-    if got < wanted {
-        // Per-image failures used to be skipped silently, down to an
-        // empty images list under a green 200.
-        log::warn!("manga image download partial got={got} want={wanted}");
+    let missing: Vec<usize> = downloaded
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    if !missing.is_empty() {
+        // Per-image failures used to be skipped silently, down to a short
+        // images list under a green 200; now they are named in the response.
+        log::warn!(
+            "manga image download partial got={} want={wanted} missing={missing:?}",
+            wanted - missing.len()
+        );
     }
 
     let mut urls: Vec<String> = Vec::new();
@@ -425,7 +482,12 @@ async fn parse_and_download(ctx: &Ctx, content: &str, show_html: bool) -> (Vec<S
     if let Some(last) = last_written {
         crate::endpoints::video::schedule_prune_src_cache(&ctx.src_dir, last);
     }
-    (urls, html)
+    ChapterImages {
+        urls,
+        html,
+        missing,
+        wanted,
+    }
 }
 
 fn image_file_name(image: &[u8], format: &str) -> String {
@@ -435,8 +497,12 @@ fn image_file_name(image: &[u8], format: &str) -> String {
 /// Publish a complete file under its content hash. The temporary name is
 /// unique because two chapters can download the same image concurrently.
 async fn write_image_once(path: &std::path::Path, image: &[u8]) -> Result<(), String> {
-    if tokio::fs::metadata(path).await.is_ok() {
-        return Ok(());
+    // The name is the content hash, so a same-length file is this image; a
+    // truncated or foreign file under the name must not be served forever.
+    if let Ok(meta) = tokio::fs::metadata(path).await {
+        if meta.is_file() && meta.len() == image.len() as u64 && !image.is_empty() {
+            return Ok(());
+        }
     }
     let tmp = path.with_extension(format!("{}.part", rand::random::<u64>()));
     tokio::fs::write(&tmp, image)
@@ -444,23 +510,100 @@ async fn write_image_once(path: &std::path::Path, image: &[u8]) -> Result<(), St
         .map_err(|e| e.to_string())?;
     if let Err(rename_err) = tokio::fs::rename(&tmp, path).await {
         let _ = tokio::fs::remove_file(&tmp).await;
-        if tokio::fs::metadata(path).await.is_err() {
-            return Err(rename_err.to_string());
+        match tokio::fs::metadata(path).await {
+            Ok(meta) if meta.len() == image.len() as u64 => {}
+            _ => return Err(rename_err.to_string()),
         }
     }
     Ok(())
 }
 
-/// Manga.download: fetches an image body with the Windows browser UA.
-async fn download_image(ctx: &Ctx, url: &str) -> ApiResult<Vec<u8>> {
-    Upstream::new(ctx.up.clone())
-        .raw(&UpstreamRequestSpec {
-            mode: UpstreamMode::NoSign,
-            raw_url: Some(url.to_string()),
-            headers: user_agent_headers(UA_WINDOWS_BROWSER),
-            ..Default::default()
-        })
-        .await
+/// How one image fetch failure may be retried. CDN gateway faults and
+/// transport errors are transient; a 429 gets one more try; other 4xx are
+/// the CDN refusing this signed URL and retrying only repeats the refusal
+/// (classification borrowed from ui70/novel-core 091b502, GPL-3.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageRetry {
+    /// Up to two retries.
+    Transient,
+    /// One retry.
+    RateLimited,
+    /// No retry.
+    Refused,
+}
+
+fn classify_image_error(message: &str) -> ImageRetry {
+    if let Some(status) = message
+        .strip_prefix("HTTP ")
+        .and_then(|rest| rest.trim().parse::<u16>().ok())
+    {
+        return match status {
+            502..=504 => ImageRetry::Transient,
+            429 => ImageRetry::RateLimited,
+            400..=499 => ImageRetry::Refused,
+            _ => ImageRetry::Transient,
+        };
+    }
+    // Anything that is not an HTTP status reached us as a transport error.
+    ImageRetry::Transient
+}
+
+/// Shared per-chapter retry budget: total retries across all pages stay
+/// bounded even when the whole CDN edge is flapping.
+#[derive(Debug)]
+struct RetryBudget(AtomicUsize);
+
+impl RetryBudget {
+    fn for_chapter(pages: usize) -> Arc<Self> {
+        Arc::new(Self(AtomicUsize::new(pages.max(10))))
+    }
+
+    fn claim(&self) -> bool {
+        self.0
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+    }
+}
+
+/// Manga.download: fetches an image body with the Windows browser UA,
+/// retrying transient CDN failures within the chapter budget. The signed
+/// URL never reaches the log; only the failure class does.
+async fn download_image(ctx: &Ctx, url: &str, budget: &RetryBudget) -> ApiResult<Vec<u8>> {
+    let mut retries_left = 2usize;
+    loop {
+        let result = Upstream::new(ctx.up.clone())
+            .raw(&UpstreamRequestSpec {
+                mode: UpstreamMode::NoSign,
+                raw_url: Some(url.to_string()),
+                headers: user_agent_headers(UA_WINDOWS_BROWSER),
+                ..Default::default()
+            })
+            .await;
+        let err = match result {
+            Ok(body) => return Ok(body),
+            Err(err) => err,
+        };
+        let allowed = match classify_image_error(err.message()) {
+            ImageRetry::Transient => 2,
+            ImageRetry::RateLimited => 1,
+            ImageRetry::Refused => 0,
+        };
+        if retries_left == 0 || allowed == 0 || 2 - retries_left >= allowed || !budget.claim() {
+            return Err(err);
+        }
+        retries_left -= 1;
+        log::warn!(
+            "manga image fetch retry class={:?} attempt={}",
+            classify_image_error(err.message()),
+            2 - retries_left
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(
+            150 * (2 - retries_left) as u64,
+        ))
+        .await;
+    }
 }
 
 /// decryptMangaImage: AES-256-GCM with a 12-byte nonce prefix and a 16-byte tag
@@ -585,7 +728,7 @@ fn detect_image_format(data: &[u8], u: &str) -> String {
         // "jpeg" folds into "jpg" (what sniffing already yields) so one image
         // cannot land under two extensions.
         "jpg" | "jpeg" => return "jpg".to_string(),
-        "png" | "gif" | "webp" => return ext,
+        "png" | "gif" | "webp" | "heic" | "heif" => return ext,
         _ => {}
     }
     if data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
@@ -599,6 +742,15 @@ fn detect_image_format(data: &[u8], u: &str) -> String {
     }
     if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
         return "webp".to_string();
+    }
+    // ISO-BMFF still images: an extensionless CDN path can still carry a
+    // HEVC/HEIF brand, which must not land as a mislabelled .png.
+    if data.len() >= 12 && &data[4..8] == b"ftyp" {
+        return match &data[8..12] {
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" => "heic".to_string(),
+            b"mif1" | b"mif2" | b"msf1" | b"heif" => "heif".to_string(),
+            _ => "png".to_string(),
+        };
     }
     "png".to_string()
 }
@@ -3062,25 +3214,21 @@ fn handle<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value
                 return Ok(v);
             }
             let images = extract_manga_material_image_urls(&content);
-            if !images.is_empty() {
-                if show_html {
-                    return Ok(json!({ "content": manga_image_html(&images) }));
-                }
-                return Ok(json!({ "images": images }));
+            if !images.urls.is_empty() {
+                return Ok(images.into_response(show_html));
             }
             return Ok(json!({ "content": content }));
         }
 
-        let (imgs, html) = parse_and_download(ctx, &content, show_html).await;
-        if imgs.is_empty() {
+        let imgs = parse_and_download(ctx, &content, show_html).await;
+        if !imgs.is_complete() {
             if let Some(v) = novel_decrypted_images(ctx, &item_id, show_html).await {
-                return Ok(v);
+                if v.get("incomplete").is_none() || imgs.urls.is_empty() {
+                    return Ok(v);
+                }
             }
         }
-        if show_html {
-            return Ok(json!({ "content": html }));
-        }
-        Ok(json!({ "images": imgs }))
+        Ok(imgs.into_response(show_html))
     })
 }
 
@@ -3195,6 +3343,109 @@ mod manga_image_fixture {
         // The reference implementation falls back to "png" when nothing matches the magic
         // bytes either (see detectImageFormat's final return).
         assert_eq!(detect_image_format(&[0u8; 4], "https://cdn/x"), "png");
+    }
+
+    #[test]
+    fn image_retry_classification() {
+        for status in [502, 503, 504, 500] {
+            assert_eq!(
+                classify_image_error(&format!("HTTP {status}")),
+                ImageRetry::Transient
+            );
+        }
+        assert_eq!(classify_image_error("HTTP 429"), ImageRetry::RateLimited);
+        for status in [400, 401, 403, 404] {
+            assert_eq!(
+                classify_image_error(&format!("HTTP {status}")),
+                ImageRetry::Refused
+            );
+        }
+        assert_eq!(
+            classify_image_error("error sending request: connection reset"),
+            ImageRetry::Transient
+        );
+    }
+
+    #[test]
+    fn retry_budget_is_shared_and_bounded() {
+        let budget = RetryBudget::for_chapter(3);
+        // Floor of ten retries for small chapters.
+        for _ in 0..10 {
+            assert!(budget.claim());
+        }
+        assert!(!budget.claim());
+        let budget = RetryBudget::for_chapter(30);
+        for _ in 0..30 {
+            assert!(budget.claim());
+        }
+        assert!(!budget.claim());
+    }
+
+    #[test]
+    fn skeleton_positions_repeat_and_gaps_are_named() {
+        let content = r#"{"materials":{"a":{"type":"img","data":{"web_uri":"x/a.jpg"}},"b":{"type":"img","data":{"web_uri":"x/b.jpg"}}},"skeleton":{"data":[{"elementInfo":"a"},{"elementInfo":"a"},{"elementInfo":"gone"},{"elementInfo":"b"}]}}"#;
+        let out = extract_manga_material_image_urls(content);
+        assert_eq!(out.wanted, 4);
+        assert_eq!(out.urls.len(), 3);
+        assert_eq!(
+            out.urls[0], out.urls[1],
+            "repeated blank page keeps both positions"
+        );
+        assert_eq!(out.missing, vec![2]);
+        let v = out.into_response(false);
+        assert_eq!(v["incomplete"], json!(true));
+        assert_eq!(v["missing_pages"], json!([2]));
+        assert_eq!(v["total_pages"], json!(4));
+        assert_eq!(v["images"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn complete_chapter_response_shape_is_unchanged() {
+        let out = ChapterImages {
+            urls: vec!["/src/img_a.jpg".to_string()],
+            html: String::new(),
+            missing: Vec::new(),
+            wanted: 1,
+        };
+        let v = out.into_response(false);
+        assert_eq!(v, json!({ "images": ["/src/img_a.jpg"] }));
+    }
+
+    #[test]
+    fn heif_brands_are_recognised_without_extension() {
+        let mut heic = vec![0u8; 16];
+        heic[4..8].copy_from_slice(b"ftyp");
+        heic[8..12].copy_from_slice(b"heic");
+        assert_eq!(detect_image_format(&heic, "https://cdn/x"), "heic");
+        let mut mif = heic.clone();
+        mif[8..12].copy_from_slice(b"mif1");
+        assert_eq!(detect_image_format(&mif, "https://cdn/x"), "heif");
+        let mut mp4 = heic.clone();
+        mp4[8..12].copy_from_slice(b"isom");
+        assert_eq!(detect_image_format(&mp4, "https://cdn/x"), "png");
+        assert_eq!(
+            detect_image_format(&[0u8; 4], "https://cdn/x.heic?sig=1"),
+            "heic"
+        );
+    }
+
+    #[tokio::test]
+    async fn cached_image_must_match_expected_length() {
+        let dir = std::env::temp_dir().join(format!("fq-manga-cache-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("img_x.jpg");
+        // A truncated file under the content-hash name is replaced, not served.
+        std::fs::write(&path, b"short").unwrap();
+        write_image_once(&path, b"the full image bytes")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"the full image bytes");
+        // Same length is a hit and is left alone.
+        write_image_once(&path, b"THE FULL IMAGE BYTES")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"the full image bytes");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
