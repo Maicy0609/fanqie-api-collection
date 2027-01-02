@@ -11,6 +11,12 @@
 
 ### Fixed
 
+- **漫画章节主路修复**：老袋 reader/full+batch_full
+  （reading.snssdk.com、version_code=66.9）上游回空 body 导致
+  `/manga/{item_id}` 500；改为 novel DH picInfos 解密落地为主路，
+  空响应/解析/传输失败回退 full/mget 同章副本（picInfos 或
+  materials 远程链接，须带 `book_id`），明确拒绝信封（非零 code）
+  透传不回退，老袋请求删除。`api_type` 兼容保留忽略。
 - **漫画章节页完整性**：逐页下载对 CDN 网关失败（502/503/504）与
   传输错误有限重试（429 一次、其余 4xx 不重试，整章共享重试预算，
   签名 URL 不进日志）；重试后仍缺页不再静默返回变短列表，响应带

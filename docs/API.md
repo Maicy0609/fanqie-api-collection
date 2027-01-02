@@ -295,7 +295,7 @@ digg 101030、剧评/弹幕 103006）：须 `--account=write` 显式开启并在
 
 | 方法 | 路径 | 必填 | 常用可选 | 说明 |
 |---|---|---|---|---|
-| GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。优先经 novel DH 路取 picInfos+encrypt_key 解密落地，返回 `images: ["/src/img_<sha256>.<ext>", ...]`；解密路失败才回退 materials 明文远程 URL（2026-12-20 实测主路正文已变 materials 形状、novel 路 picInfos 解密验证通过）。**页完整性**：逐页下载对 CDN 网关失败（502/503/504）与传输错误有限重试（429 一次、其余 4xx 不重试，整章共享重试预算）；重试后仍缺页时响应在 `images`/`content` 之外带 `incomplete: true`、`missing_pages`（0 基缺失页位置）、`total_pages`，不再静默返回变短列表；skeleton 重复位置保位置、material 缺口计入缺页 |
+| GET | `/api/v1/manga/{item_ids}` | — | `api_type` `book_id` `show_html` | 漫画章节。novel DH 路为主路：picInfos+encrypt_key 解密落地，返回 `images: ["/src/img_<sha256>.<ext>", ...]`；DH 路空响应/解析/传输失败时回退 full/mget 同章副本（picInfos 或 materials 明文远程 URL，须带 `book_id`），明确拒绝信封（非零 code，如付费/权限章）透传报错不回退。老袋 reader/full+batch_full（version_code=66.9）上游已回空 body，2027-01-02 移除；`api_type` 兼容保留忽略。**页完整性**：逐页下载对 CDN 网关失败（502/503/504）与传输错误有限重试（429 一次、其余 4xx 不重试，整章共享重试预算）；重试后仍缺页时响应在 `images`/`content` 之外带 `incomplete: true`、`missing_pages`（0 基缺失页位置）、`total_pages`，不再静默返回变短列表；skeleton 重复位置保位置、material 缺口计入缺页 |
 | GET | `/api/v1/manga/videos/{pseries_id}` | — | — | 漫剧的剧集目录。返回形状与 `/books/{id}/directory` 相同（`data.item_data_list[]`）；分页参数 `offset`/`count`/`total`/`pseries_type` 上游已不再读取 |
 | GET | `/api/v1/manga/books/{book_id}/detail` | — | `lite` | 漫画详情，转发官方 `GET bookapi/comic_tab/comic_detail/v`（2026-12-26 实测 code=0） |
 | GET | `/api/v1/manga/conf` | `book_id` | — | 漫画阅读配置，转发官方 `GET reader/comic/conf/v`（2026-12-26 实测 code=0、data 为空对象） |
