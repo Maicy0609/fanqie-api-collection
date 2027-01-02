@@ -9,6 +9,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- 文档补记 ECDH 适用范围：仅小说图文单章面 `reader/content/v1`，
+  `full`/`batch_full`/`full/mget` 与漫画/听书/短剧无 ECDH 变体；
+  官方开关经 settings/v3 下发 `novel_encrypt_config.advanced`
+  （默认 false），`FQ_CONTENT_ECDH` 与之等价、不跟随灰度
+  （2027-01-02 探索结论，见 docs/OPERATIONS.md）。
+
 ## [1.3.0] - 2027-01-02
 
 ### Added

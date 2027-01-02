@@ -138,7 +138,12 @@ tar xzf fqapi-backup-YYYY-MM-DD.tar.gz -C "$DATA_DIR"
   secp256r1 ECDH（query `advanced=1`，与官方 App 服务端下发配置
   `novel_encrypt_config.advanced` 同义），ECDH 失败自动回退 DH 一次。
   2027-01-02 真实请求验证服务端已支持；上游若下发 advanced 或关停
-  DH，打开此开关即可。
+  DH，打开此开关即可。范围结论（2027-01-02 三路探索）：ECDH 只存在于
+  小说图文单章面 `reader/content/v1`，`full`/`batch_full`/`full/mget`
+  与漫画、听书、短剧均无 ECDH 变体，不必为其他面预留开关。官方开关
+  经字节 settings/v3 下发 `novel_encrypt_config.advanced`（默认
+  false、冷启动生效、灰度推进）；本服务的 `FQ_CONTENT_ECDH` 与之
+  等价但由运维手动控制，不跟随官方灰度。
 - 管理页（`/admin`）用 token 登录换取 HttpOnly session cookie
   （`Path=/admin; SameSite=Strict`，cookie 里不含 token 本身，会话随进程结束）。
   cookie 在请求带 `X-Forwarded-Proto: https`（TLS 反代）时自动加
