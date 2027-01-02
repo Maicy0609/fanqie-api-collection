@@ -10,7 +10,7 @@
 
 > **进度**：Phase 0（骨架移植）✓　Phase 1（HTTP 服务壳）✓　Phase 2（数据目录与设备池）✓
 > Phase 3（媒体）✓　Phase 4（日志与部署）✓　Phase 5（接口文档、参考客户端、CI）✓
-> Phase 6（客户端双模式）未实施，仍是 `docs/CLIENT-MIGRATION.md` 的方案　Phase 7（管理页）✓
+> Phase 6（客户端双模式）未实施，仍是 `docs/archive/CLIENT-MIGRATION.md` 的方案　Phase 7（管理页）✓
 > 实际偏离与验证记录见 `docs/UPSTREAM.md`。
 >
 > **基线**：本文的路由数与上游描述是 `4eaeac3` 时的状态（46 条）。后续同步已把上游

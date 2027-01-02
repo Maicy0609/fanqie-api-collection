@@ -103,9 +103,10 @@ docs/                 # API / OPERATIONS / DEVELOPMENT / UPSTREAM 等手册
 
 ## 文档导航
 
-- 接口怎么调 → [`docs/API.md`](docs/API.md)；部署排障 → [`docs/OPERATIONS.md`](docs/OPERATIONS.md)；开发合并与完整门禁 → [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)（代理/贡献者先读 [`AGENTS.md`](AGENTS.md)）
-- 上游偏离与验证 → [`docs/UPSTREAM.md`](docs/UPSTREAM.md)；协议异常 → [`docs/UPSTREAM-PROFILE.md`](docs/UPSTREAM-PROFILE.md)
-- 插件协议 → [`docs/PLUGIN-PROTOCOL.md`](docs/PLUGIN-PROTOCOL.md)；账号写 → [`docs/ACCOUNT-WRITE-API.md`](docs/ACCOUNT-WRITE-API.md)
+- **使用者**：接口怎么调 → [`docs/API.md`](docs/API.md)；部署排障 → [`docs/OPERATIONS.md`](docs/OPERATIONS.md)；账号写 → [`docs/ACCOUNT-WRITE-API.md`](docs/ACCOUNT-WRITE-API.md)
+- **开发者**：开发合并与完整门禁 → [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)（代理/贡献者先读 [`AGENTS.md`](AGENTS.md)）；编码原则 → [`docs/CODING.md`](docs/CODING.md)
+- **上游与协议**：偏离登记 → [`docs/UPSTREAM.md`](docs/UPSTREAM.md)；协议异常定位 → [`docs/UPSTREAM-PROFILE.md`](docs/UPSTREAM-PROFILE.md)；插件协议 → [`docs/PLUGIN-PROTOCOL.md`](docs/PLUGIN-PROTOCOL.md)
+- 全部文档索引 → [`docs/README.md`](docs/README.md)；历史方案与分析（冻结，勿按此实现）→ [`docs/archive/`](docs/archive/)
 
 ## 许可
 

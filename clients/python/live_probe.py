@@ -30,7 +30,7 @@ Exit codes: 0 when every probe answered cleanly and nothing drifted against
 
 A refused probe is not automatically a defect: `/api/v1/videos/{id}?mode=stream`
 is known to answer `HTTP 200` with an empty body when upstream's risk control
-turns the door off (`docs/PORTING-ANALYSIS.md` §9.2). The point is to see it
+turns the door off (`docs/archive/PORTING-ANALYSIS.md` §9.2). The point is to see it
 early and to have a recorded baseline to compare against.
 """
 

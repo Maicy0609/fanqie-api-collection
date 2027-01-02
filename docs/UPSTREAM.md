@@ -255,8 +255,7 @@ committer 是 ch6vip；它来自 PR #457（作者 `baggioyfan`）。上游 PR #5
   再次重写历史；这些路径与 tag 不在本仓库内，其他贡献者不能靠公开仓库复现该快照。
   其中 `4c7bc6d` 在打 tag 前**没有任何 ref 引用**，属纯悬空对象。
 - **合规立场。** 本项目在闭源之前按 GPL-3.0 取得源码，义务独立于上游：继续公开全部源码、
-  保留 `NOTICE` 与本文的 GPL-3.0 第 5(a) 条声明。相关事实、条款对照与请求见仓库根目录的
-  `PROTEST-2026-12-05.md`。本项目不是该核心代码的版权人，不代任何贡献者或第三方作者
+  保留 `NOTICE` 与本文的 GPL-3.0 第 5(a) 条声明。本项目不是该核心代码的版权人，不代任何贡献者或第三方作者
   主张权利，该文件不构成法律意见。
 
 ### 1.9 novel-core 增量审计（2026-12-31，`dd69eaa..2965df6`）
@@ -890,7 +889,7 @@ registers it"；还原后检查恢复通过。注意 `register_all` 漏调 `shuq
 结论：**不是搬迁引入的回归**，两条路都被上游挡在同一处（`200` 空 body / 业务错误），
 差别只是第 8 批把"JSON 解析失败"换成了可读的错误与完整的门打点。服务端能做到的
 （识别空门、回退、冷却、换身份）都已在 `rust.log` 里可观测；剩下的是出口 IP / 身份
-被上游风控挡住，属 `PORTING-ANALYSIS.md` §9.2 已登记的边界，不是代码问题。
+被上游风控挡住，属 `docs/archive/PORTING-ANALYSIS.md` §9.2（风控登记已摘入 UPSTREAM-PROFILE §4） 已登记的边界，不是代码问题。
 离线契约由 `tests/playback_recovery.rs`（32 个用例，mock 上游）覆盖。
 
 ### 4.12 CI 首跑失败与修复（2026-11-22）
@@ -961,7 +960,7 @@ test result: FAILED. 159 passed; 1 failed
 还原后恢复通过。这属于"不改就检查不通过"，不是放宽检查。
 
 **本轮未做**：真实上游抽查未做（本轮新增的是匿名播放门，需可播的短剧出口，
-`/api/v1/videos/{id}?mode=stream` 的上游空门风险已登记在 `PORTING-ANALYSIS.md` §9.2）。
+`/api/v1/videos/{id}?mode=stream` 的上游空门风险已登记在 `docs/archive/PORTING-ANALYSIS.md` §9.2（风控登记已摘入 UPSTREAM-PROFILE §4））。
 第 11 批的三个提交没有单独成批，代码已随整文件搬运进入，仅 `network_proxy_tests.rs` 未搬，
 出处问题见 §1.7。
 
@@ -1028,7 +1027,7 @@ anonymous body 的 SHA256 改变，测试立即失败 —— 证明后端确实�
 
 ## 5. 待办偏离（Phase 6 及以后）
 
-按 `docs/PORTING-ANALYSIS.md` 的计划，以下改动尚未实施。每实施一项，**必须**在 §3 追加记录。
+按 `docs/archive/PORTING-ANALYSIS.md` 的计划，以下改动尚未实施。每实施一项，**必须**在 §3 追加记录。
 
 | # | 内容 | 阶段 | 状态 |
 |---|---|---|---|
@@ -1079,7 +1078,7 @@ header），并给媒体响应加 `Referrer-Policy: no-referrer` 与 `Cache-Cont
 - `filter.rs` 只做配置开关校验，JS 过滤能力未实现（路由启用且 `js` 非空时启动失败）
 - `version_code=66.9` 等刻意的非法值
 
-理由见 `docs/PORTING-ANALYSIS.md` §4.2 / §10：移植期混入重构，出问题时无法区分
+理由见 `docs/archive/PORTING-ANALYSIS.md` §4.2 / §10：移植期混入重构，出问题时无法区分
 "搬错了"还是"改坏了"。
 
 ---
