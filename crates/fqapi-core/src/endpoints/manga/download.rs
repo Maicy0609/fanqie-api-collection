@@ -38,22 +38,23 @@ where
 /// Downloads and decrypts `pic_infos` with bounded concurrency and returns
 /// `(picInfos index, content-addressed file name)` for every picture that made
 /// it to disk. Results preserve picInfos order, so the served URLs and the
-/// HTML stay stable. Any per-picture failure is skipped, like the serial loop
-/// this replaced.
+/// HTML stay stable. A picture that still fails after its retries stays
+/// `None` at its position; the caller names those positions incomplete
+/// instead of silently shortening the chapter.
 pub(super) async fn download_pictures(
     ctx: &Ctx,
     key_bytes: &[u8],
     pic_infos: &[MangaPicInfo],
 ) -> Vec<Option<(usize, String)>> {
     let indexed: Vec<(usize, &MangaPicInfo)> = pic_infos.iter().enumerate().collect();
-    bounded_map(
-        &indexed,
-        IMAGE_DOWNLOAD_CONCURRENCY,
-        |&(i, pic)| async move {
+    let budget = RetryBudget::for_chapter(pic_infos.len());
+    bounded_map(&indexed, IMAGE_DOWNLOAD_CONCURRENCY, |&(i, pic)| {
+        let budget = budget.clone();
+        async move {
             if pic.pic_url.is_empty() {
                 return None;
             }
-            let enc = download_image(ctx, &pic.pic_url).await.ok()?;
+            let enc = download_image(ctx, &pic.pic_url, &budget).await.ok()?;
             if enc.len() <= 100 {
                 return None;
             }
@@ -65,8 +66,8 @@ pub(super) async fn download_pictures(
             let fp = std::path::Path::new(&ctx.src_dir).join(&name);
             write_image_once(&fp, &dec).await.ok()?;
             Some((i, name))
-        },
-    )
+        }
+    })
     .await
 }
 

@@ -9,6 +9,17 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **漫画章节页完整性**：逐页下载对 CDN 网关失败（502/503/504）与
+  传输错误有限重试（429 一次、其余 4xx 不重试，整章共享重试预算，
+  签名 URL 不进日志）；重试后仍缺页不再静默返回变短列表，响应带
+  `incomplete`/`missing_pages`/`total_pages` 标明缺失页位置；
+  skeleton 重复位置保位置、material 缺口计入缺页；图片缓存命中
+  校验文件长度，截断文件不再永久供坏图；HEIC/HEIF brand 识别。
+  完整性语义借鉴 ui70/novel-core 漫画提交（091b502/33c13a8，
+  GPL-3.0），实现自写。
+
 ### Added
 
 - 文档补记 ECDH 适用范围：仅小说图文单章面 `reader/content/v1`，
