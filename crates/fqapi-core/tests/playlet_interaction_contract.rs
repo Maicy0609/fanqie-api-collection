@@ -345,6 +345,56 @@ async fn playlet_danmaku_list_uses_vid_and_milliseconds() {
         sent["business_param"]["playlet_item_duration"], 305000,
         "秒 -> 毫秒（DanmakuRequestHelper.java:327）"
     );
+    // 视频面形状（ui70/novel-core 4b68c51）：aid=8662 播放袋 query，
+    // body 恒带 aid/compliance_status/cursor 与 guide types。
+    assert!(
+        request.query.contains("aid=8662"),
+        "弹幕须走 aid=8662 视频袋，实际 query: {}",
+        request.query
+    );
+    assert_eq!(sent["aid"], 8662);
+    assert_eq!(sent["compliance_status"], 0);
+    assert_eq!(sent["cursor"], "", "cursor 空串也恒发");
+    assert_eq!(
+        sent["business_param"]["need_danmaku_guide_type"],
+        json!([1, 3, 4, 2])
+    );
+    upstream.shutdown();
+}
+
+/// 时长缺省/非正时给一小时默认窗口（零长窗口伪装末页），
+/// 超一天 clamp；负 start_offset 归零。
+#[tokio::test]
+async fn playlet_danmaku_duration_defaults_and_clamps() {
+    let upstream = MockUpstream::start(|_| MockReply::json(json!({"code": 0, "data": {}}))).await;
+    let dir = TempDir::new("playlet-danmaku-duration");
+    let server = server_with(&dir, &upstream.origin).await;
+
+    for (query, want_ms) in [
+        ("series_id=123", 3_600_000),
+        ("series_id=123&playlet_item_duration=0", 3_600_000),
+        ("series_id=123&playlet_item_duration=-5", 3_600_000),
+        ("series_id=123&playlet_item_duration=999999", 86_400_000),
+    ] {
+        let (status, _) = json_body(
+            dispatch(
+                &server,
+                &api_get(
+                    "/api/v1/videos/VID-1/danmaku",
+                    &format!("{query}&start_offset_time=-100"),
+                ),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, 200, "{query}");
+        let sent = body_of(&upstream.last_request().expect("call"));
+        assert_eq!(
+            sent["business_param"]["playlet_item_duration"], want_ms,
+            "{query}"
+        );
+        assert_eq!(sent["business_param"]["start_offset_time"], 0);
+    }
     upstream.shutdown();
 }
 

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::endpoints::base::{
     dragon_read_headers, dragon_read_json_headers, reading724_params, Upstream, UpstreamMode,
-    UpstreamRequestSpec, HOST_FQNOVEL,
+    UpstreamRequestSpec, HOST_FQNOVEL, HOST_FQNOVELA,
 };
 use crate::endpoints::util::{clean_item_ids, default_val, int_default};
 use crate::endpoints::{Ctx, Params, Server, INTERNAL_COOKIE_KEY};
@@ -401,11 +401,18 @@ struct PlayletDanmakuBody {
 }
 
 fn playlet_danmaku_body(p: &PlayletDanmakuBody) -> ApiResult<Vec<u8>> {
-    let mut body = json!({
+    // Video-client shape (borrowed from ui70/novel-core 4b68c51,
+    // GPL-3.0; reimplemented here): aid/compliance/cursor are always
+    // present, and the guide types ride inside business_param.
+    let body = json!({
+        "aid": 8662,
+        "compliance_status": 0,
+        "cursor": p.cursor,
         "business_param": {
             "book_id": p.series_id,
+            "need_danmaku_guide_type": [1, 3, 4, 2],
             "playlet_item_duration": p.duration_ms,
-            "start_offset_time": p.start_offset_ms,
+            "start_offset_time": p.start_offset_ms.max(0),
         },
         "comment_source": 601,
         "comment_type": 20,
@@ -415,9 +422,6 @@ fn playlet_danmaku_body(p: &PlayletDanmakuBody) -> ApiResult<Vec<u8>> {
         "server_channel": 1000,
         "sort": 1,
     });
-    if !p.cursor.is_empty() {
-        body["cursor"] = json!(p.cursor);
-    }
     serde_json::to_vec(&body).map_err(|e| ApiError::Internal(e.to_string()))
 }
 
@@ -1035,9 +1039,14 @@ fn handle_playlet_danmaku<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a,
 
         // 两端都是毫秒：start_offset_time 直接就是当前进度，
         // playlet_item_duration 由秒 ×1000 得到（DanmakuRequestHelper.java:325-327）。
-        let duration_ms = match params.get_str("playlet_item_duration") {
-            v if v.is_empty() => 0,
-            v => int_default(&v, 0).saturating_mul(1000),
+        // 播放常在解码器报时长前开始；零长窗口会伪装成成功的末页，
+        // 故 ≤0 时给一小时默认窗口，正数 clamp 到一天
+        // （借鉴 ui70/novel-core 4b68c51，GPL-3.0）。
+        let seconds = int_default(&params.get_str("playlet_item_duration"), 0);
+        let duration_ms = if seconds > 0 {
+            seconds.min(86_400) * 1000
+        } else {
+            3_600_000
         };
 
         let body = playlet_danmaku_body(&PlayletDanmakuBody {
@@ -1048,18 +1057,14 @@ fn handle_playlet_danmaku<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a,
             cursor: params.get_str("cursor"),
         })?;
 
-        Upstream::new(ctx.up.clone())
-            .json(&UpstreamRequestSpec {
-                mode: UpstreamMode::DeviceSigned,
-                method: Some("POST".to_string()),
-                host: HOST_FQNOVEL.to_string(),
-                path: format!("{BOOK_REVIEWS_PATH}{}/v1/", go_path_escape(&vid)),
-                params: reading724_params(),
-                body: Some(body),
-                headers: dragon_read_json_headers(),
-                ..Default::default()
-            })
-            .await
+        // 弹幕列表属于短视频客户端：阅读面 transport 打它会 HTTP 200
+        // 但 Code=110001 无数据（ui70/novel-core 4b68c51 实测，GPL-3.0），
+        // 须走 aid=8662 视频播放袋 + fqnovela host。
+        let path = format!("{BOOK_REVIEWS_PATH}{}/v1/", go_path_escape(&vid));
+        let raw = Upstream::new(ctx.up.clone())
+            .v5_playback(&format!("{HOST_FQNOVELA}{path}"), &body)
+            .await?;
+        crate::endpoints::util::raw_json(&raw)
     })
 }
 
