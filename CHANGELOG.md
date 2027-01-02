@@ -9,6 +9,8 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2027-01-02
+
 ### Added
 
 - **签名健康自检**：设备池就绪后及每 6 小时用一条匿名只读搜索探测
@@ -17,6 +19,11 @@
   字段（`ok`/`degraded`/`unknown`）。网络错误不判死；上游重定向
   （离线测试）时不探测。不新增 API 路径。
 - Dependabot 每周检查 cargo 与 GitHub Actions 依赖更新。
+- **Release 二进制 CI**：发版时自动构建 Windows x86_64、Linux x86_64、
+  Linux aarch64 三平台包并上传 Release（含 SHA256SUMS），也可手动
+  dispatch 给已有 tag 补传。
+- 文档补记 `chapters/batch` 上游单次最多返回 30 章正文（2027-01-02
+  实测），整本拉取按 30 章/批串行。
 - **medusa f13 十六分支全解**：family0 SHA 骨架（0/3/6/9/12/15）、
   family1 Whirlpool 类变体（1/4/7/10/13）、family2 MD5 骨架
   （2/5/8/11/14）全部纯算 byte-exact（fanqie-apk findings §10，

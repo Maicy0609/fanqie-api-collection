@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/Maicy0609/fanqie-api-collection)](https://github.com/Maicy0609/fanqie-api-collection/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：165 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，独立维护。当前发布版本 **v1.2.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+**把番茄小说/短剧/漫画/听书的后端能力变成一个自己能跑的 HTTP 服务**：165 条文档路径，统一走 `http://127.0.0.1:18921/api/v1/...` + Bearer token，任何前端或脚本都能接。移植自 fqapp（现 [novel-sound](https://github.com/ch6vip/novel-sound)）的 Rust 核心，独立维护。当前发布版本 **v1.3.0**，变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 主链签名为逆向自番茄小说 Android 版（7.4.7.32）的 metasec v04.10.03 六神签名（x-khronos / x-argus / x-gorgon / x-helios / x-ladon / x-medusa，含 aid=1967/8662 两套常数与设备注册同链），逆向记录、配方与样本全公开在 [fanqie-apk](https://github.com/Maicy0609/fanqie-apk)（CC BY-NC-SA 4.0）。
 
